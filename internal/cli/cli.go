@@ -24,7 +24,7 @@ type Command struct {
 type App struct {
 	Name, Version, Summary string
 	Commands               []Command
-	Default                func(args []string) int
+	Default                func() int // runs when there are no arguments
 	Stdout, Stderr         io.Writer
 }
 
@@ -43,7 +43,7 @@ func (a *App) Run(args []string) int {
 	}
 	args = fs.Args()
 	if len(args) == 0 && a.Default != nil {
-		return a.Default(args)
+		return a.Default()
 	}
 	if len(args) > 0 {
 		switch args[0] {

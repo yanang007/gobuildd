@@ -21,7 +21,8 @@ type Config struct {
 	RemoteTimeout envconf.Duration `env:"GOBUILDD_TIMEOUT" envDefault:"2s"`
 	DrainTimeout  envconf.Duration `env:"GOBUILDD_DRAIN_TIMEOUT"`
 	Quiet         envconf.Flag     `env:"GOBUILDD_QUIET"`
-	SkipKinds     envconf.KindSet  `env:"GOBUILDD_SKIP_KINDS" envDefault:"index"` // not uploaded
+	// SkipKinds lists the kinds not uploaded.
+	envconf.SkipKindsEnv
 	envconf.BatchLimits
 	SmallMax      envconf.Count    `env:"GOBUILDD_UPLOAD_SMALL_MAX"`
 	BatchDelay    envconf.Duration `env:"GOBUILDD_UPLOAD_BATCH_DELAY"`
@@ -64,6 +65,7 @@ func ConfigFromEnv() (Config, error) {
 // NodeTag is a node tag sent to the server (wire.ValidNodeTag).
 type NodeTag string
 
+// UnmarshalText sets t from text, rejecting a tag wire.ValidNodeTag refuses.
 func (t *NodeTag) UnmarshalText(text []byte) error {
 	if err := wire.ValidNodeTag(string(text)); err != nil {
 		return err

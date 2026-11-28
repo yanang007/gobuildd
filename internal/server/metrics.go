@@ -83,7 +83,7 @@ func startPush(cfg MetricsConfig, reg *prometheus.Registry) func() {
 		ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
 		defer cancel()
 		if err := pusher.PushContext(ctx); err != nil {
-			log.Printf("gobuildd: metrics push: %v", err)
+			log.Printf("gobuildd-server: metrics push: %v", err)
 		}
 	}
 	quit := make(chan struct{})

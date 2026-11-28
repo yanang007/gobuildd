@@ -3,6 +3,8 @@
 // for the rest of the process. Every later Get and Put skips it, and calls
 // still in flight are cancelled. There is no recovery probing; a new go
 // command starts a new process with a closed breaker.
+//
+// The API is unstable: it may change in any release.
 package breaker
 
 import (

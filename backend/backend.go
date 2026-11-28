@@ -3,6 +3,8 @@
 //
 // Every operation takes a batch. A caller with one object passes a batch of
 // one.
+//
+// The API is unstable: it may change in any release.
 package backend
 
 import (

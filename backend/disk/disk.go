@@ -2,6 +2,8 @@
 // GOCACHE format, so the same directory can be shared with the go command
 // itself. The format lives in protocol/gocache; this package only adapts it
 // to the Backend interface.
+//
+// The API is unstable: it may change in any release.
 package disk
 
 import (

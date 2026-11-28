@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -54,5 +55,14 @@ func TestTokenMismatchDegradesToLocal(t *testing.T) {
 		"GOBUILDD_URL="+url, "GOBUILDD_TOKEN=wrong"))
 	if s["upload_fail"] == 0 || s["upload_ok"] != 0 || s["hit_remote"] != 0 {
 		t.Fatalf("a wrong token should show remote failures only, got %v", s)
+	}
+}
+
+func TestServerLogLinesUseTheServerName(t *testing.T) {
+	_, log := startServerLog(t)
+	for _, line := range strings.Split(strings.TrimSpace(log), "\n") {
+		if !strings.Contains(line, "gobuildd-server: ") {
+			t.Errorf("server log line lacks the gobuildd-server: prefix: %q", line)
+		}
 	}
 }

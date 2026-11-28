@@ -35,9 +35,9 @@ func Main() error {
 		return err
 	}
 	if cfg.Token == "" {
-		log.Printf("gobuildd: WARNING: GOBUILDD_TOKEN is not set; /cache/* accepts unauthenticated reads and writes")
+		log.Printf("gobuildd-server: WARNING: GOBUILDD_TOKEN is not set; /cache/* accepts unauthenticated reads and writes")
 	}
-	log.Printf("gobuildd: serving %s, refusing kinds %s, listening on http://%s", cache.Dir(), gocache.Set(cfg.SkipKinds), ln.Addr())
+	log.Printf("gobuildd-server: serving %s, refusing kinds %s, listening on http://%s", cache.Dir(), gocache.Set(cfg.SkipKinds), ln.Addr())
 	return serveWithMetrics(ln, m, New(chain.New(cache), WithToken(cfg.Token), WithSkipKinds(gocache.Set(cfg.SkipKinds)),
 		WithBatchLimits(int(cfg.BatchItems), int64(cfg.BatchBytes))))
 }
@@ -59,7 +59,7 @@ func serveWithMetrics(ln net.Listener, cfg MetricsConfig, cache http.Handler) er
 		return err
 	case <-ctx.Done():
 	}
-	log.Printf("gobuildd: shutting down")
+	log.Printf("gobuildd-server: shutting down")
 	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutCtx)
