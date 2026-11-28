@@ -117,6 +117,33 @@ func goBuild(t *testing.T, cacheDir, out string, extraEnv ...string) string {
 	return stderr.String()
 }
 
+// goBuildMayFail is goBuild for cases where the build is expected to fail,
+// such as prog refusing to start. It returns stderr either way.
+func goBuildMayFail(t *testing.T, cacheDir, out string, extraEnv ...string) string {
+	t.Helper()
+	fixture, err := filepath.Abs(filepath.Join("testdata", "fixture"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "build", "-trimpath", "-o", out, ".")
+	cmd.Dir = fixture
+	cmd.Env = append(os.Environ(),
+		`GOCACHEPROG="`+gobuilddBin+`" prog`,
+		"GOCACHE="+t.TempDir(),
+		"GOBUILDD_DIR="+cacheDir,
+		"GOBUILDD_SHARE=",
+		"GOBUILDD_QUIET=",
+		"GOBUILDD_SKIP_KINDS=none",
+		"GOFLAGS=",
+		"GOWORK=off",
+	)
+	cmd.Env = append(cmd.Env, extraEnv...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	cmd.Run()
+	return stderr.String()
+}
+
 func TestLocalDiskSecondBuildHitsEverything(t *testing.T) {
 	cacheDir := filepath.Join(t.TempDir(), "does", "not", "exist", "yet")
 	out := filepath.Join(t.TempDir(), "out")

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `GOBUILDD_SKIP_COMMANDS` skips the remote backend for the whole session when the parent process command line matches a rule, so a plain `go list` no longer sends remote gets for index entries that no other machine can use. The default is `!^go list .*-(export|compiled)(=true)?( |$),^go list( |$)`: it skips a plain `go list` but not `go list -export` or `go list -compiled`, which compile packages. `none` disables it. Local disk stays active either way. See `docs/adr/0009-skip-remote-by-parent-command.md`.
+
 ## [0.7.0] - 2026-11-28
 
 ### Changed

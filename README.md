@@ -92,6 +92,7 @@ By default, `gobuildd prog` uses a private local cache directory, `<user cache d
 | `GOBUILDD_DRAIN_TIMEOUT` | `60s`                         | How long the client waits for pending uploads when the go command ends. |
 | `GOBUILDD_QUIET`         | unset                         | Set to `1` to silence the stats line. |
 | `GOBUILDD_SKIP_KINDS`    | `index`                       | Entry kinds to keep local and never upload (see [Entry kinds](#entry-kinds)). |
+| `GOBUILDD_SKIP_COMMANDS` | see below                     | Comma-separated RE2 regexes matched against the parent process command line. A match bypasses the remote backend (local disk stays active). `!` prefix is a negative rule; first match wins. `none` disables. Default: `!^go list .*-(export\|compiled)(=true)?( \|$),^go list( \|$)` — skips plain `go list` but passes through `go list -export` / `-compiled`. See [ADR 0009](docs/adr/0009-skip-remote-by-parent-command.md). |
 | `GOBUILDD_UPLOAD_BATCH_ITEMS`  | `256`      | Most objects in one upload request. |
 | `GOBUILDD_UPLOAD_BATCH_BYTES`  | `4194304`  | Most content bytes in one upload request (4 MiB). |
 | `GOBUILDD_UPLOAD_SMALL_MAX`    | `1048576`  | Objects of at least this many bytes (1 MiB) are uploaded alone instead of batched. |
@@ -357,6 +358,8 @@ With `GOBUILDD_TRACE` set (any non-empty value) and a `TRACEPARENT` in the envir
 
 A `cache upload` span has a span link to the `cache put` span of each object in its batch, so a backend can show which puts a request carried. Objects whose kind the server refused while they were queued are not sent but still count in the batch, as skipped; a batch of only such objects has its span too, without a request. With `cache.put` skipped it has no links. Each failed object is an `upload failed` span event with its `gobuildd.action_id`, `gobuildd.kind`, `gobuildd.size` and `exception.message`.
 
+When the session has no remote backend, because `GOBUILDD_URL` is unset or a `GOBUILDD_SKIP_COMMANDS` rule matched, every `cache get` and `cache put` span also carries `gobuildd.local_only` (a bool, `true`). It is a separate marker: `gobuildd.cache.result` and `gobuildd.upload` keep their meaning.
+
 Every span but `gocacheprog` and `cache upload` carries `gobuildd.action_id`, the 20-character form go uses as the first part of a compile's `-buildid`, so a miss and the compile that follows it share it. `GOBUILDD_TRACE_SKIP` takes a comma-separated list of skip keys not to record, e.g. `GOBUILDD_TRACE_SKIP=cache.get.hit,cache.upload`; by default all are recorded. go does not cache prog's stderr, so a tracing failure is a warning there: prog's answers to go and its stats line do not change.
 
 ## Entry kinds
@@ -374,6 +377,25 @@ gobuildd recognizes what each uploaded object is from its first bytes:
 `GOBUILDD_SKIP_KINDS` takes a comma-separated list of kinds, `none` or `all`, and means the same on both sides: the client keeps those kinds local, and the server refuses them. The default `index` keeps package indexes off the server, since uploading them costs bandwidth and other machines cannot use them. They still hit locally. On the server, `all` stops all uploads without stopping gets. An unknown name makes `gobuildd` exit with an error at startup.
 
 Only uploads are classified: a get carries only the action ID, so lookups are counted as before. See `docs/adr/0004-entry-kinds-recognized-on-put-index-skipped-by-default.md` and `docs/research/go-cache-entry-kinds.md`.
+
+### Skipping the remote by parent command
+
+`GOBUILDD_SKIP_COMMANDS` addresses the other half of the index problem: the gets. A plain `go list` looks up index entries that no other machine can use, but the kind skip cannot stop those lookups because a get carries only the action ID. At session start, prog reads its parent process's command line and matches it against the rules. When a rule matches, the session bypasses the remote backend for both gets and puts; the local disk stays active, so repeated `go list` runs on the same machine still hit locally.
+
+Rules are comma-separated RE2 regexes matched against the parent command as one line: the executable's base name, then its arguments, joined with single spaces. On Windows the base name is lowercased and a trailing `.exe` is stripped, so a rule written for `go` matches `GO.EXE`. A rule starting with `!` is negative: it matches but does not skip. The first matching rule decides, and no match means the remote is used as usual. `none` disables the feature; an invalid regex makes `gobuildd` exit at startup, naming the rule.
+
+The default is `!^go list .*-(export|compiled)(=true)?( |$),^go list( |$)`. It skips a plain `go list`, whose entries never hit elsewhere, but not `go list -export` or `go list -compiled`, which compile packages and produce archive entries other machines can use. `go/packages` passes `-export=false` and `-compiled=false` explicitly, so metadata-only loads from gopls and staticcheck stay in the skip path.
+
+Limitations:
+
+- On platforms other than Linux, Windows and macOS the parent process cannot be read, so no command is ever skipped. Set `GOCACHEPROG=` to disable the cache program entirely there.
+- A failure to read the parent process (it already exited, or the permission is missing) degrades silently to no skip. With tracing on, the session span records a `parentproc failed` event.
+- The default rule does not match `go -C dir list`, because `-C` precedes the subcommand. Add a rule if you need it.
+- A regex cannot contain a literal comma (write `\x2c`), nor `{}` quantifiers, and no rule can match an executable whose name starts with `!`.
+- The default exclusion covers `-export`, `-export=true` and the same forms of `-compiled`, not the `=1` or `=t` spellings of a Go bool flag.
+- An argument containing a space makes the joined line ambiguous.
+
+A match sets `gobuildd.skip_command` on the `gocacheprog` session span to the text of the rule that matched. See `docs/adr/0009-skip-remote-by-parent-command.md`.
 
 Pushes use replace semantics with the grouping key `job="gobuildd"`, `instance="<hostname>"`. Scrape the Pushgateway with `honor_labels: true` so these labels are kept:
 
