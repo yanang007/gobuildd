@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/disk"
-	"github.com/yanang007/gocached/chain"
-	"github.com/yanang007/gocached/internal/bundler"
-	"github.com/yanang007/gocached/internal/client"
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/backend/disk"
+	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/internal/bundler"
+	"github.com/yanang007/gobuildd/internal/client"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 // blockingRemote is a remote backend whose puts block until release is
@@ -189,7 +189,7 @@ func (s *session) close() map[string]string {
 	case <-time.After(5 * time.Second):
 		s.t.Fatal("Run did not return after close")
 	}
-	m := regexp.MustCompile(`(?m)^gocached: (.*)$`).FindStringSubmatch(s.stderr.String())
+	m := regexp.MustCompile(`(?m)^gobuildd: (.*)$`).FindStringSubmatch(s.stderr.String())
 	if m == nil {
 		s.t.Fatalf("no stats line in stderr:\n%s", s.stderr.String())
 	}
@@ -235,7 +235,7 @@ func TestDrainTimeoutDropsPendingUploads(t *testing.T) {
 	remote := &blockingRemote{release: make(chan struct{}), started: make(chan struct{}, 2)}
 	// Dropped uploads keep their local file open until the backend returns,
 	// which Windows refuses to delete; unblock them before removing the dir.
-	dir, err := os.MkdirTemp("", "gocached-prog-test")
+	dir, err := os.MkdirTemp("", "gobuildd-prog-test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestFailedUploadIsCountedAndPutSucceeds(t *testing.T) {
 }
 
 // kindRemote stores nothing and rejects every put of a kind in refuse, the
-// way a server with GOCACHED_SKIP_KINDS answers. It records each put's
+// way a server with GOBUILDD_SKIP_KINDS answers. It records each put's
 // declared kind.
 type kindRemote struct {
 	refuse gocache.Set

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gocached/internal/tracecmd"
+	"github.com/yanang007/gobuildd/internal/tracecmd"
 )
 
 // runJob runs one CI job of a pipeline keyed by pipelineKey: it computes the
@@ -16,7 +16,7 @@ import (
 // beginArgs say so), then runs its own span under it and exports.
 func runJob(t *testing.T, base, file, jobKey, name string, beginArgs ...string) (pipeline, job string) {
 	t.Helper()
-	sh := newShell(t, "GOCACHED_TRACE_BASE_DIR="+base, "GOCACHED_TRACE_FILE="+file, "GOCACHED_TRACE_KEY="+jobKey)
+	sh := newShell(t, "GOBUILDD_TRACE_BASE_DIR="+base, "GOBUILDD_TRACE_FILE="+file, "GOBUILDD_TRACE_KEY="+jobKey)
 	pipeline = sh.export(append([]string{"begin", "-n", "pipeline"}, beginArgs...)...)
 	job = sh.export("begin", "-n", name)
 	sh.export("end", "--export")
@@ -37,8 +37,8 @@ func TestJobsWithTheSameKeyShareOnePipelineSpan(t *testing.T) {
 		}
 	}
 	// The pipeline span is ended by a job that uses the pipeline key.
-	closer := newShell(t, "GOCACHED_TRACE_BASE_DIR="+base, "GOCACHED_TRACE_FILE="+file,
-		"GOCACHED_TRACE_KEY=pipeline-42", "TRACEPARENT="+p1)
+	closer := newShell(t, "GOBUILDD_TRACE_BASE_DIR="+base, "GOBUILDD_TRACE_FILE="+file,
+		"GOBUILDD_TRACE_KEY=pipeline-42", "TRACEPARENT="+p1)
 	if got := closer.export("end", "--export"); got != "" {
 		t.Fatalf("pipeline end printed %q, want empty at the root", got)
 	}
@@ -66,7 +66,7 @@ func TestJobsWithTheSameKeyShareOnePipelineSpan(t *testing.T) {
 
 func TestNoRecordPrintsTheKeyedTraceparentAndWritesNothing(t *testing.T) {
 	base := t.TempDir()
-	sh := newShell(t, "GOCACHED_TRACE_BASE_DIR="+base)
+	sh := newShell(t, "GOBUILDD_TRACE_BASE_DIR="+base)
 	printed := sh.export("begin", "-n", "pipeline", "--key", "pipeline-42", "--no-record")
 	if !traceparentRE.MatchString(printed) {
 		t.Fatalf("begin --no-record printed %q", printed)
@@ -118,7 +118,7 @@ func TestStartAcceptsRFC3339AndUnixSeconds(t *testing.T) {
 	for _, start := range []string{"2026-11-21T08:00:00Z", "2026-11-21T16:00:00+08:00", "1795248000"} {
 		t.Run(start, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "trace.jsonl")
-			sh := newShell(t, "GOCACHED_TRACE_FILE="+file)
+			sh := newShell(t, "GOBUILDD_TRACE_FILE="+file)
 			sh.export("begin", "-n", "pipeline", "--start", start)
 			sh.export("end", "--export")
 			if got := startTimes(t, file)["pipeline"]; got != "1795248000000000000" {

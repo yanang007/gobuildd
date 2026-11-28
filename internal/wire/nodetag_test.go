@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gocached/internal/wire"
+	"github.com/yanang007/gobuildd/internal/wire"
 )
 
 func TestValidNodeTag(t *testing.T) {

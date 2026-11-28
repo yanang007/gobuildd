@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/yanang007/gocached/internal/envx"
+	"github.com/yanang007/gobuildd/internal/envx"
 )
 
 // presetGo is the name of the go preset: build tracing for every go
@@ -48,13 +48,13 @@ func registerPresets(fs *flag.FlagSet, set map[string]bool) {
 }
 
 // applyGoPreset returns environ with the go preset applied for the running
-// gocached binary, printing its notes on stderr. Enabling it is the user's
+// gobuildd binary, printing its notes on stderr. Enabling it is the user's
 // opt-in to toolexec in GOFLAGS (ADR 0006) and to shared mode (ADR 0003).
-// It returns false when the gocached path is unknown.
+// It returns false when the gobuildd path is unknown.
 func applyGoPreset(environ []string, stderr io.Writer) ([]string, bool) {
 	self, err := os.Executable()
 	if err != nil {
-		fmt.Fprintf(stderr, "gocached trace exec: %v\n", err)
+		fmt.Fprintf(stderr, "gobuildd trace exec: %v\n", err)
 		return nil, false
 	}
 	gocache, err := goEnvGOCACHE(environ)
@@ -64,7 +64,7 @@ func applyGoPreset(environ []string, stderr io.Writer) ([]string, bool) {
 	}
 	env, notes := GoEnv(environ, self, gocache)
 	for _, n := range notes {
-		fmt.Fprintf(stderr, "gocached trace exec: %s\n", n)
+		fmt.Fprintf(stderr, "gobuildd trace exec: %s\n", n)
 	}
 	return env, true
 }
@@ -78,7 +78,7 @@ func goEnvGOCACHE(environ []string) (string, error) {
 }
 
 // GoEnv returns environ with the variables of the go preset for go
-// commands run by the gocached binary at self, with gocache the output of
+// commands run by the gobuildd binary at self, with gocache the output of
 // `go env GOCACHE`, and the notes to print on stderr. A variable is set
 // only when it is absent from environ; set but empty counts as set.
 func GoEnv(environ []string, self, gocache string) (env, notes []string) {
@@ -88,22 +88,22 @@ func GoEnv(environ []string, self, gocache string) (env, notes []string) {
 			env = append(env, key+"="+val)
 		}
 	}
-	setAbsent("GOCACHED_TRACE", "1")
+	setAbsent("GOBUILDD_TRACE", "1")
 	if gocache == "off" {
-		notes = append(notes, "GOCACHE=off: not setting GOCACHEPROG or GOCACHED_SHARE, so the build has no cache spans")
+		notes = append(notes, "GOCACHE=off: not setting GOCACHEPROG or GOBUILDD_SHARE, so the build has no cache spans")
 	} else {
 		if _, ok := envx.Lookup(env, "GOCACHEPROG"); !ok {
 			if q, ok := quoteField(self, '"'); ok {
 				env = append(env, "GOCACHEPROG="+q+" prog")
 			} else {
-				notes = append(notes, "the gocached path holds both quote characters: not setting GOCACHEPROG")
+				notes = append(notes, "the gobuildd path holds both quote characters: not setting GOCACHEPROG")
 			}
 		}
-		if _, ok := envx.Lookup(env, "GOCACHED_DIR"); !ok {
-			setAbsent("GOCACHED_SHARE", "1")
+		if _, ok := envx.Lookup(env, "GOBUILDD_DIR"); !ok {
+			setAbsent("GOBUILDD_SHARE", "1")
 		}
 	}
-	setAbsent("GOCACHED_TRACE_RUSAGE", "1")
+	setAbsent("GOBUILDD_TRACE_RUSAGE", "1")
 	goflags, _ := envx.Lookup(env, "GOFLAGS")
 	if !hasToolexec(goflags) {
 		// go splits GOFLAGS into fields, then the -toolexec value again.
@@ -118,13 +118,13 @@ func GoEnv(environ []string, self, gocache string) (env, notes []string) {
 			}
 			env = append(env, "GOFLAGS="+flag)
 		} else {
-			notes = append(notes, "the gocached path cannot be quoted in GOFLAGS (it would need both quote characters): not adding -toolexec")
+			notes = append(notes, "the gobuildd path cannot be quoted in GOFLAGS (it would need both quote characters): not adding -toolexec")
 		}
 	}
 	endpoint, _ := envx.Lookup(env, "OTEL_EXPORTER_OTLP_ENDPOINT")
 	tracesEndpoint, _ := envx.Lookup(env, "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
-	if _, ok := envx.Lookup(env, "GOCACHED_TRACE_FILE"); !ok && endpoint == "" && tracesEndpoint == "" {
-		env = append(env, "GOCACHED_TRACE_FILE="+defaultTraceFile)
+	if _, ok := envx.Lookup(env, "GOBUILDD_TRACE_FILE"); !ok && endpoint == "" && tracesEndpoint == "" {
+		env = append(env, "GOBUILDD_TRACE_FILE="+defaultTraceFile)
 		notes = append(notes, "no exporter configured: exporting to "+defaultTraceFile)
 	}
 	return env, notes
@@ -171,7 +171,7 @@ func splitQuoted(s string) []string {
 }
 
 // defaultTraceFile is where the go preset exports without a configured exporter.
-const defaultTraceFile = "gocached-trace.jsonl"
+const defaultTraceFile = "gobuildd-trace.jsonl"
 
 // quoteField quotes s for cmd/internal/quoted.Split, so that GOCACHEPROG,
 // GOFLAGS and the -toolexec value keep it as one field. A field needs

@@ -19,7 +19,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/prometheus/client_golang/prometheus/push"
 
-	"github.com/yanang007/gocached/internal/wire"
+	"github.com/yanang007/gobuildd/internal/wire"
 )
 
 // MetricsConfig selects which metrics modes are enabled.
@@ -68,7 +68,7 @@ func StartMetrics(cfg MetricsConfig, cache http.Handler) (http.Handler, func()) 
 }
 
 // startPush pushes reg every cfg.PushInterval with replace semantics (PUT)
-// under job=gocached, instance=cfg.Instance. The returned stop function ends
+// under job=gobuildd, instance=cfg.Instance. The returned stop function ends
 // the loop and performs one final push before returning. Push errors are
 // only logged.
 func startPush(cfg MetricsConfig, reg *prometheus.Registry) func() {
@@ -76,14 +76,14 @@ func startPush(cfg MetricsConfig, reg *prometheus.Registry) func() {
 	if interval <= 0 {
 		interval = DefaultPushInterval
 	}
-	pusher := push.New(cfg.Pushgateway, "gocached").
+	pusher := push.New(cfg.Pushgateway, "gobuildd").
 		Grouping("instance", cfg.Instance).
 		Gatherer(reg)
 	pushOnce := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
 		defer cancel()
 		if err := pusher.PushContext(ctx); err != nil {
-			log.Printf("gocached: metrics push: %v", err)
+			log.Printf("gobuildd: metrics push: %v", err)
 		}
 	}
 	quit := make(chan struct{})
@@ -122,20 +122,20 @@ func newCollectors(reg prometheus.Registerer) *collectors {
 	f := promauto.With(reg)
 	return &collectors{
 		requests: f.NewCounterVec(prometheus.CounterOpts{
-			Name: "gocached_requests_total",
+			Name: "gobuildd_requests_total",
 			Help: "Cache objects handled, one per item of a batch request, by op (get/put), result (hit/miss on get; stored/skipped/corrupt/rejected/error on put) and the kind of a put object (empty when unknown)." + nodeTagHelp,
 		}, []string{"op", "result", "kind", "node_tag"}),
 		bytes: f.NewCounterVec(prometheus.CounterOpts{
-			Name: "gocached_bytes_total",
+			Name: "gobuildd_bytes_total",
 			Help: "Object content bytes by direction (sent on get hits, received on stored puts)." + nodeTagHelp,
 		}, []string{"direction", "node_tag"}),
 		duration: f.NewHistogramVec(prometheus.HistogramOpts{
-			Name:    "gocached_request_duration_seconds",
+			Name:    "gobuildd_request_duration_seconds",
 			Help:    "Batch request duration by op." + nodeTagHelp,
 			Buckets: prometheus.DefBuckets,
 		}, []string{"op", "node_tag"}),
 		batchSize: f.NewHistogramVec(prometheus.HistogramOpts{
-			Name:    "gocached_batch_size",
+			Name:    "gobuildd_batch_size",
 			Help:    "Objects handled per batch request by op; a request refused before its first object counts as 0." + nodeTagHelp,
 			Buckets: prometheus.ExponentialBuckets(1, 2, 11), // 1 .. 1024
 		}, []string{"op", "node_tag"}),
@@ -143,7 +143,7 @@ func newCollectors(reg prometheus.Registerer) *collectors {
 }
 
 // nodeTagHelp is appended to every metric's help text.
-const nodeTagHelp = " node_tag is the client's Gocached-Node-Tag header: empty when absent, \"invalid\" when malformed."
+const nodeTagHelp = " node_tag is the client's Gobuildd-Node-Tag header: empty when absent, \"invalid\" when malformed."
 
 // instrument observes batch requests: per-object outcomes come from the
 // server's OnItem hook, the request itself from the outside. Every series

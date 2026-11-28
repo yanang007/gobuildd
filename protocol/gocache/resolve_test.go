@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 func TestResolvePrivateDefaultsToUserCacheDir(t *testing.T) {
@@ -19,14 +19,14 @@ func TestResolvePrivateDefaultsToUserCacheDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(base, "gocached"); got != want {
+	if want := filepath.Join(base, "gobuildd"); got != want {
 		t.Fatalf("private default: got %q, want %q", got, want)
 	}
 }
 
-// goCacheDir returns a fresh dir that holds go's README, as go leaves it
+// freshGOCACHE returns a fresh dir that holds go's README, as go leaves it
 // after initializing a cache dir.
-func goCacheDir(t *testing.T) string {
+func freshGOCACHE(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "README"), []byte(gocache.README), 0o666); err != nil {
@@ -36,7 +36,7 @@ func goCacheDir(t *testing.T) string {
 }
 
 func TestResolveSharedUsesGoEnvGOCACHE(t *testing.T) {
-	dir := goCacheDir(t)
+	dir := freshGOCACHE(t)
 	got, err := gocache.Resolve(gocache.ResolveOptions{
 		Shared:       true,
 		GoEnvGOCACHE: func() (string, error) { return dir, nil },
@@ -50,7 +50,7 @@ func TestResolveSharedUsesGoEnvGOCACHE(t *testing.T) {
 }
 
 func TestResolveSharedFallsBackToGOCACHEEnvWhenGoFails(t *testing.T) {
-	dir := goCacheDir(t)
+	dir := freshGOCACHE(t)
 	var logged []string
 	got, err := gocache.Resolve(gocache.ResolveOptions{
 		Shared:       true,
@@ -100,14 +100,14 @@ func TestResolveSharedFallsBackToUserGoBuildWithoutGOCACHE(t *testing.T) {
 }
 
 func TestResolveSharedDirOverridesGoEnv(t *testing.T) {
-	dir := goCacheDir(t)
+	dir := freshGOCACHE(t)
 	got, err := gocache.Resolve(gocache.ResolveOptions{
 		Dir:          dir,
 		Shared:       true,
 		GoEnvGOCACHE: func() (string, error) { return "off", nil },
 	})
 	if err != nil || got != dir {
-		t.Fatalf("GOCACHED_DIR should override go env GOCACHE: got %q, %v", got, err)
+		t.Fatalf("GOBUILDD_DIR should override go env GOCACHE: got %q, %v", got, err)
 	}
 }
 

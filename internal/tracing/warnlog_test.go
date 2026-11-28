@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gocached/internal/tracing"
+	"github.com/yanang007/gobuildd/internal/tracing"
 )
 
 func TestWarnLogAppendsToWarningsFileInSessionDir(t *testing.T) {
@@ -34,7 +34,7 @@ func TestWarnLogStopsAt64KiBWithOneDroppedLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, dropped, ok := strings.Cut(string(got), "gocached trace: further warnings dropped")
+	body, dropped, ok := strings.Cut(string(got), "gobuildd trace: further warnings dropped")
 	if !ok || strings.Contains(dropped, "dropped") {
 		t.Fatalf("want exactly one dropped line, got %d", strings.Count(string(got), "dropped"))
 	}
@@ -50,7 +50,7 @@ func TestExportPrintsAndRemovesWarningsLog(t *testing.T) {
 	for _, withSpans := range []bool{true, false} {
 		base := t.TempDir()
 		dir := filepath.Join(base, "session")
-		fmt.Fprintln(tracing.WarnLog(dir), "gocached toolexec: after hook: disk full")
+		fmt.Fprintln(tracing.WarnLog(dir), "gobuildd toolexec: after hook: disk full")
 		exp := &memExporter{}
 		var warn strings.Builder
 		cfg := tracing.Config{BaseDir: base, Exporters: []tracing.Exporter{exp}, Warn: &warn}
@@ -62,7 +62,7 @@ func TestExportPrintsAndRemovesWarningsLog(t *testing.T) {
 		if err := cfg.Export(dir); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(warn.String(), "gocached toolexec: after hook: disk full\n") {
+		if !strings.Contains(warn.String(), "gobuildd toolexec: after hook: disk full\n") {
 			t.Errorf("spans=%v: export printed %q, want the logged warning", withSpans, warn.String())
 		}
 		if _, err := os.Stat(dir); !os.IsNotExist(err) {

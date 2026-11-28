@@ -4,16 +4,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gocached/internal/envconf"
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/internal/envconf"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
-// skipKinds parses GOCACHED_SKIP_KINDS=value as a KindSet.
+// skipKinds parses GOBUILDD_SKIP_KINDS=value as a KindSet.
 func skipKinds(t *testing.T, value string) (gocache.Set, error) {
 	t.Helper()
-	t.Setenv("GOCACHED_SKIP_KINDS", value)
+	t.Setenv("GOBUILDD_SKIP_KINDS", value)
 	var cfg struct {
-		SkipKinds envconf.KindSet `env:"GOCACHED_SKIP_KINDS" envDefault:"index"`
+		SkipKinds envconf.KindSet `env:"GOBUILDD_SKIP_KINDS" envDefault:"index"`
 	}
 	err := envconf.Parse(&cfg)
 	return gocache.Set(cfg.SkipKinds), err
@@ -46,7 +46,7 @@ func TestSkipKindsRejectsUnknownNames(t *testing.T) {
 			t.Errorf("SKIP_KINDS=%q succeeded, want an error", in)
 			continue
 		}
-		if !strings.Contains(err.Error(), "GOCACHED_SKIP_KINDS") {
+		if !strings.Contains(err.Error(), "GOBUILDD_SKIP_KINDS") {
 			t.Errorf("SKIP_KINDS=%q: error does not name the variable: %v", in, err)
 		}
 		if in == "indexes" && !strings.Contains(err.Error(), `unknown kind "indexes", want none, all or a list of index, archive, testlog, empty, other`) {

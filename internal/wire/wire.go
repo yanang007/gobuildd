@@ -1,4 +1,4 @@
-// Package wire defines the gocached HTTP cache protocol once, for both the
+// Package wire defines the gobuildd HTTP cache protocol once, for both the
 // server (internal/server) and the client (backend/remote). Every request
 // carries a batch of objects (ADR 0005).
 //
@@ -39,8 +39,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 // Routes, as net/http ServeMux patterns.
@@ -56,11 +56,11 @@ const (
 
 // Part header names carrying object metadata.
 const (
-	HeaderActionID = "Gocached-Action-Id"
-	HeaderOutputID = "Gocached-Output-Id"
-	HeaderSize     = "Gocached-Size"
-	HeaderKind     = "Gocached-Kind"
-	HeaderTime     = "Gocached-Time"
+	HeaderActionID = "Gobuildd-Action-Id"
+	HeaderOutputID = "Gobuildd-Output-Id"
+	HeaderSize     = "Gobuildd-Size"
+	HeaderKind     = "Gobuildd-Kind"
+	HeaderTime     = "Gobuildd-Time"
 )
 
 // MaxGetItems is the most action IDs one batch-get may ask for.
@@ -214,7 +214,7 @@ func ReadPutResponse(resp *http.Response, pb *PutBody) ([]error, error) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		err := fmt.Errorf("wire: PUT status %s", resp.Status)
 		if resp.StatusCode == http.StatusRequestEntityTooLarge {
-			err = fmt.Errorf("%w (server limit; check GOCACHED_UPLOAD_BATCH_ITEMS and GOCACHED_UPLOAD_BATCH_BYTES on both sides): %v", backend.ErrTooLarge, err)
+			err = fmt.Errorf("%w (server limit; check GOBUILDD_UPLOAD_BATCH_ITEMS and GOBUILDD_UPLOAD_BATCH_BYTES on both sides): %v", backend.ErrTooLarge, err)
 		}
 		pb.abort(err)
 		return nil, err

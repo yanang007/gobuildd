@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE-go file.
 //
-// Adapted for gocached from Go 1.25 src/cmd/internal/robustio
+// Adapted for gobuildd from Go 1.25 src/cmd/internal/robustio
 // (robustio_flaky.go and robustio_windows.go): retry and isEphemeralError are
 // kept as they are, and only rename is exported.
 

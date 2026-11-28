@@ -1,4 +1,4 @@
-// Package client implements the GOCACHEPROG side of gocached: it speaks go's
+// Package client implements the GOCACHEPROG side of gobuildd: it speaks go's
 // cache-program protocol over stdin/stdout and serves requests from a chain
 // of a local GOCACHE-format directory followed by optional remote backends.
 package client
@@ -15,12 +15,12 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/chain"
-	"github.com/yanang007/gocached/internal/bundler"
-	"github.com/yanang007/gocached/internal/tracing"
-	"github.com/yanang007/gocached/protocol/cacheprog"
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/internal/bundler"
+	"github.com/yanang007/gobuildd/internal/tracing"
+	"github.com/yanang007/gobuildd/protocol/cacheprog"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 // Options configures a prog session.
@@ -322,7 +322,7 @@ func (s *session) finishUpload(actionID []byte, k gocache.Kind, err error) {
 	s.stats.uploadFail.Add(1)
 	if !s.loggedFail {
 		s.loggedFail = true
-		fmt.Fprintf(s.errOut, "gocached upload: %x: %v (further failures are only counted)\n", actionID, err)
+		fmt.Fprintf(s.errOut, "gobuildd upload: %x: %v (further failures are only counted)\n", actionID, err)
 	}
 }
 
@@ -339,7 +339,7 @@ func (s *session) drain() time.Duration {
 		n := s.pending
 		s.stats.uploadFail.Add(n)
 		s.upMu.Unlock()
-		fmt.Fprintf(s.errOut, "gocached upload: drain timed out after %s, dropped %d pending uploads\n", s.opts.DrainTimeout, n)
+		fmt.Fprintf(s.errOut, "gobuildd upload: drain timed out after %s, dropped %d pending uploads\n", s.opts.DrainTimeout, n)
 	}
 	return time.Since(begin)
 }
@@ -349,7 +349,7 @@ func (s *session) printStats(w io.Writer, drain time.Duration) {
 		return
 	}
 	c := &s.stats
-	fmt.Fprintf(w, "gocached: get=%d hit_local=%d hit_remote=%d miss=%d put=%d upload_ok=%d upload_fail=%d skip=%d rejected=%d drain=%dms upload_kinds(skipped/uploaded)=%s\n",
+	fmt.Fprintf(w, "gobuildd: get=%d hit_local=%d hit_remote=%d miss=%d put=%d upload_ok=%d upload_fail=%d skip=%d rejected=%d drain=%dms upload_kinds(skipped/uploaded)=%s\n",
 		c.get.Load(), c.hitLocal.Load(), c.hitRemote.Load(), c.miss.Load(), c.put.Load(),
 		c.uploadOK.Load(), c.uploadFail.Load(), c.skip.Load(), c.rejected.Load(), drain.Milliseconds(), c.uploadKinds())
 }
@@ -357,7 +357,7 @@ func (s *session) printStats(w io.Writer, drain time.Duration) {
 // uploadKinds formats, per kind, how many objects were not uploaded and
 // how many were, as kind:skipped/uploaded, e.g. "index:120/0,archive:0/40",
 // or "-" if there are none. skipped counts objects of that kind kept local
-// by GOCACHED_SKIP_KINDS or refused by the server; uploaded counts
+// by GOBUILDD_SKIP_KINDS or refused by the server; uploaded counts
 // successful uploads. Failed uploads count in neither, only in
 // upload_fail, so skipped+uploaded can be less than the kind's puts.
 func (c *counters) uploadKinds() string {

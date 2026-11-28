@@ -9,14 +9,14 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/yanang007/gocached/internal/tracecmd"
+	"github.com/yanang007/gobuildd/internal/tracecmd"
 )
 
 // An interrupt sent to `trace exec` reaches the command, and exec survives
 // it to close the span, export it and return 128+SIGINT like a shell.
 func TestExecForwardsInterruptAndStillExports(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "trace.jsonl")
-	sh := newShell(t, "GOCACHED_TRACE_FILE="+file)
+	sh := newShell(t, "GOBUILDD_TRACE_FILE="+file)
 	r, w := io.Pipe()
 	done := make(chan int)
 	go func() {

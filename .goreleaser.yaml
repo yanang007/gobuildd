@@ -1,12 +1,12 @@
 # yaml-language-server: $schema=https://goreleaser.com/static/schema.json
 version: 2
 
-project_name: gocached
+project_name: gobuildd
 
 builds:
-  - id: gocached
-    main: ./cmd/gocached
-    binary: gocached
+  - id: gobuildd
+    main: ./cmd/gobuildd
+    binary: gobuildd
     env:
       - CGO_ENABLED=0
     flags:
@@ -15,9 +15,9 @@ builds:
       - -s -w -X main.version={{ .Version }}
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
-  - id: gocached-server
-    main: ./cmd/gocached-server
-    binary: gocached-server
+  - id: gobuildd-server
+    main: ./cmd/gobuildd-server
+    binary: gobuildd-server
     env:
       - CGO_ENABLED=0
     flags:
@@ -28,21 +28,21 @@ builds:
     goarch: [amd64, arm64]
 
 archives:
-  - id: gocached
-    ids: [gocached]
+  - id: gobuildd
+    ids: [gobuildd]
     formats: [tar.gz]
-    # install.sh relies on this name: gocached_<version>_<os>_<arch>.tar.gz
-    name_template: "gocached_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    # install.sh relies on this name: gobuildd_<version>_<os>_<arch>.tar.gz
+    name_template: "gobuildd_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     format_overrides:
       - goos: windows
         formats: [zip]
     files:
       - README.md
-  - id: gocached-server
-    ids: [gocached-server]
+  - id: gobuildd-server
+    ids: [gobuildd-server]
     formats: [tar.gz]
-    # install.sh relies on this name: gocached-server_<version>_<os>_<arch>.tar.gz
-    name_template: "gocached-server_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    # install.sh relies on this name: gobuildd-server_<version>_<os>_<arch>.tar.gz
+    name_template: "gobuildd-server_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     format_overrides:
       - goos: windows
         formats: [zip]
@@ -55,11 +55,11 @@ checksum:
   algorithm: sha256
 
 dockers_v2:
-  - id: gocached-server
-    ids: [gocached-server]
+  - id: gobuildd-server
+    ids: [gobuildd-server]
     dockerfile: Dockerfile
     images:
-      - ghcr.io/yanang007/gocached
+      - ghcr.io/yanang007/gobuildd-server
     tags:
       - "{{ .Version }}"
       - "{{ if not .Prerelease }}latest{{ end }}"
@@ -67,14 +67,14 @@ dockers_v2:
       - linux/amd64
       - linux/arm64
     labels:
-      org.opencontainers.image.source: https://github.com/yanang007/gocached
+      org.opencontainers.image.source: https://github.com/yanang007/gobuildd
       org.opencontainers.image.version: "{{ .Version }}"
       org.opencontainers.image.revision: "{{ .FullCommit }}"
 
 release:
   github:
     owner: yanang007
-    name: gocached
+    name: gobuildd
   extra_files:
     - glob: ./install.sh
 

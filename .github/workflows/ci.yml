@@ -22,5 +22,5 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
       - run: go vet ./...
-      - run: go build ./cmd/gocached ./cmd/gocached-server
+      - run: go build ./cmd/gobuildd ./cmd/gobuildd-server
       - run: go test -count=1 ./...

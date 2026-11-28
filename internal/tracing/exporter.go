@@ -133,7 +133,7 @@ func (e *HTTPExporter) Export(spans []Span) error {
 }
 
 // FileExporter appends each export to Path as one OTLP JSON document on its
-// own line (GOCACHED_TRACE_FILE), the JSON Lines layout of the OpenTelemetry
+// own line (GOBUILDD_TRACE_FILE), the JSON Lines layout of the OpenTelemetry
 // Collector's file exporter. Path and its directory are created when missing.
 type FileExporter struct {
 	Path string
@@ -157,7 +157,7 @@ func (e FileExporter) Export(spans []Span) error {
 		err = cerr
 	}
 	if err != nil {
-		return fmt.Errorf("GOCACHED_TRACE_FILE %s: %w", e.Path, err)
+		return fmt.Errorf("GOBUILDD_TRACE_FILE %s: %w", e.Path, err)
 	}
 	return nil
 }

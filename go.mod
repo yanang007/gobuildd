@@ -1,4 +1,4 @@
-module github.com/yanang007/gocached
+module github.com/yanang007/gobuildd
 
 go 1.25.0
 

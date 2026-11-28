@@ -9,13 +9,13 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/internal/tracing"
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/internal/tracing"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 // Prog spans (ADR 0007) are named "{action} {target}"; each kind has its
-// own GOCACHED_TRACE_SKIP key.
+// own GOBUILDD_TRACE_SKIP key.
 type spanKind struct{ name, skipKey string }
 
 var (
@@ -28,15 +28,15 @@ var (
 
 // Prog span attributes.
 const (
-	cacheResultAttr = "gocached.cache.result" // get: hit or miss
-	backendAttr     = "gocached.backend"      // get hit: local or remote
-	kindAttrKey     = "gocached.kind"
-	sizeAttrKey     = "gocached.size"
-	uploadAttrKey   = "gocached.upload"
-	batchSizeAttr   = "gocached.batch_size"
-	uploadedAttr    = "gocached.uploaded" // upload: objects stored
-	skippedAttr     = "gocached.skipped"  // upload: objects whose kind was refused
-	failedAttr      = "gocached.failed"   // upload: objects that failed
+	cacheResultAttr = "gobuildd.cache.result" // get: hit or miss
+	backendAttr     = "gobuildd.backend"      // get hit: local or remote
+	kindAttrKey     = "gobuildd.kind"
+	sizeAttrKey     = "gobuildd.size"
+	uploadAttrKey   = "gobuildd.upload"
+	batchSizeAttr   = "gobuildd.batch_size"
+	uploadedAttr    = "gobuildd.uploaded" // upload: objects stored
+	skippedAttr     = "gobuildd.skipped"  // upload: objects whose kind was refused
+	failedAttr      = "gobuildd.failed"   // upload: objects that failed
 
 	// uploadFailedEvent is the upload span event of each failed object,
 	// with the OTel semantic convention attribute for the error.
@@ -197,6 +197,6 @@ func (t *tracer) flush(errOut io.Writer) {
 		spans = append(spans, sess)
 	}
 	if err := t.cfg.Record(spans...); err != nil {
-		fmt.Fprintf(errOut, "gocached trace: warning: writing prog spans: %v\n", err)
+		fmt.Fprintf(errOut, "gobuildd trace: warning: writing prog spans: %v\n", err)
 	}
 }

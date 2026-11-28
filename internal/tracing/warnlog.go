@@ -15,7 +15,7 @@ import (
 const (
 	warningsFile    = "warnings.log"
 	warningsLimit   = 64 << 10
-	warningsDropped = "gocached trace: further warnings dropped\n"
+	warningsDropped = "gobuildd trace: further warnings dropped\n"
 )
 
 // WarnLog returns a writer that appends to warnings.log in session directory

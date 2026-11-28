@@ -3,7 +3,7 @@ package tracectx_test
 import (
 	"testing"
 
-	"github.com/yanang007/gocached/internal/tracectx"
+	"github.com/yanang007/gobuildd/internal/tracectx"
 )
 
 const parent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"

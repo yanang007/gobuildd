@@ -16,14 +16,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/disk"
-	"github.com/yanang007/gocached/backend/remote"
-	"github.com/yanang007/gocached/chain"
-	"github.com/yanang007/gocached/internal/backendtest"
-	"github.com/yanang007/gocached/internal/server"
-	"github.com/yanang007/gocached/internal/wire"
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/backend/disk"
+	"github.com/yanang007/gobuildd/backend/remote"
+	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/internal/backendtest"
+	"github.com/yanang007/gobuildd/internal/server"
+	"github.com/yanang007/gobuildd/internal/wire"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 func start(t *testing.T, skip gocache.Set) *httptest.Server {

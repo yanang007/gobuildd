@@ -1,4 +1,4 @@
-# first run, empty cache (GOCACHED_TRACE_KEY=run-1)
+# first run, empty cache (GOBUILDD_TRACE_KEY=run-1)
 ci  20.50s
   build  15.07s
     gocacheprog  14.47s
@@ -6,7 +6,7 @@ ci  20.50s
       cache put x1053  (sum 5.19s)
     compile <package> x274  (sum 44.60s)
     asm <package> x84  (sum 3.93s)
-    link github.com/yanang007/gocached  0.42s
+    link github.com/yanang007/gobuildd  0.42s
   staticcheck  5.12s
     gocacheprog  4.86s
       cache get (miss) x329  (sum 0.03s)
@@ -19,14 +19,14 @@ ci  20.50s
       cache put x235  (sum 0.97s)
     compile <package> x54  (sum 10.12s)
 
-# second run, same cache (GOCACHED_TRACE_KEY=run-2)
+# second run, same cache (GOBUILDD_TRACE_KEY=run-2)
 ci  2.65s
   build  1.19s
     gocacheprog  0.95s
       cache get (hit) x778  (sum 0.26s)
       cache get (miss) x1  (sum 0.00s)
       cache put x1  (sum 0.00s)
-    link github.com/yanang007/gocached  0.43s
+    link github.com/yanang007/gobuildd  0.43s
   staticcheck  1.14s
     gocacheprog  0.93s
       cache get (hit) x390  (sum 0.11s)

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gocached/internal/tracing"
+	"github.com/yanang007/gobuildd/internal/tracing"
 )
 
 func TestOTLPRoundTripKeepsAttributeTypes(t *testing.T) {

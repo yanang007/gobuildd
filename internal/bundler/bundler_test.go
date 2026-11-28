@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gocached/internal/bundler"
+	"github.com/yanang007/gobuildd/internal/bundler"
 )
 
 // recorder collects the batches a Bundler hands off.

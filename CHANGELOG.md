@@ -10,7 +10,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking (Go API):** the Go toolchain protocols are public packages under `protocol/`, documented as unstable: `protocol/cacheprog`, `protocol/toolexec` (`Event` and argument parsing), `protocol/gocache` (the GOCACHE disk format and entry kinds as `gocache.Kind`) and `protocol/gocache/fsx`. `backend/gocache` is now `backend/disk`, and `backend` uses `gocache.Kind`, so other modules can implement a backend. The commands behave as before.
-- **Breaking:** the server is its own binary, `gocached-server`, which serves when run with no command; `gocached serve` is gone. `gocached` keeps `prog`, `toolexec` and `trace`, and no longer links the server or Prometheus. Both binaries have `help` and `version`. Releases ship one archive per binary (`gocached_<version>_<os>_<arch>`, `gocached-server_<version>_<os>_<arch>`), the image `ghcr.io/yanang007/gocached` holds only the server (entrypoint `gocached-server`, no `serve` argument), and `install.sh` installs the client unless `SERVER=1`. The binaries are built from `cmd/gocached` and `cmd/gocached-server`; there is no `package main` at the module root.
+- **Breaking:** the server is its own binary, `gobuildd-server`, which serves when run with no command; the old `serve` command is gone. `gobuildd` keeps `prog`, `toolexec` and `trace`, and no longer links the server or Prometheus. Both binaries have `help` and `version`. Releases ship one archive per binary (`gobuildd_<version>_<os>_<arch>`, `gobuildd-server_<version>_<os>_<arch>`), the image `ghcr.io/yanang007/gobuildd-server` holds only the server (entrypoint `gobuildd-server`, no `serve` argument), and `install.sh` installs the client unless `SERVER=1`. The binaries are built from `cmd/gobuildd` and `cmd/gobuildd-server`; there is no `package main` at the module root.
+- **Breaking:** the project is renamed to **GoBuild.d - Go Build Distributed**, `gobuildd` in every identifier. The repository and module are `github.com/yanang007/gobuildd`. Old names are not read as fallbacks: rename every variable in CI configs, dashboards and alerts. Trace and span IDs derived from `--key` and `GOBUILDD_TRACE_KEY` change, because the derivation hashes a domain string that contains the project name; this matters only when one trace mixes old and new binaries.
+
+  | Kind | Old | New |
+  | --- | --- | --- |
+  | Repository, module | `github.com/yanang007/gocached` | `github.com/yanang007/gobuildd` |
+  | Binary, package | `gocached`, `cmd/gocached` | `gobuildd`, `cmd/gobuildd` |
+  | Binary, package | `gocached-server`, `cmd/gocached-server` | `gobuildd-server`, `cmd/gobuildd-server` |
+  | Release archives | `gocached_<version>_<os>_<arch>`, `gocached-server_<version>_<os>_<arch>` | `gobuildd_<version>_<os>_<arch>`, `gobuildd-server_<version>_<os>_<arch>` |
+  | Image | `ghcr.io/yanang007/gocached` | `ghcr.io/yanang007/gobuildd-server` |
+  | Install script | `https://github.com/yanang007/gocached/releases/latest/download/install.sh` | `https://github.com/yanang007/gobuildd/releases/latest/download/install.sh` |
+  | Env var prefix | `GOCACHED_` | `GOBUILDD_` |
+  | Env vars | `GOCACHED_ADDR`, `GOCACHED_DIR`, `GOCACHED_DRAIN_TIMEOUT`, `GOCACHED_METRICS_PULL`, `GOCACHED_NODE_TAG`, `GOCACHED_PUSHGATEWAY`, `GOCACHED_PUSH_INTERVAL`, `GOCACHED_QUIET`, `GOCACHED_SHARE`, `GOCACHED_SKIP_KINDS`, `GOCACHED_TIMEOUT`, `GOCACHED_TOKEN`, `GOCACHED_URL` | `GOBUILDD_ADDR`, `GOBUILDD_DIR`, `GOBUILDD_DRAIN_TIMEOUT`, `GOBUILDD_METRICS_PULL`, `GOBUILDD_NODE_TAG`, `GOBUILDD_PUSHGATEWAY`, `GOBUILDD_PUSH_INTERVAL`, `GOBUILDD_QUIET`, `GOBUILDD_SHARE`, `GOBUILDD_SKIP_KINDS`, `GOBUILDD_TIMEOUT`, `GOBUILDD_TOKEN`, `GOBUILDD_URL` |
+  | Upload env vars | `GOCACHED_UPLOAD_BATCH_BYTES`, `GOCACHED_UPLOAD_BATCH_DELAY`, `GOCACHED_UPLOAD_BATCH_ITEMS`, `GOCACHED_UPLOAD_BUFFER_BYTES`, `GOCACHED_UPLOAD_CONCURRENCY`, `GOCACHED_UPLOAD_SMALL_MAX`, `GOCACHED_UPLOAD_TIMEOUT` | `GOBUILDD_UPLOAD_BATCH_BYTES`, `GOBUILDD_UPLOAD_BATCH_DELAY`, `GOBUILDD_UPLOAD_BATCH_ITEMS`, `GOBUILDD_UPLOAD_BUFFER_BYTES`, `GOBUILDD_UPLOAD_CONCURRENCY`, `GOBUILDD_UPLOAD_SMALL_MAX`, `GOBUILDD_UPLOAD_TIMEOUT` |
+  | Trace env vars | `GOCACHED_TRACE`, `GOCACHED_TRACE_ATTRS`, `GOCACHED_TRACE_BASE_DIR`, `GOCACHED_TRACE_EXPORT_BATCH`, `GOCACHED_TRACE_EXPORT_CONCURRENCY`, `GOCACHED_TRACE_FILE`, `GOCACHED_TRACE_KEY`, `GOCACHED_TRACE_RUSAGE`, `GOCACHED_TRACE_SESSION_DIR`, `GOCACHED_TRACE_SKIP`, `GOCACHED_TRACE_URL_TEMPLATE` | `GOBUILDD_TRACE`, `GOBUILDD_TRACE_ATTRS`, `GOBUILDD_TRACE_BASE_DIR`, `GOBUILDD_TRACE_EXPORT_BATCH`, `GOBUILDD_TRACE_EXPORT_CONCURRENCY`, `GOBUILDD_TRACE_FILE`, `GOBUILDD_TRACE_KEY`, `GOBUILDD_TRACE_RUSAGE`, `GOBUILDD_TRACE_SESSION_DIR`, `GOBUILDD_TRACE_SKIP`, `GOBUILDD_TRACE_URL_TEMPLATE` |
+  | Metrics | `gocached_requests_total`, `gocached_bytes_total`, `gocached_request_duration_seconds`, `gocached_batch_size` | `gobuildd_requests_total`, `gobuildd_bytes_total`, `gobuildd_request_duration_seconds`, `gobuildd_batch_size` |
+  | Pushgateway job, auth realm | `gocached` | `gobuildd` |
+  | HTTP header | `Gocached-Node-Tag` | `Gobuildd-Node-Tag` |
+  | Batch part headers | `Gocached-Action-Id`, `Gocached-Output-Id`, `Gocached-Size`, `Gocached-Kind`, `Gocached-Time` | `Gobuildd-Action-Id`, `Gobuildd-Output-Id`, `Gobuildd-Size`, `Gobuildd-Kind`, `Gobuildd-Time` |
+  | Span attributes | `gocached.*`: `action_id`, `backend`, `batch_size`, `cache.result`, `cpu.system`, `cpu.user`, `exit_code`, `failed`, `kind`, `memory.peak`, `node_tag`, `output`, `package`, `size`, `skipped`, `tool`, `upload`, `uploaded` | `gobuildd.*`, same suffixes |
+  | Private cache dir | `<user cache dir>/gocached` | `<user cache dir>/gobuildd` |
+  | Trace session base dir | `<temp dir>/gocached-trace` | `<temp dir>/gobuildd-trace` |
+  | Trace file of `trace exec --go` without an exporter | `gocached-trace.jsonl` | `gobuildd-trace.jsonl` |
+  | Log and error prefixes | `gocached: `, `gocached prog`, `gocached toolexec: `, `gocached trace: `, `gocached upload: ` | `gobuildd: `, `gobuildd prog`, `gobuildd toolexec: `, `gobuildd trace: `, `gobuildd upload: ` |
 
 ## [0.6.2] - 2026-11-21
 

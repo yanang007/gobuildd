@@ -15,7 +15,7 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/yanang007/gocached/protocol/gocache/fsx"
+	"github.com/yanang007/gobuildd/protocol/gocache/fsx"
 )
 
 // Exporter sends finished spans to a trace backend.
@@ -27,11 +27,11 @@ type Exporter interface {
 // where spans are exported. The zero value of each field means "not set".
 type Config struct {
 	// SessionDir, if set, is the session directory for every trace
-	// (GOCACHED_TRACE_SESSION_DIR). Otherwise each session is a
+	// (GOBUILDD_TRACE_SESSION_DIR). Otherwise each session is a
 	// subdirectory of BaseDir.
 	SessionDir string
-	BaseDir    string // GOCACHED_TRACE_BASE_DIR, default DefaultBaseDir()
-	// Key (GOCACHED_TRACE_KEY) derives the outermost span ID, the trace ID
+	BaseDir    string // GOBUILDD_TRACE_BASE_DIR, default DefaultBaseDir()
+	// Key (GOBUILDD_TRACE_KEY) derives the outermost span ID, the trace ID
 	// when there is no parent, and the session directory name.
 	Key     string
 	Service string   // service.name of new spans
@@ -40,24 +40,24 @@ type Config struct {
 	// Start, if set, is the start time of spans opened by Begin instead of now.
 	Start     time.Time
 	Exporters []Exporter
-	// Batch (GOCACHED_TRACE_EXPORT_BATCH) is the most spans sent in one
+	// Batch (GOBUILDD_TRACE_EXPORT_BATCH) is the most spans sent in one
 	// export request; 0 means DefaultExportBatch.
 	Batch int
-	// Concurrency (GOCACHED_TRACE_EXPORT_CONCURRENCY) is the most batches
+	// Concurrency (GOBUILDD_TRACE_EXPORT_CONCURRENCY) is the most batches
 	// sent at once; 0 means DefaultExportConcurrency.
 	Concurrency int
-	// URLTemplate (GOCACHED_TRACE_URL_TEMPLATE), if set, is the trace's
+	// URLTemplate (GOBUILDD_TRACE_URL_TEMPLATE), if set, is the trace's
 	// address in a backend, with {trace_id} replaced by the trace ID. Export
 	// reports it instead of the bare trace ID.
 	URLTemplate string
 	// Warn receives warnings that do not stop the operation, such as a
-	// non-empty GOCACHED_TRACE_SESSION_DIR. Nil discards them.
+	// non-empty GOBUILDD_TRACE_SESSION_DIR. Nil discards them.
 	Warn io.Writer
-	// Rusage (GOCACHED_TRACE_RUSAGE) adds the CPU time and peak memory of
+	// Rusage (GOBUILDD_TRACE_RUSAGE) adds the CPU time and peak memory of
 	// the child process to tool and `trace exec` spans, see UsageAttrs.
 	Rusage bool
 
-	skip map[string]bool // span types from GOCACHED_TRACE_SKIP, see Skip
+	skip map[string]bool // span types from GOBUILDD_TRACE_SKIP, see Skip
 }
 
 // Export batching defaults.
@@ -66,9 +66,9 @@ const (
 	DefaultExportConcurrency = 4
 )
 
-// DefaultBaseDir is <tmp>/gocached-trace.
+// DefaultBaseDir is <tmp>/gobuildd-trace.
 func DefaultBaseDir() string {
-	return filepath.Join(os.TempDir(), "gocached-trace")
+	return filepath.Join(os.TempDir(), "gobuildd-trace")
 }
 
 // SessionDirFor returns the session directory for a trace: SessionDir if
@@ -82,7 +82,7 @@ func (c Config) SessionDirFor(traceID trace.TraceID) string {
 		base = DefaultBaseDir()
 	}
 	if c.Key != "" {
-		h := sha256.Sum256([]byte("gocached trace session\x00" + c.Key))
+		h := sha256.Sum256([]byte("gobuildd trace session\x00" + c.Key))
 		return filepath.Join(base, "key-"+hex.EncodeToString(h[:16]))
 	}
 	return filepath.Join(base, traceID.String())
@@ -146,14 +146,14 @@ func (c Config) Begin(parent trace.SpanContext, name string, attrs []Attr) (trac
 	dir := c.SessionDirFor(s.TraceID)
 	if outermost && c.SessionDir != "" && c.Warn != nil {
 		if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
-			fmt.Fprintf(c.Warn, "gocached trace: warning: GOCACHED_TRACE_SESSION_DIR %s is not empty; using it anyway\n", dir)
+			fmt.Fprintf(c.Warn, "gobuildd trace: warning: GOBUILDD_TRACE_SESSION_DIR %s is not empty; using it anyway\n", dir)
 		}
 	}
 	// An open record with the same span ID is left by a crashed run with the
 	// same Key: it is replaced, so the span starts now.
 	path := openPath(dir, s)
 	if _, err := os.Stat(path); err == nil && c.Warn != nil {
-		fmt.Fprintf(c.Warn, "gocached trace: warning: span %s is still open from an earlier run; restarting it\n", s.SpanID)
+		fmt.Fprintf(c.Warn, "gobuildd trace: warning: span %s is still open from an earlier run; restarting it\n", s.SpanID)
 	}
 	err := fsx.WriteReplace(path, func(w io.Writer) error { return WriteOTLP(w, []Span{s}) })
 	if err != nil {
@@ -286,7 +286,7 @@ func (c Config) Export(dir string) error {
 		return readErr
 	}
 	if len(c.Exporters) == 0 {
-		return errors.Join(readErr, errors.New("no exporter configured (set OTEL_EXPORTER_OTLP_ENDPOINT or GOCACHED_TRACE_FILE); spans kept in "+dir))
+		return errors.Join(readErr, errors.New("no exporter configured (set OTEL_EXPORTER_OTLP_ENDPOINT or GOBUILDD_TRACE_FILE); spans kept in "+dir))
 	}
 	errs := c.sendBatches(batches)
 	failed := map[int]bool{}
@@ -342,7 +342,7 @@ func (c Config) reportExport(batches []batch) {
 		if c.URLTemplate != "" {
 			id = strings.ReplaceAll(c.URLTemplate, "{trace_id}", id)
 		}
-		fmt.Fprintf(c.Warn, "gocached trace: exported %d spans of trace %s\n", counts[tid], id)
+		fmt.Fprintf(c.Warn, "gobuildd trace: exported %d spans of trace %s\n", counts[tid], id)
 	}
 }
 
@@ -444,7 +444,7 @@ func (c Config) ExportAll() error {
 }
 
 func keySpanID(key string) trace.SpanID {
-	h := sha256.Sum256([]byte("gocached trace span\x00" + key))
+	h := sha256.Sum256([]byte("gobuildd trace span\x00" + key))
 	var id trace.SpanID
 	copy(id[:], h[:])
 	if !id.IsValid() {
@@ -454,7 +454,7 @@ func keySpanID(key string) trace.SpanID {
 }
 
 func keyTraceID(key string) trace.TraceID {
-	h := sha256.Sum256([]byte("gocached trace id\x00" + key))
+	h := sha256.Sum256([]byte("gobuildd trace id\x00" + key))
 	var id trace.TraceID
 	copy(id[:], h[:])
 	if !id.IsValid() {

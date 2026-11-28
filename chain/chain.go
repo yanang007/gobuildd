@@ -20,8 +20,8 @@ import (
 	"os"
 	"sync"
 
-	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/disk"
+	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/backend/disk"
 )
 
 // Chain is an ordered list of backends whose first element is local disk.

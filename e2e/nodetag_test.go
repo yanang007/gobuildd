@@ -9,9 +9,9 @@ import (
 )
 
 func TestNodeTagReachesServerMetrics(t *testing.T) {
-	url, _ := runServe(t, gocacheDir(t), "GOCACHED_METRICS_PULL=1")
+	url, _ := runServe(t, freshGOCACHE(t), "GOBUILDD_METRICS_PULL=1")
 	s := parseStats(t, goBuild(t, t.TempDir(), filepath.Join(t.TempDir(), "out"),
-		"GOCACHED_URL="+url, "GOCACHED_NODE_TAG=ci-linux/backend"))
+		"GOBUILDD_URL="+url, "GOBUILDD_NODE_TAG=ci-linux/backend"))
 	if s["upload_ok"] == 0 {
 		t.Fatalf("the tagged client should upload, got %v", s)
 	}
@@ -27,8 +27,8 @@ func TestNodeTagReachesServerMetrics(t *testing.T) {
 }
 
 func TestInvalidNodeTagFailsFast(t *testing.T) {
-	out := runFailing(t, []string{gocachedBin, "prog"}, "GOCACHED_DIR="+t.TempDir(), "GOCACHED_NODE_TAG=has space")
-	if !strings.Contains(out, "GOCACHED_NODE_TAG") {
+	out := runFailing(t, []string{gobuilddBin, "prog"}, "GOBUILDD_DIR="+t.TempDir(), "GOBUILDD_NODE_TAG=has space")
+	if !strings.Contains(out, "GOBUILDD_NODE_TAG") {
 		t.Fatalf("output does not name the variable:\n%s", out)
 	}
 }

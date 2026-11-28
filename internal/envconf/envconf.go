@@ -13,14 +13,14 @@ import (
 
 	"github.com/caarlos0/env/v11"
 
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 // CacheDirEnv is the environment shared by the client and the server that
 // selects the cache dir. Both resolve it with gocache.Resolve (ADR 0003).
 type CacheDirEnv struct {
-	Dir    string `env:"GOCACHED_DIR"`
-	Shared Flag   `env:"GOCACHED_SHARE"`
+	Dir    string `env:"GOBUILDD_DIR"`
+	Shared Flag   `env:"GOBUILDD_SHARE"`
 }
 
 // Resolve replaces Dir with the resolved cache dir.
@@ -34,8 +34,8 @@ func (e *CacheDirEnv) Resolve() error {
 // bounds one upload batch: the client's batching limits and the server's
 // hard limits (ADR 0005).
 type BatchLimits struct {
-	BatchItems Count `env:"GOCACHED_UPLOAD_BATCH_ITEMS"`
-	BatchBytes Count `env:"GOCACHED_UPLOAD_BATCH_BYTES"`
+	BatchItems Count `env:"GOBUILDD_UPLOAD_BATCH_ITEMS"`
+	BatchBytes Count `env:"GOBUILDD_UPLOAD_BATCH_BYTES"`
 }
 
 // Parse fills cfg from the environment. An unset or empty variable keeps
@@ -107,7 +107,7 @@ func (c *Count) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// KindSet is a GOCACHED_SKIP_KINDS list: comma-separated kind names. "none"
+// KindSet is a GOBUILDD_SKIP_KINDS list: comma-separated kind names. "none"
 // is the empty set and "all" is every kind, including other; neither
 // combines with names.
 type KindSet gocache.Set

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 // actionID returns a deterministic 32-byte action ID for tests.

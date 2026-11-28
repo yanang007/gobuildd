@@ -1,4 +1,4 @@
-// Package toolexec implements `gocached toolexec`, a transparent -toolexec
+// Package toolexec implements `gobuildd toolexec`, a transparent -toolexec
 // wrapper (ADR 0006). It parses each tool invocation into a
 // protocol/toolexec Event, calls read-only hooks before and after the tool,
 // and runs the tool unchanged.
@@ -12,9 +12,9 @@ import (
 	"os/exec"
 	"time"
 
-	"github.com/yanang007/gocached/internal/envx"
-	"github.com/yanang007/gocached/internal/rusage"
-	"github.com/yanang007/gocached/protocol/toolexec"
+	"github.com/yanang007/gobuildd/internal/envx"
+	"github.com/yanang007/gobuildd/internal/rusage"
+	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
 // Event is one tool invocation by go, parsed from the wrapper's arguments
@@ -60,7 +60,7 @@ type Options struct {
 // writes to stdout: the tool's -V=full output is part of every action ID.
 func Run(args []string, opts Options) int {
 	if len(args) == 0 {
-		fmt.Fprintln(opts.Stderr, "gocached toolexec: missing tool")
+		fmt.Fprintln(opts.Stderr, "gobuildd toolexec: missing tool")
 		return 2
 	}
 	env := opts.Env
@@ -107,7 +107,7 @@ func exitCode(err error, stderr io.Writer) int {
 	if errors.As(err, &exitErr) && exitErr.ExitCode() >= 0 {
 		return exitErr.ExitCode()
 	}
-	fmt.Fprintln(stderr, "gocached toolexec:", err)
+	fmt.Fprintln(stderr, "gobuildd toolexec:", err)
 	return 1
 }
 
@@ -118,11 +118,11 @@ func callHook(warn io.Writer, phase string, f func() error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			fmt.Fprintf(warn, "gocached toolexec: %s hook panicked: %v\n", phase, r)
+			fmt.Fprintf(warn, "gobuildd toolexec: %s hook panicked: %v\n", phase, r)
 		}
 	}()
 	if err := f(); err != nil {
-		fmt.Fprintf(warn, "gocached toolexec: %s hook: %v\n", phase, err)
+		fmt.Fprintf(warn, "gobuildd toolexec: %s hook: %v\n", phase, err)
 	}
 }
 

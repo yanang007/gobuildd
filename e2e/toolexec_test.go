@@ -14,11 +14,11 @@ import (
 	"testing"
 )
 
-// toolexecFlags is GOFLAGS that runs every tool through gocached toolexec.
+// toolexecFlags is GOFLAGS that runs every tool through gobuildd toolexec.
 func toolexecFlags() string {
 	// GOFLAGS is split into words first, then -toolexec's value again, so
 	// the flag is one single-quoted word holding a double-quoted path.
-	return `'-toolexec="` + gocachedBin + `" toolexec'`
+	return `'-toolexec="` + gobuilddBin + `" toolexec'`
 }
 
 // goWith runs go with args in dir, GOCACHE=gocache, no GOCACHEPROG and the
@@ -27,7 +27,7 @@ func goWith(t *testing.T, dir, gocache string, args []string, extraEnv ...string
 	t.Helper()
 	cmd := exec.Command("go", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOCACHE="+gocache, "GOCACHEPROG=", "GOFLAGS=", "GOWORK=off", "GOCACHED_TRACE=")
+	cmd.Env = append(os.Environ(), "GOCACHE="+gocache, "GOCACHEPROG=", "GOFLAGS=", "GOWORK=off", "GOBUILDD_TRACE=")
 	cmd.Env = append(cmd.Env, extraEnv...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -111,8 +111,8 @@ func TestToolexecPassesFlagLikeToolArgumentsThrough(t *testing.T) {
 		{"--", "-h"},
 		{"-h", "--help", "help", "version", "-o", "x.a", "--", "a.go"},
 	} {
-		cmd := exec.Command(gocachedBin, append([]string{"toolexec", exe}, args...)...)
-		cmd.Env = append(os.Environ(), echoArgsEnv+"=1", "GOCACHED_TRACE=")
+		cmd := exec.Command(gobuilddBin, append([]string{"toolexec", exe}, args...)...)
+		cmd.Env = append(os.Environ(), echoArgsEnv+"=1", "GOBUILDD_TRACE=")
 		out, err := cmd.Output()
 		if err != nil {
 			t.Fatalf("toolexec %q: %v", args, err)
@@ -135,7 +135,7 @@ func TestToolexecKeepsActionIDsAndBinary(t *testing.T) {
 	plain := buildWithGraph(t, fixture)
 	for _, trace := range []string{"", "1"} {
 		t.Run("trace="+trace, func(t *testing.T) {
-			wrapped := buildWithGraph(t, fixture, "GOFLAGS="+toolexecFlags(), "GOCACHED_TRACE="+trace)
+			wrapped := buildWithGraph(t, fixture, "GOFLAGS="+toolexecFlags(), "GOBUILDD_TRACE="+trace)
 			if diff := diffActionIDs(plain.actionIDs, wrapped.actionIDs); len(diff) > 0 {
 				t.Errorf("action IDs differ with toolexec:\n%s", strings.Join(diff, "\n"))
 			}
@@ -155,7 +155,7 @@ func TestToolexecSharesCacheWithPlainGo(t *testing.T) {
 	// other way round) must compile nothing.
 	for _, first := range []string{"toolexec", "plain"} {
 		t.Run("first="+first, func(t *testing.T) {
-			wrapper := []string{"GOFLAGS=" + toolexecFlags(), "GOCACHED_TRACE=1"}
+			wrapper := []string{"GOFLAGS=" + toolexecFlags(), "GOBUILDD_TRACE=1"}
 			fill, check := wrapper, []string(nil)
 			if first == "plain" {
 				fill, check = nil, wrapper
@@ -187,7 +187,7 @@ func TestToolexecKeepsFailingCompileOutput(t *testing.T) {
 		t.Fatalf("plain build of a broken module: exit %d, stderr %q", wantCode, wantStderr)
 	}
 	for _, trace := range []string{"", "1"} {
-		code, stderr := goWith(t, dir, t.TempDir(), build, "GOFLAGS="+toolexecFlags(), "GOCACHED_TRACE="+trace)
+		code, stderr := goWith(t, dir, t.TempDir(), build, "GOFLAGS="+toolexecFlags(), "GOBUILDD_TRACE="+trace)
 		if code != wantCode || stderr != wantStderr {
 			t.Errorf("trace=%q: exit %d, stderr:\n%s\nwant exit %d, stderr:\n%s", trace, code, stderr, wantCode, wantStderr)
 		}

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/yanang007/gocached/protocol/gocache/fsx"
+	"github.com/yanang007/gobuildd/protocol/gocache/fsx"
 )
 
 func writeString(s string) func(io.Writer) error {

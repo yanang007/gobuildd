@@ -1,4 +1,4 @@
-// Package server implements the gocached HTTP cache API over a chain whose
+// Package server implements the gobuildd HTTP cache API over a chain whose
 // first backend is a GOCACHE-format directory. The wire format is defined in
 // internal/wire.
 package server
@@ -13,10 +13,10 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/yanang007/gocached/backend/disk"
-	"github.com/yanang007/gocached/chain"
-	"github.com/yanang007/gocached/internal/wire"
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/backend/disk"
+	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/internal/wire"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 // Default batch limits, matching the client's defaults.
@@ -93,7 +93,7 @@ func logf(r *http.Request, format string, args ...any) {
 	if tag := wire.NodeTagOf(r); tag != "" {
 		msg += " (node_tag=" + tag + ")"
 	}
-	log.Print("gocached: " + msg)
+	log.Print("gobuildd: " + msg)
 }
 
 type itemHookKey struct{}

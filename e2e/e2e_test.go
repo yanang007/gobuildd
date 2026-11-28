@@ -26,20 +26,20 @@ import (
 	"time"
 )
 
-// gocachedBin and serverBin are the paths to the client and server binaries
+// gobuilddBin and serverBin are the paths to the client and server binaries
 // built once for all e2e tests.
-var gocachedBin, serverBin string
+var gobuilddBin, serverBin string
 
 // echoArgsEnv, when set, makes the test binary a fake tool that prints its
 // arguments as a JSON array and exits.
-const echoArgsEnv = "GOCACHED_E2E_ECHO_ARGS"
+const echoArgsEnv = "GOBUILDD_E2E_ECHO_ARGS"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(echoArgsEnv) != "" {
 		json.NewEncoder(os.Stdout).Encode(os.Args[1:])
 		os.Exit(0)
 	}
-	dir, err := os.MkdirTemp("", "gocached-e2e-bin")
+	dir, err := os.MkdirTemp("", "gobuildd-e2e-bin")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -47,12 +47,12 @@ func TestMain(m *testing.M) {
 	for _, b := range []struct {
 		path *string
 		name string
-	}{{&gocachedBin, "gocached"}, {&serverBin, "gocached-server"}} {
+	}{{&gobuilddBin, "gobuildd"}, {&serverBin, "gobuildd-server"}} {
 		*b.path = filepath.Join(dir, b.name)
 		if runtime.GOOS == "windows" {
 			*b.path += ".exe"
 		}
-		build := exec.Command("go", "build", "-o", *b.path, "github.com/yanang007/gocached/cmd/"+b.name)
+		build := exec.Command("go", "build", "-o", *b.path, "github.com/yanang007/gobuildd/cmd/"+b.name)
 		if out, err := build.CombinedOutput(); err != nil {
 			fmt.Fprintf(os.Stderr, "building %s: %v\n%s", b.name, err, out)
 			os.RemoveAll(dir)
@@ -67,7 +67,7 @@ func TestMain(m *testing.M) {
 // stats holds the counters parsed from the prog stderr stats line.
 type stats map[string]int
 
-var statsLine = regexp.MustCompile(`(?m)^gocached: (.*)$`)
+var statsLine = regexp.MustCompile(`(?m)^gobuildd: (.*)$`)
 var statsField = regexp.MustCompile(`(\w+)=(\d+)`)
 
 // parseStats extracts the counters from the single stats line in stderr.
@@ -86,7 +86,7 @@ func parseStats(t *testing.T, stderr string) stats {
 }
 
 // goBuild runs `go build -trimpath` on the fixture module with GOCACHEPROG
-// pointing at gocached prog, and returns stderr.
+// pointing at gobuildd prog, and returns stderr.
 // out is the -o target. Builds that should share cache hits must use the same
 // out: go hashes the output path into one action, so a different -o path
 // causes one legitimate miss.
@@ -99,12 +99,12 @@ func goBuild(t *testing.T, cacheDir, out string, extraEnv ...string) string {
 	cmd := exec.Command("go", "build", "-trimpath", "-o", out, ".")
 	cmd.Dir = fixture
 	cmd.Env = append(os.Environ(),
-		`GOCACHEPROG="`+gocachedBin+`" prog`,
+		`GOCACHEPROG="`+gobuilddBin+`" prog`,
 		"GOCACHE="+t.TempDir(), // go still opens a DiskCache for non-build data
-		"GOCACHED_DIR="+cacheDir,
-		"GOCACHED_SHARE=",
-		"GOCACHED_QUIET=",
-		"GOCACHED_SKIP_KINDS=none", // upload everything unless a test says otherwise
+		"GOBUILDD_DIR="+cacheDir,
+		"GOBUILDD_SHARE=",
+		"GOBUILDD_QUIET=",
+		"GOBUILDD_SKIP_KINDS=none", // upload everything unless a test says otherwise
 		"GOFLAGS=",
 		"GOWORK=off",
 	)
@@ -135,9 +135,9 @@ func TestLocalDiskSecondBuildHitsEverything(t *testing.T) {
 	}
 }
 
-// gocacheDir returns a fresh directory that serve accepts as a GOCACHE: it
+// freshGOCACHE returns a fresh directory that serve accepts as a GOCACHE: it
 // holds the README go writes when it initializes a cache dir.
-func gocacheDir(t *testing.T) string {
+func freshGOCACHE(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "README"), []byte("test cache\n"), 0o666); err != nil {
@@ -146,21 +146,21 @@ func gocacheDir(t *testing.T) string {
 	return dir
 }
 
-// startServer runs gocached-server on a free port backed by a fresh cache
+// startServer runs gobuildd-server on a free port backed by a fresh cache
 // dir and returns its base URL. The server is killed when the test ends.
 func startServer(t *testing.T) string {
 	t.Helper()
-	return startServerAt(t, gocacheDir(t))
+	return startServerAt(t, freshGOCACHE(t))
 }
 
-// startServerAt runs gocached-server over an existing GOCACHE dir.
+// startServerAt runs gobuildd-server over an existing GOCACHE dir.
 func startServerAt(t *testing.T, dir string) string {
 	t.Helper()
 	url, _ := runServe(t, dir)
 	return url
 }
 
-// runServe runs gocached-server over dir on a free port, without a token
+// runServe runs gobuildd-server over dir on a free port, without a token
 // unless extraEnv sets one. It returns the base URL and the log lines printed
 // up to and including the "listening on" line. The server is killed when the
 // test ends.
@@ -168,11 +168,11 @@ func runServe(t *testing.T, dir string, extraEnv ...string) (url, startupLog str
 	t.Helper()
 	cmd := exec.Command(serverBin)
 	cmd.Env = append(os.Environ(),
-		"GOCACHED_DIR="+dir,
-		"GOCACHED_SHARE=",
-		"GOCACHED_ADDR=127.0.0.1:0",
-		"GOCACHED_TOKEN=",
-		"GOCACHED_SKIP_KINDS=none", // store everything unless a test says otherwise
+		"GOBUILDD_DIR="+dir,
+		"GOBUILDD_SHARE=",
+		"GOBUILDD_ADDR=127.0.0.1:0",
+		"GOBUILDD_TOKEN=",
+		"GOBUILDD_SKIP_KINDS=none", // store everything unless a test says otherwise
 	)
 	cmd.Env = append(cmd.Env, extraEnv...)
 	stderr, err := cmd.StderrPipe()
@@ -214,12 +214,12 @@ func TestSecondClientHitsRemoteEverything(t *testing.T) {
 	url := startServer(t)
 	out := filepath.Join(t.TempDir(), "out")
 
-	a := parseStats(t, goBuild(t, t.TempDir(), out, "GOCACHED_URL="+url))
+	a := parseStats(t, goBuild(t, t.TempDir(), out, "GOBUILDD_URL="+url))
 	if a["miss"] == 0 || a["put"] == 0 || a["upload_ok"] == 0 || a["upload_fail"] != 0 {
 		t.Fatalf("client A should miss, put and upload, got %v", a)
 	}
 
-	b := parseStats(t, goBuild(t, t.TempDir(), out, "GOCACHED_URL="+url))
+	b := parseStats(t, goBuild(t, t.TempDir(), out, "GOBUILDD_URL="+url))
 	if b["miss"] != 0 {
 		t.Fatalf("client B should not miss, got %v", b)
 	}
@@ -250,7 +250,7 @@ func TestUnreachableServerCostsAtMostThreeTimeouts(t *testing.T) {
 
 	start = time.Now()
 	s := parseStats(t, goBuild(t, t.TempDir(), out,
-		"GOCACHED_URL="+closedURL(t), "GOCACHED_TIMEOUT="+timeout.String()))
+		"GOBUILDD_URL="+closedURL(t), "GOBUILDD_TIMEOUT="+timeout.String()))
 	elapsed := time.Since(start)
 
 	if s["hit_remote"] != 0 || s["miss"] == 0 {
@@ -323,14 +323,14 @@ func TestTamperedRemoteBodyIsAMiss(t *testing.T) {
 	url := startServer(t)
 	out := filepath.Join(t.TempDir(), "out")
 
-	a := parseStats(t, goBuild(t, t.TempDir(), out, "GOCACHED_URL="+url))
+	a := parseStats(t, goBuild(t, t.TempDir(), out, "GOBUILDD_URL="+url))
 	if a["upload_ok"] == 0 {
 		t.Fatalf("client A should populate the server, got %v", a)
 	}
 
 	dirB := t.TempDir()
 	proxy, untouched := tamperingProxy(t, url)
-	b := parseStats(t, goBuild(t, dirB, out, "GOCACHED_URL="+proxy))
+	b := parseStats(t, goBuild(t, dirB, out, "GOBUILDD_URL="+proxy))
 	// Only empty outputs, which the proxy cannot corrupt, may still hit.
 	if b["hit_remote"] != int(untouched.Load()) || b["miss"] == 0 {
 		t.Fatalf("tampered downloads should be misses (untouched empty hits: %d), got %v", untouched.Load(), b)
@@ -346,18 +346,18 @@ func TestTamperedRemoteBodyIsAMiss(t *testing.T) {
 func TestWithoutURLStaysLocal(t *testing.T) {
 	s := parseStats(t, goBuild(t, t.TempDir(), filepath.Join(t.TempDir(), "out")))
 	if s["hit_remote"] != 0 || s["upload_ok"] != 0 || s["upload_fail"] != 0 {
-		t.Fatalf("without GOCACHED_URL nothing should touch remote, got %v", s)
+		t.Fatalf("without GOBUILDD_URL nothing should touch remote, got %v", s)
 	}
 }
 
 func TestQuietSilencesStatsLine(t *testing.T) {
-	stderr := goBuild(t, t.TempDir(), filepath.Join(t.TempDir(), "out"), "GOCACHED_QUIET=1")
+	stderr := goBuild(t, t.TempDir(), filepath.Join(t.TempDir(), "out"), "GOBUILDD_QUIET=1")
 	if statsLine.MatchString(stderr) {
-		t.Fatalf("GOCACHED_QUIET=1 should silence the stats line, got:\n%s", stderr)
+		t.Fatalf("GOBUILDD_QUIET=1 should silence the stats line, got:\n%s", stderr)
 	}
 }
 
-// putProxy starts an in-process proxy in front of the gocached server at
+// putProxy starts an in-process proxy in front of the gobuildd server at
 // target. Every PUT goes to onPut, which may forward it through next or
 // answer itself; everything else is forwarded unchanged.
 func putProxy(t *testing.T, target string, onPut func(w http.ResponseWriter, r *http.Request, next http.Handler)) string {
@@ -390,7 +390,7 @@ func TestSlowUploadsDoNotBlockPutsAndDrainOnClose(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "out")
 
 	start := time.Now()
-	a := parseStats(t, goBuild(t, t.TempDir(), out, "GOCACHED_URL="+slow))
+	a := parseStats(t, goBuild(t, t.TempDir(), out, "GOBUILDD_URL="+slow))
 	elapsed := time.Since(start)
 	t.Logf("build %v, drain %dms, %d puts in %d upload batches", elapsed, a["drain"], a["put"], batches.Load())
 	// Close drains: every upload reached the server before prog exited.
@@ -407,7 +407,7 @@ func TestSlowUploadsDoNotBlockPutsAndDrainOnClose(t *testing.T) {
 		t.Fatalf("close had no pending uploads to drain; puts look blocked on uploads, got %v", a)
 	}
 
-	b := parseStats(t, goBuild(t, t.TempDir(), out, "GOCACHED_URL="+server))
+	b := parseStats(t, goBuild(t, t.TempDir(), out, "GOBUILDD_URL="+server))
 	if b["miss"] != 0 || b["hit_remote"] == 0 {
 		t.Fatalf("client B should hit everything client A uploaded, got %v", b)
 	}
@@ -426,7 +426,7 @@ func TestHungUploadsAreDroppedAfterDrainTimeout(t *testing.T) {
 
 	start := time.Now()
 	s := parseStats(t, goBuild(t, t.TempDir(), filepath.Join(t.TempDir(), "out"),
-		"GOCACHED_URL="+stuck, "GOCACHED_DRAIN_TIMEOUT=1s"))
+		"GOBUILDD_URL="+stuck, "GOBUILDD_DRAIN_TIMEOUT=1s"))
 	elapsed := time.Since(start)
 	if elapsed > 20*time.Second {
 		t.Fatalf("build took %v; hung uploads should neither block puts nor outlast the drain timeout", elapsed)
@@ -443,7 +443,7 @@ func TestFailingUploadsDoNotFailTheBuild(t *testing.T) {
 	broken := putProxy(t, startServer(t), func(w http.ResponseWriter, r *http.Request, _ http.Handler) {
 		http.Error(w, "disk full", http.StatusInternalServerError)
 	})
-	s := parseStats(t, goBuild(t, t.TempDir(), filepath.Join(t.TempDir(), "out"), "GOCACHED_URL="+broken))
+	s := parseStats(t, goBuild(t, t.TempDir(), filepath.Join(t.TempDir(), "out"), "GOBUILDD_URL="+broken))
 	if s["put"] == 0 || s["upload_fail"] != s["put"] || s["upload_ok"] != 0 {
 		t.Fatalf("every upload should fail and be counted, got %v", s)
 	}
@@ -475,18 +475,18 @@ func TestClientHitsCacheWarmedByHostGo(t *testing.T) {
 	plainGoBuild(t, hostCache, out)
 	url := startServerAt(t, hostCache)
 
-	s := parseStats(t, goBuild(t, t.TempDir(), out, "GOCACHED_URL="+url))
+	s := parseStats(t, goBuild(t, t.TempDir(), out, "GOBUILDD_URL="+url))
 	if s["miss"] != 0 || s["hit_remote"] == 0 {
 		t.Fatalf("client should hit the host-warmed cache entirely, got %v", s)
 	}
 }
 
 func TestHostGoHitsObjectsUploadedByClient(t *testing.T) {
-	hostCache := gocacheDir(t)
+	hostCache := freshGOCACHE(t)
 	url := startServerAt(t, hostCache)
 	out := filepath.Join(t.TempDir(), "out")
 
-	s := parseStats(t, goBuild(t, t.TempDir(), out, "GOCACHED_URL="+url))
+	s := parseStats(t, goBuild(t, t.TempDir(), out, "GOBUILDD_URL="+url))
 	if s["upload_ok"] == 0 || s["upload_fail"] != 0 {
 		t.Fatalf("client should upload its objects, got %v", s)
 	}
@@ -498,7 +498,7 @@ func TestHostGoHitsObjectsUploadedByClient(t *testing.T) {
 	}
 }
 
-// runFailing runs gocached with args and env, expecting it to exit with an
+// runFailing runs gobuildd with args and env, expecting it to exit with an
 // error within 10s, and returns its combined output. args[0] is the binary.
 func runFailing(t *testing.T, args []string, env ...string) string {
 	t.Helper()
@@ -528,16 +528,16 @@ func TestInvalidDurationsFailFast(t *testing.T) {
 		env  []string
 		name string
 	}{
-		{[]string{gocachedBin, "prog"}, []string{"GOCACHED_DIR=" + t.TempDir(), "GOCACHED_URL=http://127.0.0.1:1", "GOCACHED_TIMEOUT=soon"}, "GOCACHED_TIMEOUT"},
-		{[]string{gocachedBin, "prog"}, []string{"GOCACHED_DIR=" + t.TempDir(), "GOCACHED_DRAIN_TIMEOUT=-1s"}, "GOCACHED_DRAIN_TIMEOUT"},
-		{[]string{serverBin}, []string{"GOCACHED_DIR=" + gocacheDir(t), "GOCACHED_ADDR=127.0.0.1:0", "GOCACHED_PUSH_INTERVAL=0"}, "GOCACHED_PUSH_INTERVAL"},
-		{[]string{gocachedBin, "prog"}, []string{"GOCACHED_DIR=" + t.TempDir(), "GOCACHED_UPLOAD_BATCH_BYTES=4MiB"}, "GOCACHED_UPLOAD_BATCH_BYTES"},
-		{[]string{gocachedBin, "prog"}, []string{"GOCACHED_DIR=" + t.TempDir(), "GOCACHED_UPLOAD_CONCURRENCY=0"}, "GOCACHED_UPLOAD_CONCURRENCY"},
-		{[]string{gocachedBin, "prog"}, []string{"GOCACHED_DIR=" + t.TempDir(), "GOCACHED_UPLOAD_BATCH_DELAY=never"}, "GOCACHED_UPLOAD_BATCH_DELAY"},
-		{[]string{serverBin}, []string{"GOCACHED_DIR=" + gocacheDir(t), "GOCACHED_ADDR=127.0.0.1:0", "GOCACHED_UPLOAD_BATCH_ITEMS=-3"}, "GOCACHED_UPLOAD_BATCH_ITEMS"},
+		{[]string{gobuilddBin, "prog"}, []string{"GOBUILDD_DIR=" + t.TempDir(), "GOBUILDD_URL=http://127.0.0.1:1", "GOBUILDD_TIMEOUT=soon"}, "GOBUILDD_TIMEOUT"},
+		{[]string{gobuilddBin, "prog"}, []string{"GOBUILDD_DIR=" + t.TempDir(), "GOBUILDD_DRAIN_TIMEOUT=-1s"}, "GOBUILDD_DRAIN_TIMEOUT"},
+		{[]string{serverBin}, []string{"GOBUILDD_DIR=" + freshGOCACHE(t), "GOBUILDD_ADDR=127.0.0.1:0", "GOBUILDD_PUSH_INTERVAL=0"}, "GOBUILDD_PUSH_INTERVAL"},
+		{[]string{gobuilddBin, "prog"}, []string{"GOBUILDD_DIR=" + t.TempDir(), "GOBUILDD_UPLOAD_BATCH_BYTES=4MiB"}, "GOBUILDD_UPLOAD_BATCH_BYTES"},
+		{[]string{gobuilddBin, "prog"}, []string{"GOBUILDD_DIR=" + t.TempDir(), "GOBUILDD_UPLOAD_CONCURRENCY=0"}, "GOBUILDD_UPLOAD_CONCURRENCY"},
+		{[]string{gobuilddBin, "prog"}, []string{"GOBUILDD_DIR=" + t.TempDir(), "GOBUILDD_UPLOAD_BATCH_DELAY=never"}, "GOBUILDD_UPLOAD_BATCH_DELAY"},
+		{[]string{serverBin}, []string{"GOBUILDD_DIR=" + freshGOCACHE(t), "GOBUILDD_ADDR=127.0.0.1:0", "GOBUILDD_UPLOAD_BATCH_ITEMS=-3"}, "GOBUILDD_UPLOAD_BATCH_ITEMS"},
 	} {
 		if out := runFailing(t, tc.args, tc.env...); !strings.Contains(out, tc.name) {
-			t.Errorf("gocached %v with a bad %s: output does not name it:\n%s", tc.args, tc.name, out)
+			t.Errorf("gobuildd %v with a bad %s: output does not name it:\n%s", tc.args, tc.name, out)
 		}
 	}
 }

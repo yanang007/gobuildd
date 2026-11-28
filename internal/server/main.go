@@ -10,9 +10,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/yanang007/gocached/backend/disk"
-	"github.com/yanang007/gocached/chain"
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/backend/disk"
+	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 // Main reads Config from the environment and serves the cache until
@@ -35,9 +35,9 @@ func Main() error {
 		return err
 	}
 	if cfg.Token == "" {
-		log.Printf("gocached: WARNING: GOCACHED_TOKEN is not set; /cache/* accepts unauthenticated reads and writes")
+		log.Printf("gobuildd: WARNING: GOBUILDD_TOKEN is not set; /cache/* accepts unauthenticated reads and writes")
 	}
-	log.Printf("gocached: serving %s, refusing kinds %s, listening on http://%s", cache.Dir(), gocache.Set(cfg.SkipKinds), ln.Addr())
+	log.Printf("gobuildd: serving %s, refusing kinds %s, listening on http://%s", cache.Dir(), gocache.Set(cfg.SkipKinds), ln.Addr())
 	return serveWithMetrics(ln, m, New(chain.New(cache), WithToken(cfg.Token), WithSkipKinds(gocache.Set(cfg.SkipKinds)),
 		WithBatchLimits(int(cfg.BatchItems), int64(cfg.BatchBytes))))
 }
@@ -59,7 +59,7 @@ func serveWithMetrics(ln net.Listener, cfg MetricsConfig, cache http.Handler) er
 		return err
 	case <-ctx.Done():
 	}
-	log.Printf("gocached: shutting down")
+	log.Printf("gobuildd: shutting down")
 	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutCtx)

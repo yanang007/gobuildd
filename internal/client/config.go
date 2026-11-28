@@ -3,31 +3,31 @@ package client
 import (
 	"time"
 
-	"github.com/yanang007/gocached/internal/bundler"
-	"github.com/yanang007/gocached/internal/envconf"
-	"github.com/yanang007/gocached/internal/wire"
+	"github.com/yanang007/gobuildd/internal/bundler"
+	"github.com/yanang007/gobuildd/internal/envconf"
+	"github.com/yanang007/gobuildd/internal/wire"
 )
 
 // breakerMaxFailures is how many consecutive remote failures disable the
 // remote for the rest of a go command.
 const breakerMaxFailures = 3
 
-// Config is the environment of `gocached prog`.
+// Config is the environment of `gobuildd prog`.
 type Config struct {
 	envconf.CacheDirEnv
-	URL           string           `env:"GOCACHED_URL"` // empty means local only
-	Token         string           `env:"GOCACHED_TOKEN"`
-	NodeTag       NodeTag          `env:"GOCACHED_NODE_TAG"`
-	RemoteTimeout envconf.Duration `env:"GOCACHED_TIMEOUT" envDefault:"2s"`
-	DrainTimeout  envconf.Duration `env:"GOCACHED_DRAIN_TIMEOUT"`
-	Quiet         envconf.Flag     `env:"GOCACHED_QUIET"`
-	SkipKinds     envconf.KindSet  `env:"GOCACHED_SKIP_KINDS" envDefault:"index"` // not uploaded
+	URL           string           `env:"GOBUILDD_URL"` // empty means local only
+	Token         string           `env:"GOBUILDD_TOKEN"`
+	NodeTag       NodeTag          `env:"GOBUILDD_NODE_TAG"`
+	RemoteTimeout envconf.Duration `env:"GOBUILDD_TIMEOUT" envDefault:"2s"`
+	DrainTimeout  envconf.Duration `env:"GOBUILDD_DRAIN_TIMEOUT"`
+	Quiet         envconf.Flag     `env:"GOBUILDD_QUIET"`
+	SkipKinds     envconf.KindSet  `env:"GOBUILDD_SKIP_KINDS" envDefault:"index"` // not uploaded
 	envconf.BatchLimits
-	SmallMax      envconf.Count    `env:"GOCACHED_UPLOAD_SMALL_MAX"`
-	BatchDelay    envconf.Duration `env:"GOCACHED_UPLOAD_BATCH_DELAY"`
-	Concurrency   envconf.Count    `env:"GOCACHED_UPLOAD_CONCURRENCY"`
-	BufferBytes   envconf.Count    `env:"GOCACHED_UPLOAD_BUFFER_BYTES"`
-	UploadTimeout envconf.Duration `env:"GOCACHED_UPLOAD_TIMEOUT"`
+	SmallMax      envconf.Count    `env:"GOBUILDD_UPLOAD_SMALL_MAX"`
+	BatchDelay    envconf.Duration `env:"GOBUILDD_UPLOAD_BATCH_DELAY"`
+	Concurrency   envconf.Count    `env:"GOBUILDD_UPLOAD_CONCURRENCY"`
+	BufferBytes   envconf.Count    `env:"GOBUILDD_UPLOAD_BUFFER_BYTES"`
+	UploadTimeout envconf.Duration `env:"GOBUILDD_UPLOAD_TIMEOUT"`
 }
 
 // upload returns the client's upload batching options.

@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/internal/wire"
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/internal/wire"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 func actionID(seed string) []byte {
@@ -495,7 +495,7 @@ func TestWrongOrMissingTokenIs401WithChallenge(t *testing.T) {
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("Authorization %q: status %d, want 401", auth, resp.StatusCode)
 		}
-		if got := resp.Header.Get("WWW-Authenticate"); got != `Bearer realm="gocached"` {
+		if got := resp.Header.Get("WWW-Authenticate"); got != `Bearer realm="gobuildd"` {
 			t.Errorf("Authorization %q: WWW-Authenticate %q", auth, got)
 		}
 	}

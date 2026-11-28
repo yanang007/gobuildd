@@ -10,8 +10,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 // Errors from Put that are the caller's fault rather than local I/O

@@ -17,7 +17,7 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/yanang007/gocached/internal/tracing"
+	"github.com/yanang007/gobuildd/internal/tracing"
 )
 
 // otlpServer is an OTLP/HTTP traces endpoint that records the span names of
@@ -296,7 +296,7 @@ func TestExportReportsSpanCountAndTraceID(t *testing.T) {
 	if err := cfg.Export(cfg.SessionDirFor(sc.TraceID())); err != nil {
 		t.Fatal(err)
 	}
-	want := "gocached trace: exported 1 spans of trace " + sc.TraceID().String() + "\n"
+	want := "gobuildd trace: exported 1 spans of trace " + sc.TraceID().String() + "\n"
 	if stderr.String() != want {
 		t.Errorf("stderr %q, want %q", stderr.String(), want)
 	}
@@ -307,11 +307,11 @@ func TestEnvironConfiguresBatchingAndTraceURL(t *testing.T) {
 	var stderr strings.Builder
 	base := t.TempDir()
 	cfg, err := tracing.ConfigFromEnviron([]string{
-		"GOCACHED_TRACE_BASE_DIR=" + base,
+		"GOBUILDD_TRACE_BASE_DIR=" + base,
 		"OTEL_EXPORTER_OTLP_ENDPOINT=" + srv.URL,
-		"GOCACHED_TRACE_EXPORT_BATCH=2",
-		"GOCACHED_TRACE_EXPORT_CONCURRENCY=1",
-		"GOCACHED_TRACE_URL_TEMPLATE=https://jaeger.intra/trace/{trace_id}",
+		"GOBUILDD_TRACE_EXPORT_BATCH=2",
+		"GOBUILDD_TRACE_EXPORT_CONCURRENCY=1",
+		"GOBUILDD_TRACE_URL_TEMPLATE=https://jaeger.intra/trace/{trace_id}",
 	}, &stderr)
 	if err != nil {
 		t.Fatal(err)
@@ -338,14 +338,14 @@ func TestEnvironConfiguresBatchingAndTraceURL(t *testing.T) {
 	if len(srv.requests) != 2 {
 		t.Errorf("requests %v, want 3 spans in 2 batches of at most 2", srv.requests)
 	}
-	want := "gocached trace: exported 3 spans of trace https://jaeger.intra/trace/" + sc.TraceID().String() + "\n"
+	want := "gobuildd trace: exported 3 spans of trace https://jaeger.intra/trace/" + sc.TraceID().String() + "\n"
 	if stderr.String() != want {
 		t.Errorf("stderr %q, want %q", stderr.String(), want)
 	}
 }
 
 func TestInvalidBatchSettingsAreErrors(t *testing.T) {
-	for _, kv := range []string{"GOCACHED_TRACE_EXPORT_BATCH=0", "GOCACHED_TRACE_EXPORT_BATCH=x", "GOCACHED_TRACE_EXPORT_CONCURRENCY=-1"} {
+	for _, kv := range []string{"GOBUILDD_TRACE_EXPORT_BATCH=0", "GOBUILDD_TRACE_EXPORT_BATCH=x", "GOBUILDD_TRACE_EXPORT_CONCURRENCY=-1"} {
 		if _, err := tracing.ConfigFromEnviron([]string{kv}, nil); err == nil {
 			t.Errorf("%s: no error", kv)
 		}
@@ -412,8 +412,8 @@ func TestExportReportsEveryTraceOfTheSession(t *testing.T) {
 	got := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n")
 	slices.Sort(got)
 	want := []string{
-		"gocached trace: exported 1 spans of trace https://jaeger.intra/trace/" + ids[0],
-		"gocached trace: exported 2 spans of trace https://jaeger.intra/trace/" + ids[1],
+		"gobuildd trace: exported 1 spans of trace https://jaeger.intra/trace/" + ids[0],
+		"gobuildd trace: exported 2 spans of trace https://jaeger.intra/trace/" + ids[1],
 	}
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
@@ -471,11 +471,11 @@ func TestExportRemovesLeftoverAttributeFiles(t *testing.T) {
 
 func TestInvalidBatchSettingsNameTheVariableAndValue(t *testing.T) {
 	for kv, want := range map[string]string{
-		"GOCACHED_TRACE_EXPORT_BATCH=0":        `GOCACHED_TRACE_EXPORT_BATCH "0": want a positive integer`,
-		"GOCACHED_TRACE_EXPORT_BATCH=x":        `GOCACHED_TRACE_EXPORT_BATCH "x": want a positive integer`,
-		"GOCACHED_TRACE_EXPORT_CONCURRENCY=-1": `GOCACHED_TRACE_EXPORT_CONCURRENCY "-1": want a positive integer`,
+		"GOBUILDD_TRACE_EXPORT_BATCH=0":        `GOBUILDD_TRACE_EXPORT_BATCH "0": want a positive integer`,
+		"GOBUILDD_TRACE_EXPORT_BATCH=x":        `GOBUILDD_TRACE_EXPORT_BATCH "x": want a positive integer`,
+		"GOBUILDD_TRACE_EXPORT_CONCURRENCY=-1": `GOBUILDD_TRACE_EXPORT_CONCURRENCY "-1": want a positive integer`,
 	} {
-		cfg, err := tracing.ConfigFromEnviron([]string{kv, "GOCACHED_TRACE_KEY=still-read"}, nil)
+		cfg, err := tracing.ConfigFromEnviron([]string{kv, "GOBUILDD_TRACE_KEY=still-read"}, nil)
 		if err == nil || err.Error() != want {
 			t.Errorf("%s: err = %v, want %q", kv, err, want)
 		}
@@ -483,7 +483,7 @@ func TestInvalidBatchSettingsNameTheVariableAndValue(t *testing.T) {
 			t.Errorf("%s: the rest of the config was not read: %+v", kv, cfg)
 		}
 	}
-	cfg, err := tracing.ConfigFromEnviron([]string{"GOCACHED_TRACE_EXPORT_BATCH=7", "GOCACHED_TRACE_EXPORT_CONCURRENCY=3"}, nil)
+	cfg, err := tracing.ConfigFromEnviron([]string{"GOBUILDD_TRACE_EXPORT_BATCH=7", "GOBUILDD_TRACE_EXPORT_CONCURRENCY=3"}, nil)
 	if err != nil || cfg.Batch != 7 || cfg.Concurrency != 3 {
 		t.Errorf("batch %d, concurrency %d, err %v; want 7, 3, nil", cfg.Batch, cfg.Concurrency, err)
 	}

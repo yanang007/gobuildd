@@ -3,7 +3,7 @@ package tracing
 import (
 	"strconv"
 
-	"github.com/yanang007/gocached/internal/rusage"
+	"github.com/yanang007/gobuildd/internal/rusage"
 )
 
 // Span attribute keys shared by the processes that write spans.
@@ -13,19 +13,19 @@ const (
 
 	// ActionIDAttr carries an action ID in go's build ID form, on both tool
 	// spans and prog spans.
-	ActionIDAttr = "gocached.action_id"
+	ActionIDAttr = "gobuildd.action_id"
 
 	// Tool span attributes.
-	ToolAttr         = "gocached.tool"
-	PackageAttr      = "gocached.package"
-	OutputAttr       = "gocached.output"
-	ToolExitCodeAttr = "gocached.exit_code"
+	ToolAttr         = "gobuildd.tool"
+	PackageAttr      = "gobuildd.package"
+	OutputAttr       = "gobuildd.output"
+	ToolExitCodeAttr = "gobuildd.exit_code"
 
-	// Resource usage of a child process, with GOCACHED_TRACE_RUSAGE: CPU
+	// Resource usage of a child process, with GOBUILDD_TRACE_RUSAGE: CPU
 	// time in seconds (double) and peak memory in bytes (int).
-	CPUUserAttr    = "gocached.cpu.user"
-	CPUSystemAttr  = "gocached.cpu.system"
-	MemoryPeakAttr = "gocached.memory.peak"
+	CPUUserAttr    = "gobuildd.cpu.user"
+	CPUSystemAttr  = "gobuildd.cpu.system"
+	MemoryPeakAttr = "gobuildd.memory.peak"
 )
 
 // ExitStatus is the status of a span around a process that ended with exit
