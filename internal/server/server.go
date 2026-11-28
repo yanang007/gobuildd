@@ -13,10 +13,10 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/yanang007/gocached/backend/gocache"
+	"github.com/yanang007/gocached/backend/disk"
 	"github.com/yanang007/gocached/chain"
-	"github.com/yanang007/gocached/internal/kind"
 	"github.com/yanang007/gocached/internal/wire"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
 // Default batch limits, matching the client's defaults.
@@ -51,7 +51,7 @@ func WithToken(token string) Option {
 
 // WithSkipKinds makes the server refuse put items of the kinds in skip
 // (ADR 0004). Gets are not affected.
-func WithSkipKinds(skip kind.Set) Option {
+func WithSkipKinds(skip gocache.Set) Option {
 	return func(s *server) { s.skip = skip }
 }
 
@@ -71,8 +71,8 @@ func WithBatchLimits(maxItems int, maxBytes int64) Option {
 
 type server struct {
 	chain    *chain.Chain
-	token    string   // empty means no authentication
-	skip     kind.Set // kinds refused on put
+	token    string      // empty means no authentication
+	skip     gocache.Set // kinds refused on put
 	maxItems int
 	maxBytes int64
 }
@@ -80,10 +80,10 @@ type server struct {
 // Item is the outcome of one object of a batch request, as reported to an
 // OnItem hook.
 type Item struct {
-	Op     string    // "get" or "put"
-	Result string    // get: "hit" or "miss"; put: one of the wire.Result* values
-	Kind   kind.Kind // put only: the item's kind once known, else empty
-	Bytes  int64     // content bytes sent (get hit) or stored (put)
+	Op     string       // "get" or "put"
+	Result string       // get: "hit" or "miss"; put: one of the wire.Result* values
+	Kind   gocache.Kind // put only: the item's kind once known, else empty
+	Bytes  int64        // content bytes sent (get hit) or stored (put)
 }
 
 // logf logs a server-side problem with a request, naming the node tag the
@@ -212,7 +212,7 @@ func (s *server) putItem(r *http.Request, pr *wire.PutReader, part wire.PutPart)
 	if obj.Kind != "" && s.skip.Has(obj.Kind) {
 		return wire.PutResult{Result: wire.ResultSkipped, Kind: obj.Kind}, "", nil
 	}
-	head := kind.NewHead(obj.Size)
+	head := gocache.NewHead(obj.Size)
 	if err := head.Fill(part.Body); err != nil {
 		if re, ok := pr.BodyErr(err); ok {
 			return res, "", re
@@ -233,9 +233,9 @@ func (s *server) putItem(r *http.Request, pr *wire.PutReader, part wire.PutPart)
 		return res, "", re
 	}
 	switch {
-	case errors.Is(err, gocache.ErrVerify):
+	case errors.Is(err, disk.ErrVerify):
 		return wire.PutResult{Result: wire.ResultCorrupt, Kind: obj.Kind, Msg: err.Error()}, "", nil
-	case errors.Is(err, gocache.ErrInvalidID):
+	case errors.Is(err, disk.ErrInvalidID):
 		return wire.PutResult{Result: wire.ResultRejected, Kind: obj.Kind, Msg: err.Error()}, "", nil
 	}
 	logf(r, "put %x: %v", part.ActionID, err)

@@ -21,17 +21,17 @@ import (
 	"sync"
 
 	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/gocache"
+	"github.com/yanang007/gocached/backend/disk"
 )
 
 // Chain is an ordered list of backends whose first element is local disk.
 type Chain struct {
-	local    *gocache.Cache
+	local    *disk.Cache
 	backends []backend.Backend // backends[0] == local
 }
 
 // New returns a chain that looks in local first, then in rest, in order.
-func New(local *gocache.Cache, rest ...backend.Backend) *Chain {
+func New(local *disk.Cache, rest ...backend.Backend) *Chain {
 	return &Chain{local: local, backends: append([]backend.Backend{local}, rest...)}
 }
 

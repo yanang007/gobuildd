@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking (Go API):** the Go toolchain protocols are public packages under `protocol/`, documented as unstable: `protocol/cacheprog`, `protocol/toolexec` (`Event` and argument parsing), `protocol/gocache` (the GOCACHE disk format and entry kinds as `gocache.Kind`) and `protocol/gocache/fsx`. `backend/gocache` is now `backend/disk`, and `backend` uses `gocache.Kind`, so other modules can implement a backend. The commands behave as before.
+
 ## [0.6.2] - 2026-11-21
 
 ### Added

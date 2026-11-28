@@ -19,27 +19,27 @@ import (
 	"time"
 
 	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/gocache"
+	"github.com/yanang007/gocached/backend/disk"
 	"github.com/yanang007/gocached/backend/remote"
 	"github.com/yanang007/gocached/chain"
 	"github.com/yanang007/gocached/internal/backendtest"
-	"github.com/yanang007/gocached/internal/kind"
 	"github.com/yanang007/gocached/internal/metrics"
 	"github.com/yanang007/gocached/internal/server"
 	"github.com/yanang007/gocached/internal/wire"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
 // startServer serves a fresh cache dir through metrics.Start(cfg).
 func startServer(t *testing.T, cfg metrics.Config, opts ...server.Option) *httptest.Server {
 	t.Helper()
-	cache, err := gocache.New(t.TempDir())
+	cache, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	return startOver(t, cfg, cache, opts...)
 }
 
-func startOver(t *testing.T, cfg metrics.Config, cache *gocache.Cache, opts ...server.Option) *httptest.Server {
+func startOver(t *testing.T, cfg metrics.Config, cache *disk.Cache, opts ...server.Option) *httptest.Server {
 	t.Helper()
 	h, stop := metrics.Start(cfg, server.New(chain.New(cache), opts...))
 	srv := httptest.NewServer(h)
@@ -149,7 +149,7 @@ func TestPullServesMetrics(t *testing.T) {
 
 func TestLocalWriteFailureIsErrorAndNotAVerifyFailure(t *testing.T) {
 	dir := t.TempDir()
-	cache, err := gocache.New(dir)
+	cache, err := disk.New(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func drain(t *testing.T, ch <-chan pushRecord) pushRecord {
 
 func startWithStop(t *testing.T, cfg metrics.Config) (*httptest.Server, func()) {
 	t.Helper()
-	cache, err := gocache.New(t.TempDir())
+	cache, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +373,7 @@ func rawPut(t *testing.T, url string, items [][3]string) {
 }
 
 func TestPutKindsAreCountedAndSkipsAreNotRejections(t *testing.T) {
-	skip, _ := kind.Parse("index")
+	skip := gocache.SetOf(gocache.Index)
 	srv := startServer(t, metrics.Config{Pull: true}, server.WithSkipKinds(skip))
 	rawPut(t, srv.URL, [][3]string{
 		{"i", "", "go index v2\nbody"},

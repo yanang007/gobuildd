@@ -2,6 +2,9 @@
 // (cmd/go/internal/cacheprog, Go 1.24+). Serve runs the request loop over a
 // reader and a writer and hands each request to a Handler. It knows nothing
 // about where objects are stored.
+//
+// The API is unstable: it may change in any release, and the package may
+// move to its own module.
 package cacheprog
 
 import (

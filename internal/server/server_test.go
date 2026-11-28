@@ -17,31 +17,27 @@ import (
 	"testing"
 
 	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/gocache"
+	"github.com/yanang007/gocached/backend/disk"
 	"github.com/yanang007/gocached/backend/remote"
 	"github.com/yanang007/gocached/chain"
 	"github.com/yanang007/gocached/internal/backendtest"
-	"github.com/yanang007/gocached/internal/kind"
 	"github.com/yanang007/gocached/internal/server"
 	"github.com/yanang007/gocached/internal/wire"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
-func start(t *testing.T, skip string) *httptest.Server {
+func start(t *testing.T, skip gocache.Set) *httptest.Server {
 	t.Helper()
-	local, err := gocache.New(t.TempDir())
+	local, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	set, err := kind.Parse(skip)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewServer(server.New(chain.New(local), server.WithSkipKinds(set)))
+	srv := httptest.NewServer(server.New(chain.New(local), server.WithSkipKinds(skip)))
 	t.Cleanup(srv.Close)
 	return srv
 }
 
-func object(body string, k kind.Kind) backend.Object {
+func object(body string, k gocache.Kind) backend.Object {
 	sum := sha256.Sum256([]byte(body))
 	return backend.Object{OutputID: sum[:], Size: int64(len(body)), Kind: k}
 }
@@ -103,13 +99,13 @@ func putRaw(t *testing.T, url string, parts ...part) (int, []wire.PutResult) {
 }
 
 func TestDeclaredSkippedKindIsTrustedWithoutSniffing(t *testing.T) {
-	srv := start(t, "index")
+	srv := start(t, gocache.SetOf(gocache.Index))
 	// Declared as an index, though the content is not one.
 	code, res := putRaw(t, srv.URL, rawPart("a", "plain content", "index"), rawPart("b", "after it", ""))
 	if code != http.StatusOK || len(res) != 2 {
 		t.Fatalf("status %d, results %+v", code, res)
 	}
-	if res[0].Result != wire.ResultSkipped || res[0].Kind != kind.Index {
+	if res[0].Result != wire.ResultSkipped || res[0].Kind != gocache.Index {
 		t.Fatalf("declared index: %+v, want skipped naming index", res[0])
 	}
 	if res[1].Result != wire.ResultStored || res[1].Kind != "" {
@@ -118,26 +114,26 @@ func TestDeclaredSkippedKindIsTrustedWithoutSniffing(t *testing.T) {
 }
 
 func TestMislabeledBodyIsRejectedBySniffing(t *testing.T) {
-	srv := start(t, "index")
-	for _, declared := range []kind.Kind{kind.Other, kind.Archive, ""} {
+	srv := start(t, gocache.SetOf(gocache.Index))
+	for _, declared := range []gocache.Kind{gocache.Other, gocache.Archive, ""} {
 		err := backendtest.Put(context.Background(), remote.New(srv.URL, nil), id("b"+string(declared)), object(indexBody, declared), indexBody)
 		var rej *backend.RejectedError
-		if !errors.As(err, &rej) || rej.Kind != kind.Index {
+		if !errors.As(err, &rej) || rej.Kind != gocache.Index {
 			t.Errorf("index declared as %q: err %v, want a rejection naming index", declared, err)
 		}
 	}
 }
 
 func TestUnknownDeclaredKindIsSniffed(t *testing.T) {
-	srv := start(t, "index")
+	srv := start(t, gocache.SetOf(gocache.Index))
 	code, res := putRaw(t, srv.URL, rawPart("c", indexBody, "future"))
-	if code != http.StatusOK || res[0].Result != wire.ResultSkipped || res[0].Kind != kind.Index {
+	if code != http.StatusOK || res[0].Result != wire.ResultSkipped || res[0].Kind != gocache.Index {
 		t.Fatalf("status %d, results %+v", code, res)
 	}
 }
 
 func TestBadItemsAreAnsweredPerItem(t *testing.T) {
-	srv := start(t, "none")
+	srv := start(t, 0)
 	bad := rawPart("x", "body", "")
 	bad.header[wire.HeaderOutputID] = "zz"
 	short := rawPart("y", "promised", "")
@@ -152,7 +148,7 @@ func TestBadItemsAreAnsweredPerItem(t *testing.T) {
 }
 
 func TestMalformedBatchesFailAsAWhole(t *testing.T) {
-	srv := start(t, "none")
+	srv := start(t, 0)
 	noSize := rawPart("s", "body", "")
 	delete(noSize.header, wire.HeaderSize)
 	// Far more data than the part declares: the server stops reading.
@@ -182,7 +178,7 @@ func TestMalformedBatchesFailAsAWhole(t *testing.T) {
 }
 
 func TestAcceptedBodiesAreStoredIntactAndVerified(t *testing.T) {
-	srv := start(t, "index")
+	srv := start(t, gocache.SetOf(gocache.Index))
 	r := remote.New(srv.URL, nil)
 	ctx := context.Background()
 	for i, body := range []string{"", "x", "!<arch>\n", "!<arch>\nlonger archive body", strings.Repeat("y", 1<<20)} {
@@ -206,12 +202,12 @@ func TestAcceptedBodiesAreStoredIntactAndVerified(t *testing.T) {
 }
 
 func TestSkipAllRefusesEveryKindButStillServesGets(t *testing.T) {
-	open := start(t, "none")
+	open := start(t, 0)
 	ctx := context.Background()
 	if err := backendtest.Put(ctx, remote.New(open.URL, nil), id("f"), object("plain", ""), "plain"); err != nil {
 		t.Fatal(err)
 	}
-	srv := start(t, "all")
+	srv := start(t, gocache.SetOf(gocache.All[:]...))
 	for _, body := range []string{"", "plain", indexBody} {
 		err := backendtest.Put(ctx, remote.New(srv.URL, nil), id("g"+body), object(body, ""), body)
 		if !errors.Is(err, backend.ErrRejected) {
@@ -224,7 +220,7 @@ func TestSkipAllRefusesEveryKindButStillServesGets(t *testing.T) {
 }
 
 func TestBatchGetIsCapped(t *testing.T) {
-	srv := start(t, "none")
+	srv := start(t, 0)
 	ids := make([]string, wire.MaxGetItems+1)
 	for i := range ids {
 		ids[i] = hex.EncodeToString(id(fmt.Sprint(i)))

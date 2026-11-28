@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/internal/kind"
 	"github.com/yanang007/gocached/internal/wire"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
 func actionID(seed string) []byte {
@@ -41,7 +41,7 @@ type memServer struct {
 	mu      sync.Mutex
 	objects map[string][]byte
 	meta    map[string]backend.Object
-	skip    kind.Set
+	skip    gocache.Set
 }
 
 func newMemServer(t *testing.T) (*httptest.Server, *memServer) {
@@ -265,12 +265,12 @@ func TestLargeBodiesStreamBothWays(t *testing.T) {
 
 func TestKindIsDeclaredAndSkipsAreTyped(t *testing.T) {
 	srv, m := newMemServer(t)
-	m.skip = kind.Set(0).With(kind.Index)
+	m.skip = gocache.Set(0).With(gocache.Index)
 	obj := object("go index v2\n")
-	obj.Kind = kind.Index
+	obj.Kind = gocache.Index
 	err := put1(t, srv.Client(), srv.URL, actionID("k"), obj, strings.NewReader("go index v2\n"))
 	var rej *backend.RejectedError
-	if !errors.As(err, &rej) || rej.Kind != kind.Index || !errors.Is(err, backend.ErrRejected) {
+	if !errors.As(err, &rej) || rej.Kind != gocache.Index || !errors.Is(err, backend.ErrRejected) {
 		t.Fatalf("err = %v, want a RejectedError for index", err)
 	}
 }

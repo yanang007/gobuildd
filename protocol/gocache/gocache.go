@@ -1,12 +1,16 @@
-// Package gocachedir reads and writes a directory in go's native on-disk
+// Package gocache reads and writes a directory in go's native on-disk
 // GOCACHE format (cmd/go/internal/cache), so the same directory can be shared
-// with the go command itself. It knows nothing about gocached's backends.
+// with the go command itself, and recognizes the kind of a cache entry from
+// its content. It knows nothing about gocached's backends.
+//
+// The API is unstable: it may change in any release, and the package may
+// move to its own module.
 //
 // Layout:
 //
 //	<dir>/<aa>/<actionID hex>-a   action entry, "v1 %x %x %20d %20d\n"
 //	<dir>/<oo>/<outputID hex>-d   output content, named by its sha256
-package gocachedir
+package gocache
 
 import (
 	"bytes"
@@ -21,7 +25,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/yanang007/gocached/internal/fsx"
+	"github.com/yanang007/gocached/protocol/gocache/fsx"
 )
 
 const (
@@ -36,16 +40,16 @@ const (
 
 // ErrNotFound reports that the dir holds no usable entry for an action ID:
 // the entry or its output is missing, or go itself would reject the entry.
-var ErrNotFound = errors.New("gocachedir: not found")
+var ErrNotFound = errors.New("gocache: not found")
 
 // Errors from Put that are the caller's fault rather than local I/O
 // failures. Put wraps them, so test with errors.Is.
 var (
 	// ErrInvalidID reports an action or output ID of the wrong length.
-	ErrInvalidID = errors.New("gocachedir: invalid id length")
+	ErrInvalidID = errors.New("gocache: invalid id length")
 	// ErrVerify reports a body whose size or sha256 does not match the
 	// output ID and size it claims. Nothing is stored.
-	ErrVerify = errors.New("gocachedir: body does not match output ID and size")
+	ErrVerify = errors.New("gocache: body does not match output ID and size")
 )
 
 // README is the text go writes to <dir>/README when it initializes a cache
@@ -58,7 +62,7 @@ See go.dev to learn more about Go.
 
 // ErrNoREADME reports a dir without the README go writes when it initializes
 // a cache dir, so it is not (yet) a GOCACHE.
-var ErrNoREADME = errors.New("gocachedir: no README")
+var ErrNoREADME = errors.New("gocache: no README")
 
 // CheckREADME reports whether dir holds go's README, the sentinel that go has
 // initialized it. Requiring it guards against using a mistyped or unmounted

@@ -1,4 +1,4 @@
-package gocachedir_test
+package gocache_test
 
 import (
 	"bytes"
@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gocached/internal/gocachedir"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
 // goBuild builds the fixture with the real go command, using cache as its
@@ -57,7 +57,7 @@ func TestReadsEntriesWrittenByGo(t *testing.T) {
 	dir := t.TempDir()
 	goBuild(t, dir)
 
-	d, err := gocachedir.Open(dir)
+	d, err := gocache.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,10 +87,10 @@ func TestREADMEMatchesGo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("go wrote no README: %v", err)
 	}
-	if gocachedir.README != string(want) {
-		t.Fatalf("README = %q, go writes %q", gocachedir.README, want)
+	if gocache.README != string(want) {
+		t.Fatalf("README = %q, go writes %q", gocache.README, want)
 	}
-	if err := gocachedir.CheckREADME(dir); err != nil {
+	if err := gocache.CheckREADME(dir); err != nil {
 		t.Fatalf("CheckREADME on a go-initialized dir: %v", err)
 	}
 }
@@ -101,12 +101,12 @@ func TestREADMEMatchesGo(t *testing.T) {
 func TestGoHitsEntriesItWrites(t *testing.T) {
 	warm := t.TempDir()
 	goBuild(t, warm)
-	src, err := gocachedir.Open(warm)
+	src, err := gocache.Open(warm)
 	if err != nil {
 		t.Fatal(err)
 	}
 	fresh := t.TempDir()
-	dst, err := gocachedir.Open(fresh)
+	dst, err := gocache.Open(fresh)
 	if err != nil {
 		t.Fatal(err)
 	}

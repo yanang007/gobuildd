@@ -1,7 +1,10 @@
-// Package fsx holds the OS-specific file primitives gocached needs to write
-// cache files safely next to concurrent readers and writers. Platform
-// differences live in the per-OS build files (rename_windows.go and
+// Package fsx holds the OS-specific file primitives needed to write GOCACHE
+// files safely next to concurrent readers and writers, including go itself.
+// Platform differences live in the per-OS build files (rename_windows.go and
 // rename_other.go); this file is portable.
+//
+// The API is unstable: it may change in any release, and the package may
+// move to its own module.
 package fsx
 
 import (

@@ -1,4 +1,4 @@
-package gocachedir_test
+package gocache_test
 
 import (
 	"bytes"
@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gocached/internal/gocachedir"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
 // actionID returns a deterministic 32-byte action ID for tests.
@@ -21,9 +21,9 @@ func actionID(seed string) []byte {
 	return h[:]
 }
 
-func open(t *testing.T, dir string) *gocachedir.Dir {
+func open(t *testing.T, dir string) *gocache.Dir {
 	t.Helper()
-	d, err := gocachedir.Open(dir)
+	d, err := gocache.Open(dir)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestPutRejectsTamperedContent(t *testing.T) {
 	out := sha256.Sum256([]byte("genuine"))
 	// Same length as "genuine", so only the hash can tell them apart.
 	err := d.Put(actionID("tampered"), out[:], 7, strings.NewReader("forgery"))
-	if !errors.Is(err, gocachedir.ErrVerify) {
+	if !errors.Is(err, gocache.ErrVerify) {
 		t.Fatalf("want ErrVerify, got %v", err)
 	}
 	assertEmpty(t, dir)
@@ -65,7 +65,7 @@ func TestPutRejectsSizeMismatch(t *testing.T) {
 	out := sha256.Sum256([]byte("genuine"))
 	// The body is genuine but shorter than the claimed size.
 	err := d.Put(actionID("short"), out[:], 8, strings.NewReader("genuine"))
-	if !errors.Is(err, gocachedir.ErrVerify) {
+	if !errors.Is(err, gocache.ErrVerify) {
 		t.Fatalf("want ErrVerify, got %v", err)
 	}
 	assertEmpty(t, dir)
@@ -74,10 +74,10 @@ func TestPutRejectsSizeMismatch(t *testing.T) {
 func TestPutRejectsWrongLengthIDs(t *testing.T) {
 	d := open(t, t.TempDir())
 	out := sha256.Sum256([]byte("x"))
-	if err := d.Put([]byte("short"), out[:], 1, strings.NewReader("x")); !errors.Is(err, gocachedir.ErrInvalidID) {
+	if err := d.Put([]byte("short"), out[:], 1, strings.NewReader("x")); !errors.Is(err, gocache.ErrInvalidID) {
 		t.Fatalf("short action ID: want ErrInvalidID, got %v", err)
 	}
-	if err := d.Put(actionID("x"), out[:5], 1, strings.NewReader("x")); !errors.Is(err, gocachedir.ErrInvalidID) {
+	if err := d.Put(actionID("x"), out[:5], 1, strings.NewReader("x")); !errors.Is(err, gocache.ErrInvalidID) {
 		t.Fatalf("short output ID: want ErrInvalidID, got %v", err)
 	}
 }
@@ -93,13 +93,13 @@ func TestLookupWithMissingOutputIsNotFound(t *testing.T) {
 	if err := os.Remove(d.OutputFile(out[:])); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := d.Lookup(action); !errors.Is(err, gocachedir.ErrNotFound) {
+	if _, _, err := d.Lookup(action); !errors.Is(err, gocache.ErrNotFound) {
 		t.Fatalf("want ErrNotFound, got %v", err)
 	}
 }
 
 // put stores body under action and returns its output ID.
-func put(t *testing.T, d *gocachedir.Dir, action []byte, body string) []byte {
+func put(t *testing.T, d *gocache.Dir, action []byte, body string) []byte {
 	t.Helper()
 	out := sha256.Sum256([]byte(body))
 	if err := d.Put(action, out[:], int64(len(body)), strings.NewReader(body)); err != nil {
@@ -145,7 +145,7 @@ func TestPutThenLookupReturnsEntryAndFile(t *testing.T) {
 
 func TestLookupUnknownActionIsNotFound(t *testing.T) {
 	d := open(t, t.TempDir())
-	if _, _, err := d.Lookup(actionID("unknown")); !errors.Is(err, gocachedir.ErrNotFound) {
+	if _, _, err := d.Lookup(actionID("unknown")); !errors.Is(err, gocache.ErrNotFound) {
 		t.Fatalf("want ErrNotFound, got %v", err)
 	}
 }
@@ -228,7 +228,7 @@ func TestPutLeavesNoTempFiles(t *testing.T) {
 }
 
 // putAged stores a body and backdates both of its files by age.
-func putAged(t *testing.T, dir string, age time.Duration) (d *gocachedir.Dir, action []byte, files []string) {
+func putAged(t *testing.T, dir string, age time.Duration) (d *gocache.Dir, action []byte, files []string) {
 	t.Helper()
 	d = open(t, dir)
 	action = actionID("aged")
@@ -282,8 +282,8 @@ func TestLookupKeepsMtimeYoungerThanAnHour(t *testing.T) {
 }
 
 func TestCheckREADMEFailsWithoutREADME(t *testing.T) {
-	err := gocachedir.CheckREADME(t.TempDir())
-	if !errors.Is(err, gocachedir.ErrNoREADME) {
+	err := gocache.CheckREADME(t.TempDir())
+	if !errors.Is(err, gocache.ErrNoREADME) {
 		t.Fatalf("want ErrNoREADME, got %v", err)
 	}
 }
@@ -300,7 +300,7 @@ func TestLookupRejectsMalformedEntry(t *testing.T) {
 	if err := os.WriteFile(entry, []byte("v1 not an entry\n"), 0o666); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := d.Lookup(action); !errors.Is(err, gocachedir.ErrNotFound) {
+	if _, _, err := d.Lookup(action); !errors.Is(err, gocache.ErrNotFound) {
 		t.Fatalf("want ErrNotFound, got %v", err)
 	}
 }

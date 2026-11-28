@@ -14,7 +14,7 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/yanang007/gocached/internal/fsx"
+	"github.com/yanang007/gocached/protocol/gocache/fsx"
 )
 
 // Spool file suffixes in a session directory. A finished file holds the

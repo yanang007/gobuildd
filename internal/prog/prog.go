@@ -18,9 +18,9 @@ import (
 	"github.com/yanang007/gocached/backend"
 	"github.com/yanang007/gocached/chain"
 	"github.com/yanang007/gocached/internal/bundler"
-	"github.com/yanang007/gocached/internal/cacheprog"
-	"github.com/yanang007/gocached/internal/kind"
 	"github.com/yanang007/gocached/internal/tracing"
+	"github.com/yanang007/gocached/protocol/cacheprog"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
 // Options configures a prog session.
@@ -32,7 +32,7 @@ type Options struct {
 
 	// Skip lists the kinds that are stored locally but never uploaded
 	// (ADR 0004).
-	Skip kind.Set
+	Skip gocache.Set
 
 	// DrainTimeout bounds how long close waits for pending uploads; the ones
 	// still running after it are dropped. Zero means DefaultDrainTimeout.
@@ -99,9 +99,9 @@ type counters struct {
 	get, hitLocal, hitRemote, miss, put, uploadOK, uploadFail atomic.Int64
 	skip, rejected                                            atomic.Int64
 
-	// per kind, indexed like kind.All: objects not uploaded (skipped by
+	// per kind, indexed like gocache.All: objects not uploaded (skipped by
 	// config or refused by a backend) and objects uploaded
-	kindSkip, kindUpload [len(kind.All)]atomic.Int64
+	kindSkip, kindUpload [len(gocache.All)]atomic.Int64
 }
 
 // Run serves one go command's cache session until close or EOF on in.
@@ -148,7 +148,7 @@ type session struct {
 
 	// refused holds the kinds a backend rejected this session; they are
 	// no longer uploaded. Guarded by upMu.
-	refused map[kind.Kind]bool
+	refused map[gocache.Kind]bool
 }
 
 func (s *session) Get(ctx context.Context, actionID []byte) (cacheprog.Entry, error) {
@@ -185,7 +185,7 @@ func (s *session) Put(ctx context.Context, actionID, outputID []byte, size int64
 	start := s.tr.now()
 	putSpan := s.tr.newPutSpanID()
 	obj := backend.Object{OutputID: outputID, Size: size}
-	head := kind.NewHead(size)
+	head := gocache.NewHead(size)
 	path, err := s.opts.Chain.PutLocal(ctx, actionID, obj, io.TeeReader(body, head))
 	if err != nil {
 		if s.tr != nil {
@@ -214,7 +214,7 @@ func (s *session) Put(ctx context.Context, actionID, outputID []byte, size int64
 
 // skips reports whether objects of kind k are not uploaded, by config or
 // because a backend refused that kind earlier in the session.
-func (s *session) skips(k kind.Kind) bool {
+func (s *session) skips(k gocache.Kind) bool {
 	if s.opts.Skip.Has(k) {
 		return true
 	}
@@ -284,7 +284,7 @@ func (s *session) uploadBatch(ctx context.Context, batch []queued) {
 }
 
 // finishSkip records a queued upload dropped because its kind was refused.
-func (s *session) finishSkip(k kind.Kind) {
+func (s *session) finishSkip(k gocache.Kind) {
 	s.upMu.Lock()
 	defer s.upMu.Unlock()
 	if s.dropped {
@@ -295,7 +295,7 @@ func (s *session) finishSkip(k kind.Kind) {
 	s.stats.kindSkip[k.Index()].Add(1)
 }
 
-func (s *session) finishUpload(actionID []byte, k kind.Kind, err error) {
+func (s *session) finishUpload(actionID []byte, k gocache.Kind, err error) {
 	s.upMu.Lock()
 	defer s.upMu.Unlock()
 	if s.dropped {
@@ -314,7 +314,7 @@ func (s *session) finishUpload(actionID []byte, k kind.Kind, err error) {
 		s.stats.rejected.Add(1)
 		s.stats.kindSkip[k.Index()].Add(1)
 		if s.refused == nil {
-			s.refused = map[kind.Kind]bool{}
+			s.refused = map[gocache.Kind]bool{}
 		}
 		s.refused[rej.Kind] = true
 		return
@@ -362,7 +362,7 @@ func (s *session) printStats(w io.Writer, drain time.Duration) {
 // upload_fail, so skipped+uploaded can be less than the kind's puts.
 func (c *counters) uploadKinds() string {
 	var parts []string
-	for i, k := range kind.All {
+	for i, k := range gocache.All {
 		skipped, uploaded := c.kindSkip[i].Load(), c.kindUpload[i].Load()
 		if skipped+uploaded > 0 {
 			parts = append(parts, fmt.Sprintf("%s:%d/%d", k, skipped, uploaded))

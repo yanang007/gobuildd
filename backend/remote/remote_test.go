@@ -17,12 +17,12 @@ import (
 	"time"
 
 	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/gocache"
+	"github.com/yanang007/gocached/backend/disk"
 	"github.com/yanang007/gocached/backend/remote"
 	"github.com/yanang007/gocached/chain"
 	"github.com/yanang007/gocached/internal/backendtest"
-	"github.com/yanang007/gocached/internal/kind"
 	"github.com/yanang007/gocached/internal/server"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
 func actionID(seed string) []byte {
@@ -37,9 +37,9 @@ func object(body string) backend.Object {
 
 // newPair starts a server over a fresh cache dir and returns a remote client
 // for it plus the server-side cache.
-func newPair(t *testing.T) (*remote.Remote, *gocache.Cache) {
+func newPair(t *testing.T) (*remote.Remote, *disk.Cache) {
 	t.Helper()
-	cache, err := gocache.New(t.TempDir())
+	cache, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestRemotePutLandsInServerGocache(t *testing.T) {
 
 func TestServerRejectsPutWithMismatchedSHA256AndLeavesNoResidue(t *testing.T) {
 	dir := t.TempDir()
-	cache, err := gocache.New(dir)
+	cache, err := disk.New(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestServerRejectsPutWithMismatchedSHA256AndLeavesNoResidue(t *testing.T) {
 }
 
 func TestServerRejectsMalformedActionID(t *testing.T) {
-	cache, _ := gocache.New(t.TempDir())
+	cache, _ := disk.New(t.TempDir())
 	srv := httptest.NewServer(server.New(chain.New(cache)))
 	defer srv.Close()
 
@@ -156,22 +156,13 @@ func pattern(n int) []byte {
 	return b
 }
 
-func kindSet(t *testing.T, s string) kind.Set {
-	t.Helper()
-	k, err := kind.Parse(s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return k
-}
-
 func TestMixedBatchRoundTripsInOneRequestEach(t *testing.T) {
-	cache, err := gocache.New(t.TempDir())
+	cache, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	var requests atomic.Int64
-	h := server.New(chain.New(cache), server.WithSkipKinds(kindSet(t, "index")), server.WithBatchLimits(16, 8<<20))
+	h := server.New(chain.New(cache), server.WithSkipKinds(gocache.SetOf(gocache.Index)), server.WithBatchLimits(16, 8<<20))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		h.ServeHTTP(w, r)
@@ -202,7 +193,7 @@ func TestMixedBatchRoundTripsInOneRequestEach(t *testing.T) {
 	if errs[0] != nil || errs[1] != nil || errs[2] != nil || errs[4] != nil {
 		t.Fatalf("per-item errors = %v", errs)
 	}
-	if !errors.As(errs[3], &rej) || rej.Kind != kind.Index {
+	if !errors.As(errs[3], &rej) || rej.Kind != gocache.Index {
 		t.Fatalf("index item: want a rejection of index, got %v", errs[3])
 	}
 	if errs[last] == nil {
@@ -262,7 +253,7 @@ func TestBatchGetBodiesMustBeReadInOrder(t *testing.T) {
 }
 
 func TestServerLimitsBatchSize(t *testing.T) {
-	cache, _ := gocache.New(t.TempDir())
+	cache, _ := disk.New(t.TempDir())
 	srv := httptest.NewServer(server.New(chain.New(cache), server.WithBatchLimits(2, 10)))
 	t.Cleanup(srv.Close)
 	r := remote.New(srv.URL, srv.Client())

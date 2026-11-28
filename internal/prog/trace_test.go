@@ -16,12 +16,12 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/gocache"
+	"github.com/yanang007/gocached/backend/disk"
 	"github.com/yanang007/gocached/internal/bundler"
-	"github.com/yanang007/gocached/internal/kind"
 	"github.com/yanang007/gocached/internal/prog"
 	"github.com/yanang007/gocached/internal/tracectx"
 	"github.com/yanang007/gocached/internal/tracing"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
 const ciTraceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
@@ -171,7 +171,7 @@ func TestMissIsASpanUnderTheSessionSpan(t *testing.T) {
 }
 
 func TestHitSpansNameTheBackendThatHit(t *testing.T) {
-	remote, err := gocache.New(t.TempDir())
+	remote, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestWithoutTraceparentNothingIsSpooled(t *testing.T) {
 }
 
 func TestPutAndUploadSpansCarryKindSizeAndResult(t *testing.T) {
-	skip, _ := kind.Parse("index")
+	skip := gocache.SetOf(gocache.Index)
 	opts, dir := traced(t, prog.Options{Chain: newChain(t, failingRemote{}), Skip: skip})
 	s := start(t, opts)
 	s.put("!<arch>\nfails to upload") // 8 + 15 = 23 bytes
@@ -341,7 +341,7 @@ func TestSkippedPutSpansAreNotLinked(t *testing.T) {
 }
 
 func TestUploadSpanPerBatchLinksPutSpans(t *testing.T) {
-	refuse, _ := kind.Parse("index")
+	refuse := gocache.SetOf(gocache.Index)
 	opts, dir := traced(t, prog.Options{Chain: newChain(t, &kindRemote{refuse: refuse}), Upload: bundler.Options{MaxDelay: time.Hour}})
 	s := start(t, opts)
 	s.put("!<arch>\none")
@@ -387,7 +387,7 @@ func TestUploadSpanPerBatchLinksPutSpans(t *testing.T) {
 // but its first put waits until release is closed, so later batches queue
 // up behind it.
 type gatedRefuser struct {
-	refuse  kind.Set
+	refuse  gocache.Set
 	release chan struct{}
 	started chan struct{}
 	once    sync.Once
@@ -420,7 +420,7 @@ func (r *gatedRefuser) Put(_ context.Context, items []backend.PutItem) ([]error,
 }
 
 func TestBatchDroppedWhileQueuedStillRecordsUploadSpan(t *testing.T) {
-	refuse, _ := kind.Parse("index")
+	refuse := gocache.SetOf(gocache.Index)
 	remote := &gatedRefuser{refuse: refuse, release: make(chan struct{}), started: make(chan struct{})}
 	opts, dir := traced(t, prog.Options{Chain: newChain(t, remote), Upload: bundler.Options{MaxItems: 1, Concurrency: 1, MaxDelay: time.Hour}})
 	s := start(t, opts)

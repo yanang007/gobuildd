@@ -1,6 +1,6 @@
-package gocache_test
+package disk_test
 
-// The on-disk format itself is tested in internal/gocachedir. These tests
+// The on-disk format itself is tested in protocol/gocache. These tests
 // cover only what the adapter adds: the Backend interface on top of it.
 
 import (
@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/gocache"
+	"github.com/yanang007/gocached/backend/disk"
 	"github.com/yanang007/gocached/internal/backendtest"
 )
 
@@ -22,9 +22,9 @@ func actionID(seed string) []byte {
 	return h[:]
 }
 
-func newCache(t *testing.T) *gocache.Cache {
+func newCache(t *testing.T) *disk.Cache {
 	t.Helper()
-	c, err := gocache.New(t.TempDir())
+	c, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestPutRejectsTamperedBodyWithErrVerify(t *testing.T) {
 	out := sha256.Sum256([]byte("genuine"))
 	obj := backend.Object{OutputID: out[:], Size: 7}
 	err := backendtest.Put(context.Background(), c, actionID("tampered"), obj, "forgery")
-	if !errors.Is(err, gocache.ErrVerify) {
+	if !errors.Is(err, disk.ErrVerify) {
 		t.Fatalf("want ErrVerify, got %v", err)
 	}
 }
@@ -96,7 +96,7 @@ func TestBatchReportsEachItem(t *testing.T) {
 		backendtest.Item(actionID("a"), backend.Object{OutputID: good[:], Size: 4}, "good"),
 		backendtest.Item(actionID("b"), backend.Object{OutputID: other[:], Size: 4}, "evil"),
 	})
-	if err != nil || errs[0] != nil || !errors.Is(errs[1], gocache.ErrVerify) {
+	if err != nil || errs[0] != nil || !errors.Is(errs[1], disk.ErrVerify) {
 		t.Fatalf("Put = %v, %v; want nil and ErrVerify", errs, err)
 	}
 	res, err := c.Get(ctx, [][]byte{actionID("b"), actionID("a")})

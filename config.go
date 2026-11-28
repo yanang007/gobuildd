@@ -6,17 +6,17 @@ import (
 	"os"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/caarlos0/env/v11"
 
 	"github.com/yanang007/gocached/internal/bundler"
-	"github.com/yanang007/gocached/internal/gocachedir"
-	"github.com/yanang007/gocached/internal/kind"
 	"github.com/yanang007/gocached/internal/metrics"
 	"github.com/yanang007/gocached/internal/prog"
 	"github.com/yanang007/gocached/internal/server"
 	"github.com/yanang007/gocached/internal/wire"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
 // breakerMaxFailures is how many consecutive remote failures disable the
@@ -24,7 +24,7 @@ import (
 const breakerMaxFailures = 3
 
 // CacheDirEnv is the environment shared by prog and serve that selects the
-// cache dir. Both resolve it with gocachedir.Resolve (ADR 0003).
+// cache dir. Both resolve it with gocache.Resolve (ADR 0003).
 type CacheDirEnv struct {
 	Dir    string `env:"GOCACHED_DIR"`
 	Shared flag   `env:"GOCACHED_SHARE"`
@@ -32,7 +32,7 @@ type CacheDirEnv struct {
 
 // resolve replaces Dir with the resolved cache dir.
 func (e *CacheDirEnv) resolve() error {
-	dir, err := gocachedir.Resolve(gocachedir.ResolveOptions{Dir: e.Dir, Shared: bool(e.Shared)})
+	dir, err := gocache.Resolve(gocache.ResolveOptions{Dir: e.Dir, Shared: bool(e.Shared)})
 	e.Dir = dir
 	return err
 }
@@ -46,7 +46,7 @@ type progConfig struct {
 	RemoteTimeout duration `env:"GOCACHED_TIMEOUT" envDefault:"2s"`
 	DrainTimeout  duration `env:"GOCACHED_DRAIN_TIMEOUT"`
 	Quiet         flag     `env:"GOCACHED_QUIET"`
-	SkipKinds     kind.Set `env:"GOCACHED_SKIP_KINDS" envDefault:"index"` // not uploaded
+	SkipKinds     kindSet  `env:"GOCACHED_SKIP_KINDS" envDefault:"index"` // not uploaded
 	BatchLimits
 	SmallMax      count    `env:"GOCACHED_UPLOAD_SMALL_MAX"`
 	BatchDelay    duration `env:"GOCACHED_UPLOAD_BATCH_DELAY"`
@@ -100,7 +100,7 @@ type serveConfig struct {
 	MetricsPull  flag     `env:"GOCACHED_METRICS_PULL"`
 	Pushgateway  string   `env:"GOCACHED_PUSHGATEWAY"`
 	PushInterval duration `env:"GOCACHED_PUSH_INTERVAL"`
-	SkipKinds    kind.Set `env:"GOCACHED_SKIP_KINDS" envDefault:"index"` // refused on put
+	SkipKinds    kindSet  `env:"GOCACHED_SKIP_KINDS" envDefault:"index"` // refused on put
 	BatchLimits
 }
 
@@ -211,6 +211,42 @@ func (t *nodeTag) UnmarshalText(text []byte) error {
 	}
 	*t = nodeTag(text)
 	return nil
+}
+
+// kindSet is a GOCACHED_SKIP_KINDS list: comma-separated kind names. "none"
+// is the empty set and "all" is every kind, including other; neither
+// combines with names.
+type kindSet gocache.Set
+
+func (s *kindSet) UnmarshalText(text []byte) error {
+	v := string(text)
+	switch strings.TrimSpace(v) {
+	case "none":
+		*s = 0
+		return nil
+	case "all":
+		*s = kindSet(gocache.SetOf(gocache.All[:]...))
+		return nil
+	}
+	var set gocache.Set
+	for _, name := range strings.Split(v, ",") {
+		k := gocache.Kind(strings.TrimSpace(name))
+		if !k.Known() {
+			return fmt.Errorf("%q: unknown kind %q, want none, all or a list of %s", v, k, kindNames())
+		}
+		set = set.With(k)
+	}
+	*s = kindSet(set)
+	return nil
+}
+
+// kindNames lists every kind, for error messages.
+func kindNames() string {
+	parts := make([]string, len(gocache.All))
+	for i, k := range gocache.All {
+		parts[i] = string(k)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // flag is a switch that is on only when set to "1".

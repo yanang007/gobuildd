@@ -17,11 +17,11 @@ import (
 	"time"
 
 	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/gocache"
+	"github.com/yanang007/gocached/backend/disk"
 	"github.com/yanang007/gocached/chain"
 	"github.com/yanang007/gocached/internal/bundler"
-	"github.com/yanang007/gocached/internal/kind"
 	"github.com/yanang007/gocached/internal/prog"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
 // blockingRemote is a remote backend whose puts block until release is
@@ -207,7 +207,7 @@ func newChain(t *testing.T, remote backend.Backend) *chain.Chain {
 
 func chainIn(t *testing.T, dir string, remote backend.Backend) *chain.Chain {
 	t.Helper()
-	local, err := gocache.New(dir)
+	local, err := disk.New(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,9 +282,9 @@ func TestFailedUploadIsCountedAndPutSucceeds(t *testing.T) {
 // way a server with GOCACHED_SKIP_KINDS answers. It records each put's
 // declared kind.
 type kindRemote struct {
-	refuse kind.Set
+	refuse gocache.Set
 	mu     sync.Mutex
-	puts   []kind.Kind
+	puts   []gocache.Kind
 	calls  int
 }
 
@@ -313,17 +313,17 @@ func (r *kindRemote) callCount() int {
 	return r.calls
 }
 
-func (r *kindRemote) uploaded() []kind.Kind {
+func (r *kindRemote) uploaded() []gocache.Kind {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]kind.Kind(nil), r.puts...)
+	return append([]gocache.Kind(nil), r.puts...)
 }
 
 const indexBody = "go index v2\n\x00\x00\x00\x00"
 
 func TestSkippedKindIsStoredLocallyButNotUploaded(t *testing.T) {
 	remote := &kindRemote{}
-	skip, _ := kind.Parse("index")
+	skip := gocache.SetOf(gocache.Index)
 	s := start(t, prog.Options{Chain: newChain(t, remote), Skip: skip})
 
 	id := s.put(indexBody)
@@ -345,13 +345,13 @@ func TestSkippedKindIsStoredLocallyButNotUploaded(t *testing.T) {
 	// Uploads run concurrently, so their order is not fixed.
 	got := remote.uploaded()
 	slices.Sort(got)
-	if !slices.Equal(got, []kind.Kind{kind.Archive, kind.Empty}) {
+	if !slices.Equal(got, []gocache.Kind{gocache.Archive, gocache.Empty}) {
 		t.Fatalf("uploads should declare their kinds, got %v", got)
 	}
 }
 
 func TestRejectedKindIsNotUploadedAgain(t *testing.T) {
-	refuse, _ := kind.Parse("index")
+	refuse := gocache.SetOf(gocache.Index)
 	remote := &kindRemote{refuse: refuse}
 	s := start(t, prog.Options{Chain: newChain(t, remote)}) // client skips nothing
 
@@ -378,8 +378,8 @@ func TestRejectedKindIsNotUploadedAgain(t *testing.T) {
 }
 
 func TestWithoutRemoteNothingIsSkipped(t *testing.T) {
-	skip, _ := kind.Parse("all")
-	local, err := gocache.New(t.TempDir())
+	skip := gocache.SetOf(gocache.All[:]...)
+	local, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +421,7 @@ func TestFailedUploadsCountInNeitherKindColumn(t *testing.T) {
 }
 
 func TestRejectionsWithinOneBatchAreAllSkips(t *testing.T) {
-	refuse, _ := kind.Parse("index")
+	refuse := gocache.SetOf(gocache.Index)
 	remote := &kindRemote{refuse: refuse}
 	s := start(t, prog.Options{Chain: newChain(t, remote), Upload: bundler.Options{MaxDelay: time.Hour}})
 	s.put(indexBody)

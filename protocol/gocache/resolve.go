@@ -1,4 +1,4 @@
-package gocachedir
+package gocache
 
 import (
 	"errors"
@@ -31,7 +31,7 @@ type ResolveOptions struct {
 
 // ErrGOCACHEOff reports shared mode on a host where go's build cache is
 // disabled (GOCACHE=off), so there is no GOCACHE to share.
-var ErrGOCACHEOff = errors.New("gocachedir: shared mode needs go's build cache, but GOCACHE=off")
+var ErrGOCACHEOff = errors.New("gocache: shared mode needs go's build cache, but GOCACHE=off")
 
 // Resolve returns the cache dir selected by o, by the rules of ADR 0003.
 // gocached prog and gocached serve both use it.

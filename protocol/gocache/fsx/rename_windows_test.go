@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gocached/internal/fsx"
+	"github.com/yanang007/gocached/protocol/gocache/fsx"
 )
 
 // On Windows, os.Open does not grant FILE_SHARE_DELETE, so replacing a file
