@@ -13,9 +13,9 @@ import (
 // ResolveOptions are the inputs to cache dir resolution. Nil hooks use the
 // real environment; tests replace them.
 type ResolveOptions struct {
-	// Dir is GOCACHED_DIR; empty means the mode's default.
+	// Dir is GOBUILDD_DIR; empty means the mode's default.
 	Dir string
-	// Shared is GOCACHED_SHARE=1: the cache dir is the host GOCACHE.
+	// Shared is GOBUILDD_SHARE=1: the cache dir is the host GOCACHE.
 	Shared bool
 
 	// UserCacheDir returns the user cache dir; nil means os.UserCacheDir.
@@ -34,9 +34,9 @@ type ResolveOptions struct {
 var ErrGOCACHEOff = errors.New("gocache: shared mode needs go's build cache, but GOCACHE=off")
 
 // Resolve returns the cache dir selected by o, by the rules of ADR 0003.
-// gocached prog and gocached-server both use it.
+// gobuildd prog and gobuildd-server both use it.
 //
-// Private mode (the default): o.Dir, otherwise <user cache dir>/gocached.
+// Private mode (the default): o.Dir, otherwise <user cache dir>/gobuildd.
 // Nothing is checked; Open creates the dir if missing.
 //
 // Shared mode: o.Dir, otherwise `go env GOCACHE`. If go is missing or fails,
@@ -62,9 +62,9 @@ func Resolve(o ResolveOptions) (string, error) {
 		}
 		base, err := o.UserCacheDir()
 		if err != nil {
-			return "", fmt.Errorf("GOCACHED_DIR not set and no user cache dir: %w", err)
+			return "", fmt.Errorf("GOBUILDD_DIR not set and no user cache dir: %w", err)
 		}
-		return filepath.Join(base, "gocached"), nil
+		return filepath.Join(base, "gobuildd"), nil
 	}
 
 	dir := o.Dir
@@ -79,7 +79,7 @@ func Resolve(o ResolveOptions) (string, error) {
 	}
 	// go writes this README itself in initDefaultCache
 	// (cmd/go/internal/cache/default.go) before it starts GOCACHEPROG, so a
-	// fresh GOCACHE passes when gocached runs as go's GOCACHEPROG. gocached
+	// fresh GOCACHE passes when gobuildd runs as go's GOCACHEPROG. gobuildd
 	// never writes it.
 	if err := CheckREADME(dir); err != nil {
 		return "", fmt.Errorf("shared mode: %s is not a GOCACHE (initialize it with a go build run with GOCACHE=%s): %w", dir, dir, err)
@@ -107,7 +107,7 @@ func sharedDefault(o ResolveOptions) (string, error) {
 		how = "<user cache dir>/go-build"
 		dir = filepath.Join(base, "go-build")
 	}
-	o.Logf("gocached: go env GOCACHE failed (%v); fell back to %s: %s", goErr, how, dir)
+	o.Logf("gobuildd: go env GOCACHE failed (%v); fell back to %s: %s", goErr, how, dir)
 	return dir, nil
 }
 

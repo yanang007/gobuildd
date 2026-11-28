@@ -18,15 +18,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/disk"
-	"github.com/yanang007/gocached/backend/remote"
-	"github.com/yanang007/gocached/chain"
-	"github.com/yanang007/gocached/internal/backendtest"
+	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/backend/disk"
+	"github.com/yanang007/gobuildd/backend/remote"
+	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/internal/backendtest"
 
-	"github.com/yanang007/gocached/internal/server"
-	"github.com/yanang007/gocached/internal/wire"
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/internal/server"
+	"github.com/yanang007/gobuildd/internal/wire"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 // startServer serves a fresh cache dir through server.StartMetrics(cfg).
@@ -113,16 +113,16 @@ func exercise(t *testing.T, srv *httptest.Server) {
 
 // wantSeries are the series exercise must produce, in Prometheus text format.
 var wantSeries = []string{
-	`gocached_requests_total{kind="",node_tag="",op="get",result="hit"} 1`,
-	`gocached_requests_total{kind="",node_tag="",op="get",result="miss"} 1`,
-	`gocached_requests_total{kind="other",node_tag="",op="put",result="stored"} 1`,
-	`gocached_requests_total{kind="other",node_tag="",op="put",result="corrupt"} 1`,
-	`gocached_bytes_total{direction="sent",node_tag=""} 12`,
-	`gocached_bytes_total{direction="received",node_tag=""} 12`,
-	`gocached_request_duration_seconds_count{node_tag="",op="get"} 1`,
-	`gocached_request_duration_seconds_count{node_tag="",op="put"} 1`,
-	`gocached_batch_size_sum{node_tag="",op="get"} 2`,
-	`gocached_batch_size_sum{node_tag="",op="put"} 2`,
+	`gobuildd_requests_total{kind="",node_tag="",op="get",result="hit"} 1`,
+	`gobuildd_requests_total{kind="",node_tag="",op="get",result="miss"} 1`,
+	`gobuildd_requests_total{kind="other",node_tag="",op="put",result="stored"} 1`,
+	`gobuildd_requests_total{kind="other",node_tag="",op="put",result="corrupt"} 1`,
+	`gobuildd_bytes_total{direction="sent",node_tag=""} 12`,
+	`gobuildd_bytes_total{direction="received",node_tag=""} 12`,
+	`gobuildd_request_duration_seconds_count{node_tag="",op="get"} 1`,
+	`gobuildd_request_duration_seconds_count{node_tag="",op="put"} 1`,
+	`gobuildd_batch_size_sum{node_tag="",op="get"} 2`,
+	`gobuildd_batch_size_sum{node_tag="",op="put"} 2`,
 }
 
 func assertContains(t *testing.T, text string, want []string) {
@@ -173,8 +173,8 @@ func TestLocalWriteFailureIsErrorAndNotAVerifyFailure(t *testing.T) {
 
 	_, body := do(t, http.MethodGet, srv.URL+"/metrics", nil, "")
 	assertContains(t, body, []string{
-		`gocached_requests_total{kind="other",node_tag="",op="put",result="error"} 1`,
-		`gocached_requests_total{kind="",node_tag="",op="put",result="rejected"} 1`,
+		`gobuildd_requests_total{kind="other",node_tag="",op="put",result="error"} 1`,
+		`gobuildd_requests_total{kind="",node_tag="",op="put",result="rejected"} 1`,
 	})
 	if strings.Contains(body, `result="corrupt"`) {
 		t.Errorf("neither failure is a verify failure:\n%s", body)
@@ -197,13 +197,13 @@ func TestBrokenUploadIsNotCountedAsAnItem(t *testing.T) {
 	conn.Close()
 
 	// The handler may still be recording after the connection closed.
-	want := `gocached_request_duration_seconds_count{node_tag="",op="put"} 1`
+	want := `gobuildd_request_duration_seconds_count{node_tag="",op="put"} 1`
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		_, body := do(t, http.MethodGet, srv.URL+"/metrics", nil, "")
 		if strings.Contains(body, want) || time.Now().After(deadline) {
-			assertContains(t, body, []string{want, `gocached_batch_size_sum{node_tag="",op="put"} 0`})
-			if strings.Contains(body, `gocached_requests_total{`) {
+			assertContains(t, body, []string{want, `gobuildd_batch_size_sum{node_tag="",op="put"} 0`})
+			if strings.Contains(body, `gobuildd_requests_total{`) {
 				t.Errorf("a broken upload is not an item result:\n%s", body)
 			}
 			return
@@ -295,10 +295,10 @@ func TestPushPeriodicallyAndOnStop(t *testing.T) {
 		Instance:     "ci-host",
 	})
 	// Periodic pushes arrive without any cache traffic, with replace
-	// semantics (PUT) under job=gocached, instance=<hostname>.
+	// semantics (PUT) under job=gobuildd, instance=<hostname>.
 	for range 2 {
 		p := nextPush(t, pushes)
-		if p.method != http.MethodPut || p.path != "/metrics/job/gocached/instance/ci-host" {
+		if p.method != http.MethodPut || p.path != "/metrics/job/gobuildd/instance/ci-host" {
 			t.Fatalf("push = %s %s", p.method, p.path)
 		}
 	}
@@ -327,7 +327,7 @@ func TestPullAndPushTogether(t *testing.T) {
 	_, body := do(t, http.MethodGet, srv.URL+"/metrics", nil, "")
 	assertContains(t, body, wantSeries)
 	stop()
-	if p := drain(t, pushes); !strings.Contains(p.body, "gocached_requests_total") {
+	if p := drain(t, pushes); !strings.Contains(p.body, "gobuildd_requests_total") {
 		t.Fatalf("final push lacks metrics: %q", p.body)
 	}
 }
@@ -382,9 +382,9 @@ func TestPutKindsAreCountedAndSkipsAreNotRejections(t *testing.T) {
 	})
 	_, body := do(t, http.MethodGet, srv.URL+"/metrics", nil, "")
 	assertContains(t, body, []string{
-		`gocached_requests_total{kind="index",node_tag="",op="put",result="skipped"} 2`,
-		`gocached_requests_total{kind="archive",node_tag="",op="put",result="stored"} 1`,
-		`gocached_bytes_total{direction="received",node_tag=""} 8`,
+		`gobuildd_requests_total{kind="index",node_tag="",op="put",result="skipped"} 2`,
+		`gobuildd_requests_total{kind="archive",node_tag="",op="put",result="stored"} 1`,
+		`gobuildd_bytes_total{direction="received",node_tag=""} 8`,
 	})
 	if strings.Contains(body, `result="rejected"`) {
 		t.Errorf("a skipped kind must not count as rejected:\n%s", body)
@@ -407,11 +407,11 @@ func TestNodeTagLabelsEverySeries(t *testing.T) {
 	_, body := do(t, http.MethodGet, srv.URL+"/metrics", nil, "")
 	for _, tag := range []string{"ci/repo-a", "invalid"} {
 		assertContains(t, body, []string{
-			`gocached_requests_total{kind="other",node_tag="` + tag + `",op="put",result="stored"} 1`,
-			`gocached_requests_total{kind="",node_tag="` + tag + `",op="get",result="hit"} 1`,
-			`gocached_bytes_total{direction="received",node_tag="` + tag + `"}`,
-			`gocached_request_duration_seconds_count{node_tag="` + tag + `",op="put"} 1`,
-			`gocached_batch_size_sum{node_tag="` + tag + `",op="get"} 1`,
+			`gobuildd_requests_total{kind="other",node_tag="` + tag + `",op="put",result="stored"} 1`,
+			`gobuildd_requests_total{kind="",node_tag="` + tag + `",op="get",result="hit"} 1`,
+			`gobuildd_bytes_total{direction="received",node_tag="` + tag + `"}`,
+			`gobuildd_request_duration_seconds_count{node_tag="` + tag + `",op="put"} 1`,
+			`gobuildd_batch_size_sum{node_tag="` + tag + `",op="get"} 1`,
 		})
 	}
 	if strings.Contains(body, "bad tag") {

@@ -9,32 +9,32 @@ import (
 	"testing"
 )
 
-// gocachedTrace runs `gocached trace args...` with env added to a clean
+// gobuilddTrace runs `gobuildd trace args...` with env added to a clean
 // trace environment and returns stdout (trimmed) and stderr. It fails the
 // test unless the command exits 0.
-func gocachedTrace(t *testing.T, env []string, args ...string) (string, string) {
+func gobuilddTrace(t *testing.T, env []string, args ...string) (string, string) {
 	t.Helper()
-	cmd := exec.Command(gocachedBin, append([]string{"trace"}, args...)...)
-	cmd.Env = append(os.Environ(), "TRACEPARENT=", "TRACESTATE=", "GOCACHED_TRACE_KEY=", "GOCACHED_TRACE_SESSION_DIR=",
-		"OTEL_EXPORTER_OTLP_ENDPOINT=", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=", "OTEL_SERVICE_NAME=", "GOCACHED_TRACE_ATTRS=", "GOCACHED_NODE_TAG=")
+	cmd := exec.Command(gobuilddBin, append([]string{"trace"}, args...)...)
+	cmd.Env = append(os.Environ(), "TRACEPARENT=", "TRACESTATE=", "GOBUILDD_TRACE_KEY=", "GOBUILDD_TRACE_SESSION_DIR=",
+		"OTEL_EXPORTER_OTLP_ENDPOINT=", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=", "OTEL_SERVICE_NAME=", "GOBUILDD_TRACE_ATTRS=", "GOBUILDD_NODE_TAG=")
 	cmd.Env = append(cmd.Env, env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("gocached trace %v: %v\n%s", args, err, stderr.String())
+		t.Fatalf("gobuildd trace %v: %v\n%s", args, err, stderr.String())
 	}
 	return strings.TrimSpace(stdout.String()), stderr.String()
 }
 
 func TestTraceBeginEndExportToFile(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "trace.jsonl")
-	base := []string{"GOCACHED_TRACE_BASE_DIR=" + t.TempDir(), "GOCACHED_TRACE_FILE=" + file}
-	tp, stderr := gocachedTrace(t, base, "begin", "-n", "build")
+	base := []string{"GOBUILDD_TRACE_BASE_DIR=" + t.TempDir(), "GOBUILDD_TRACE_FILE=" + file}
+	tp, stderr := gobuilddTrace(t, base, "begin", "-n", "build")
 	if len(tp) != 55 || stderr != "" {
 		t.Fatalf("begin printed %q, stderr %q", tp, stderr)
 	}
-	parent, stderr := gocachedTrace(t, append(base, "TRACEPARENT="+tp), "end", "--export")
-	if want := "gocached trace: exported 1 spans of trace " + tp[3:35] + "\n"; parent != "" || stderr != want {
+	parent, stderr := gobuilddTrace(t, append(base, "TRACEPARENT="+tp), "end", "--export")
+	if want := "gobuildd trace: exported 1 spans of trace " + tp[3:35] + "\n"; parent != "" || stderr != want {
 		t.Fatalf("end --export printed %q, stderr %q; want stderr %q", parent, stderr, want)
 	}
 	data, err := os.ReadFile(file)
@@ -48,15 +48,15 @@ func TestTraceBeginEndExportToFile(t *testing.T) {
 
 func TestTraceExecReturnsTheExitCodeAndExports(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "trace.jsonl")
-	// `gocached` without arguments prints usage and exits 2.
-	cmd := exec.Command(gocachedBin, "trace", "exec", "-n", "build", "--", gocachedBin)
-	cmd.Env = append(os.Environ(), "TRACEPARENT=", "GOCACHED_TRACE_KEY=", "GOCACHED_TRACE_SESSION_DIR=",
+	// `gobuildd` without arguments prints usage and exits 2.
+	cmd := exec.Command(gobuilddBin, "trace", "exec", "-n", "build", "--", gobuilddBin)
+	cmd.Env = append(os.Environ(), "TRACEPARENT=", "GOBUILDD_TRACE_KEY=", "GOBUILDD_TRACE_SESSION_DIR=",
 		"OTEL_EXPORTER_OTLP_ENDPOINT=", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=",
-		"GOCACHED_TRACE_BASE_DIR="+t.TempDir(), "GOCACHED_TRACE_FILE="+file)
+		"GOBUILDD_TRACE_BASE_DIR="+t.TempDir(), "GOBUILDD_TRACE_FILE="+file)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	err := cmd.Run()
-	if code := cmd.ProcessState.ExitCode(); code != 2 || !strings.Contains(stderr.String(), "usage: gocached") {
+	if code := cmd.ProcessState.ExitCode(); code != 2 || !strings.Contains(stderr.String(), "usage: gobuildd") {
 		t.Fatalf("trace exec: exit %d (%v), stderr %q; want the command's 2 and its usage", code, err, stderr.String())
 	}
 	data, err := os.ReadFile(file)
@@ -69,7 +69,7 @@ func TestTraceExecReturnsTheExitCodeAndExports(t *testing.T) {
 }
 
 func TestTraceBadTraceparentFailsOpen(t *testing.T) {
-	out, stderr := gocachedTrace(t, []string{"GOCACHED_TRACE_BASE_DIR=" + t.TempDir(), "TRACEPARENT=bogus"}, "begin", "-n", "x")
+	out, stderr := gobuilddTrace(t, []string{"GOBUILDD_TRACE_BASE_DIR=" + t.TempDir(), "TRACEPARENT=bogus"}, "begin", "-n", "x")
 	if out != "bogus" || !strings.Contains(stderr, "warning") {
 		t.Errorf("printed %q, stderr %q; want the unchanged TRACEPARENT and a warning", out, stderr)
 	}

@@ -138,7 +138,7 @@ type otlpStatus struct {
 }
 
 const (
-	scopeName      = "github.com/yanang007/gocached"
+	scopeName      = "github.com/yanang007/gobuildd"
 	serviceNameKey = "service.name"
 )
 

@@ -1,4 +1,4 @@
-// Package tooltrace records one tool span per tool run by `gocached
+// Package tooltrace records one tool span per tool run by `gobuildd
 // toolexec`, as a child of the current TRACEPARENT (ADR 0006, ADR 0007).
 package tooltrace
 
@@ -6,9 +6,9 @@ import (
 	"io"
 	"strings"
 
-	"github.com/yanang007/gocached/internal/toolexec"
-	"github.com/yanang007/gocached/internal/tracectx"
-	"github.com/yanang007/gocached/internal/tracing"
+	"github.com/yanang007/gobuildd/internal/toolexec"
+	"github.com/yanang007/gobuildd/internal/tracectx"
+	"github.com/yanang007/gobuildd/internal/tracing"
 )
 
 // Hooks returns the toolexec hooks that spool a tool span for each tool run,
@@ -17,7 +17,7 @@ func Hooks(env []string) []toolexec.Hook {
 	return []toolexec.Hook{spanHook{env: env}}
 }
 
-// SkipKey is the GOCACHED_TRACE_SKIP key of a tool run: tool.<name> for
+// SkipKey is the GOBUILDD_TRACE_SKIP key of a tool run: tool.<name> for
 // compile, asm, link, cgo and vet, tool.other for the rest.
 func SkipKey(ev toolexec.Event) string {
 	if ev.Known {
@@ -37,7 +37,7 @@ func SpanName(ev toolexec.Event) string {
 
 // WarnLog returns where toolexec's tracing warnings go for env: the capped
 // warnings.log of the current trace session (from TRACEPARENT,
-// GOCACHED_TRACE_SESSION_DIR or GOCACHED_TRACE_KEY), never the tool's
+// GOBUILDD_TRACE_SESSION_DIR or GOBUILDD_TRACE_KEY), never the tool's
 // stderr, which go caches and replays on every cache hit. Without a
 // session the warnings are dropped.
 func WarnLog(env []string) io.Writer {
@@ -56,7 +56,7 @@ type spanHook struct{ env []string }
 func (spanHook) Before(toolexec.Event) error { return nil }
 
 // After records nothing for the -V=full probe, without a TRACEPARENT (a tool
-// span is never a root) or when GOCACHED_TRACE_SKIP names the skip key.
+// span is never a root) or when GOBUILDD_TRACE_SKIP names the skip key.
 func (h spanHook) After(ev toolexec.Event, res toolexec.Result) error {
 	if ev.VersionProbe {
 		return nil

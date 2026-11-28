@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gocached/internal/cli"
+	"github.com/yanang007/gobuildd/internal/cli"
 )
 
 // recorder is a command Run that records its arguments and returns code.

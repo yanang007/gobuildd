@@ -4,11 +4,11 @@ import (
 	"io"
 	"testing"
 
-	"github.com/yanang007/gocached/internal/tracing"
+	"github.com/yanang007/gobuildd/internal/tracing"
 )
 
 func TestTraceSkipListDropsNamedSpanTypes(t *testing.T) {
-	c, err := tracing.ConfigFromEnviron([]string{"GOCACHED_TRACE_SKIP= tool.vet ,cache.get.hit,"}, io.Discard)
+	c, err := tracing.ConfigFromEnviron([]string{"GOBUILDD_TRACE_SKIP= tool.vet ,cache.get.hit,"}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -18,6 +18,6 @@ func TestTraceSkipListDropsNamedSpanTypes(t *testing.T) {
 		}
 	}
 	if c, _ := tracing.ConfigFromEnviron(nil, io.Discard); c.Skip("tool.compile") {
-		t.Errorf("unset GOCACHED_TRACE_SKIP skips tool.compile")
+		t.Errorf("unset GOBUILDD_TRACE_SKIP skips tool.compile")
 	}
 }

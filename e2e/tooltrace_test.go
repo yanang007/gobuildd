@@ -77,12 +77,12 @@ func TestTracedBuildExportsOneCompileSpanPerCompiledPackage(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "trace.jsonl")
-	traceEnv := []string{"GOCACHED_TRACE_BASE_DIR=" + t.TempDir(), "GOCACHED_TRACE_FILE=" + file}
-	tp, _ := gocachedTrace(t, traceEnv, "begin", "-n", "build")
+	traceEnv := []string{"GOBUILDD_TRACE_BASE_DIR=" + t.TempDir(), "GOBUILDD_TRACE_FILE=" + file}
+	tp, _ := gobuilddTrace(t, traceEnv, "begin", "-n", "build")
 
 	gocache := t.TempDir()
 	build := []string{"build", "-x", "-o", filepath.Join(t.TempDir(), "out"), "."}
-	env := append([]string{"GOFLAGS=" + toolexecFlags(), "GOCACHED_TRACE=1", "TRACEPARENT=" + tp, "TRACESTATE="}, traceEnv...)
+	env := append([]string{"GOFLAGS=" + toolexecFlags(), "GOBUILDD_TRACE=1", "TRACEPARENT=" + tp, "TRACESTATE="}, traceEnv...)
 	code, stderr := goWith(t, fixture, gocache, build, env...)
 	if code != 0 {
 		t.Fatalf("traced build: exit %d\n%s", code, stderr)
@@ -95,23 +95,23 @@ func TestTracedBuildExportsOneCompileSpanPerCompiledPackage(t *testing.T) {
 	if code, stderr := goWith(t, fixture, gocache, build, env...); code != 0 {
 		t.Fatalf("second traced build: exit %d\n%s", code, stderr)
 	}
-	gocachedTrace(t, append(traceEnv, "TRACEPARENT="+tp), "end", "--export")
+	gobuilddTrace(t, append(traceEnv, "TRACEPARENT="+tp), "end", "--export")
 
 	var got []string
 	for _, s := range readExported(t, file) {
-		if s.Attrs["gocached.tool"] != "compile" {
+		if s.Attrs["gobuildd.tool"] != "compile" {
 			continue
 		}
 		if s.TraceID != tp[3:35] || s.ParentSpanID != tp[36:52] {
 			t.Errorf("compile span in trace %s under %s, want under %s", s.TraceID, s.ParentSpanID, tp)
 		}
-		if s.Name != "compile "+s.Attrs["gocached.package"] {
+		if s.Name != "compile "+s.Attrs["gobuildd.package"] {
 			t.Errorf("compile span named %q, want \"compile <package>\"", s.Name)
 		}
-		if s.Attrs["gocached.package"] == "" || s.Attrs["gocached.exit_code"] != "0" {
+		if s.Attrs["gobuildd.package"] == "" || s.Attrs["gobuildd.exit_code"] != "0" {
 			t.Errorf("compile span attributes %v, want a package and exit code 0", s.Attrs)
 		}
-		got = append(got, s.Attrs["gocached.action_id"])
+		got = append(got, s.Attrs["gobuildd.action_id"])
 	}
 	sort.Strings(got)
 	sort.Strings(want)
@@ -127,8 +127,8 @@ func TestTracingWithoutTraceparentWritesNothing(t *testing.T) {
 	}
 	base := t.TempDir()
 	build := []string{"build", "-o", filepath.Join(t.TempDir(), "out"), "."}
-	code, stderr := goWith(t, fixture, t.TempDir(), build, "GOFLAGS="+toolexecFlags(), "GOCACHED_TRACE=1",
-		"TRACEPARENT=", "GOCACHED_TRACE_SESSION_DIR=", "GOCACHED_TRACE_BASE_DIR="+base)
+	code, stderr := goWith(t, fixture, t.TempDir(), build, "GOFLAGS="+toolexecFlags(), "GOBUILDD_TRACE=1",
+		"TRACEPARENT=", "GOBUILDD_TRACE_SESSION_DIR=", "GOBUILDD_TRACE_BASE_DIR="+base)
 	if code != 0 || stderr != "" {
 		t.Fatalf("build: exit %d, stderr:\n%s", code, stderr)
 	}

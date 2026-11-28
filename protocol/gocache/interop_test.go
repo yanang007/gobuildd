@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 // goBuild builds the fixture with the real go command, using cache as its

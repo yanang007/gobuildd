@@ -1,6 +1,8 @@
-# gocached
+# gobuildd
 
 A self-hosted Go build cache for intranet CI: a client that `go` talks to through `GOCACHEPROG`, and a server that shares its host's own Go build cache with those clients.
+
+ADRs describe current gobuildd behaviour. Research notes written before v0.7.0 use the project's former name, gocached; CHANGELOG lists every renamed identifier.
 
 ## Language
 
@@ -17,7 +19,7 @@ What the cache stores for one action ID: the output content plus its output ID, 
 What sort of entry an object is, such as a package index or a compiled package, recognized from the first bytes of its content when it is stored. It decides whether an object is worth sharing with other machines.
 
 **Protocol package**:
-A public package under `protocol/` that implements an interface defined by the Go toolchain, not by gocached: the GOCACHEPROG protocol, the `-toolexec` arguments, or the GOCACHE disk format and its entry kinds. Protocol packages import nothing else from gocached, and their API is unstable.
+A public package under `protocol/` that implements an interface defined by the Go toolchain, not by gobuildd: the GOCACHEPROG protocol, the `-toolexec` arguments, or the GOCACHE disk format and its entry kinds. Protocol packages import nothing else from gobuildd, and their API is unstable.
 
 **Backend**:
 One place objects can be stored and looked up, such as the local disk or a remote server.
@@ -44,16 +46,16 @@ Copying a hit back into the backends ahead of it in the chain, so the next looku
 The server machine's own Go build cache, which the server shares with clients instead of keeping a separate store.
 
 **Cache dir**:
-The directory that holds the local backend, used by both client and server. It is private to gocached by default.
+The directory that holds the local backend, used by both client and server. It is private to gobuildd by default.
 
 **Shared mode**:
-Running with the host GOCACHE as the cache dir, so that `go` and gocached read and write the same cache. In this mode the dir must already have been initialized by `go`.
+Running with the host GOCACHE as the cache dir, so that `go` and gobuildd read and write the same cache. In this mode the dir must already have been initialized by `go`.
 
 **Tool span**:
 One run of a tool by `go` through `-toolexec`, such as compiling one package, recorded with its tool name, package, action ID, duration and exit code.
 
 **Trace session**:
-The spans of one trace collected on one machine, from the first `gocached trace begin` (or `trace exec`) until they are exported. Each session has its own directory.
+The spans of one trace collected on one machine, from the first `gobuildd trace begin` (or `trace exec`) until they are exported. Each session has its own directory.
 
 **Spool**:
 The files in a trace session's directory, one per process, holding finished spans until they are exported.

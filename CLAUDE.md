@@ -1,6 +1,6 @@
-# gocached
+# gobuildd
 
-Self-hosted Go build cache for intranet CI: a `GOCACHEPROG` client (`gocached prog`, `cmd/gocached`) and an HTTP cache server (`gocached-server`, `cmd/gocached-server`) that shares the server host's own `GOCACHE`. Module: `github.com/yanang007/gocached`.
+Self-hosted Go build cache for intranet CI: a `GOCACHEPROG` client (`gobuildd prog`, `cmd/gobuildd`) and an HTTP cache server (`gobuildd-server`, `cmd/gobuildd-server`) that shares the server host's own `GOCACHE`. Module: `github.com/yanang007/gobuildd`.
 
 ## Conventions
 
@@ -14,7 +14,7 @@ Self-hosted Go build cache for intranet CI: a `GOCACHEPROG` client (`gocached pr
 
 ### Issue tracker
 
-GitHub issues on `yanang007/gocached`, via the `gh` CLI. A spec is a parent issue; its tickets are sub-issues with native blocked-by links. See `docs/agents/issue-tracker.md`.
+GitHub issues on `yanang007/gobuildd`, via the `gh` CLI. A spec is a parent issue; its tickets are sub-issues with native blocked-by links. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

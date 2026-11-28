@@ -1,4 +1,4 @@
-// Package tracecmd implements `gocached trace begin|end|set|export|exec` (ADR
+// Package tracecmd implements `gobuildd trace begin|end|set|export|exec` (ADR
 // 0007). Usage errors (bad flags, unknown command) exit 2. Otherwise every
 // command fails open: it warns on stderr and exits 0 on its own errors
 // (exec exits with its command's code), and begin and end print the
@@ -13,10 +13,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/yanang007/gocached/internal/envx"
-	"github.com/yanang007/gocached/internal/rusage"
-	"github.com/yanang007/gocached/internal/tracectx"
-	"github.com/yanang007/gocached/internal/tracing"
+	"github.com/yanang007/gobuildd/internal/envx"
+	"github.com/yanang007/gobuildd/internal/rusage"
+	"github.com/yanang007/gobuildd/internal/tracectx"
+	"github.com/yanang007/gobuildd/internal/tracing"
 )
 
 // Options configures Run.
@@ -26,9 +26,9 @@ type Options struct {
 	Stdout, Stderr io.Writer
 }
 
-const usage = "usage: gocached trace begin [-n name] [-s service] [-k kind] [-a k=v]... [--key K] [--start T] [--no-record] | end [-a k=v]... [--exit-code N] [--status ok|error] [-m message] [--export] | set -a k=v... | export [--all] | exec [--go] [--preset name[,name]]... [-n name] [-s service] [-k kind] [-a k=v]... -- cmd [args...]"
+const usage = "usage: gobuildd trace begin [-n name] [-s service] [-k kind] [-a k=v]... [--key K] [--start T] [--no-record] | end [-a k=v]... [--exit-code N] [--status ok|error] [-m message] [--export] | set -a k=v... | export [--all] | exec [--go] [--preset name[,name]]... [-n name] [-s service] [-k kind] [-a k=v]... -- cmd [args...]"
 
-// Run runs `gocached trace args...` and returns its exit code. A usage
+// Run runs `gobuildd trace args...` and returns its exit code. A usage
 // error (bad flags, unknown command) is misuse and exits 2. Runtime errors
 // of tracing only warn: begin, end and export then exit 0, and exec exits
 // with its command's code.
@@ -49,7 +49,7 @@ func Run(args []string, opts Options) int {
 	case "exec":
 		return execCmd(args[1:], opts)
 	default:
-		fmt.Fprintf(opts.Stderr, "gocached trace: unknown command %q\n%s\n", args[0], usage)
+		fmt.Fprintf(opts.Stderr, "gobuildd trace: unknown command %q\n%s\n", args[0], usage)
 		return 2
 	}
 }
@@ -78,7 +78,7 @@ func (f *SpanFlags) Register(fs *flag.FlagSet, defaultName string) {
 // registerAttrs adds the repeatable -a key=value flag to fs, merging into
 // attrs.
 func registerAttrs(fs *flag.FlagSet, attrs *[]tracing.Attr) {
-	fs.Func("a", "span attribute `key=value`, repeatable (adds to or overrides $GOCACHED_TRACE_ATTRS)", func(s string) error {
+	fs.Func("a", "span attribute `key=value`, repeatable (adds to or overrides $GOBUILDD_TRACE_ATTRS)", func(s string) error {
 		a, err := tracing.ParseAttr(s)
 		if err != nil {
 			return err
@@ -102,7 +102,7 @@ func begin(args []string, opts Options) int {
 	var sf SpanFlags
 	sf.Register(fs, "span")
 	var bf BeginFlags
-	fs.StringVar(&bf.Key, "key", "", "derive the span, and without a parent the trace, from `K` instead of $GOCACHED_TRACE_KEY")
+	fs.StringVar(&bf.Key, "key", "", "derive the span, and without a parent the trace, from `K` instead of $GOBUILDD_TRACE_KEY")
 	fs.BoolVar(&bf.NoRecord, "no-record", false, "only print the traceparent; record no span")
 	fs.Func("start", "start `time` of the span: RFC 3339 or Unix seconds (default now)", func(s string) error {
 		t, err := parseStart(s)
@@ -133,7 +133,7 @@ func end(args []string, opts Options) int {
 	}
 	attrs, status, err := endStatus(attrs, *exitCode, *statusFlag, *message)
 	if err != nil {
-		fmt.Fprintf(opts.Stderr, "gocached trace end: %v\n%s\n", err, usage)
+		fmt.Fprintf(opts.Stderr, "gobuildd trace end: %v\n%s\n", err, usage)
 		return 2
 	}
 	tp, err := closeSpan("end", opts.Environ, attrs, nil, status, func(bool) bool { return *export }, opts.Stderr)
@@ -175,7 +175,7 @@ func endStatus(attrs []tracing.Attr, exitCode, status, message string) ([]tracin
 
 // BeginFlags are the flags only `trace begin` has.
 type BeginFlags struct {
-	// Key, if set, replaces GOCACHED_TRACE_KEY for this begin: it derives
+	// Key, if set, replaces GOBUILDD_TRACE_KEY for this begin: it derives
 	// the span ID, the trace ID without a parent, and the session dir, so
 	// every job of a pipeline computes the same pipeline span.
 	Key string
@@ -237,7 +237,7 @@ func End(environ []string, attrs []tracing.Attr, export bool, stderr io.Writer) 
 
 // closeSpan is End with a status, and export decided from whether the span
 // was the outermost of its session. A non-nil usage adds its attributes
-// when GOCACHED_TRACE_RUSAGE is set.
+// when GOBUILDD_TRACE_RUSAGE is set.
 func closeSpan(cmd string, environ []string, attrs []tracing.Attr, usage *rusage.Usage, status tracing.Status, export func(outermost bool) bool, stderr io.Writer) (string, error) {
 	unchanged := envx.Get(environ, tracectx.TraceparentEnv)
 	cur, err := tracectx.FromEnviron(environ)
@@ -302,7 +302,7 @@ func export(args []string, opts Options) int {
 }
 
 // Export exports the current session (the one of environ's TRACEPARENT, or
-// of GOCACHED_TRACE_SESSION_DIR or GOCACHED_TRACE_KEY), or with all every
+// of GOBUILDD_TRACE_SESSION_DIR or GOBUILDD_TRACE_KEY), or with all every
 // session under the base dir. Spans still open are closed now with status
 // error. Exported sessions are emptied.
 func Export(environ []string, all bool, stderr io.Writer) error {
@@ -318,7 +318,7 @@ func Export(environ []string, all bool, stderr io.Writer) error {
 		return err
 	}
 	if !cur.IsValid() && cfg.SessionDir == "" && cfg.Key == "" {
-		return errors.New("no current session: set TRACEPARENT, GOCACHED_TRACE_KEY or GOCACHED_TRACE_SESSION_DIR, or use --all")
+		return errors.New("no current session: set TRACEPARENT, GOBUILDD_TRACE_KEY or GOBUILDD_TRACE_SESSION_DIR, or use --all")
 	}
 	return cfg.Export(cfg.SessionDirFor(cur.TraceID()))
 }
@@ -330,5 +330,5 @@ func newFlagSet(name string, opts Options) *flag.FlagSet {
 }
 
 func warn(stderr io.Writer, cmd string, err error) {
-	fmt.Fprintf(stderr, "gocached trace %s: warning: %v\n", cmd, err)
+	fmt.Fprintf(stderr, "gobuildd trace %s: warning: %v\n", cmd, err)
 }

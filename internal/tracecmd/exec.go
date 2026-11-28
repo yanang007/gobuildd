@@ -8,9 +8,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/yanang007/gocached/internal/rusage"
-	"github.com/yanang007/gocached/internal/tracectx"
-	"github.com/yanang007/gocached/internal/tracing"
+	"github.com/yanang007/gobuildd/internal/rusage"
+	"github.com/yanang007/gobuildd/internal/tracectx"
+	"github.com/yanang007/gobuildd/internal/tracing"
 )
 
 // Exit codes of `trace exec` when the command does not exit by itself.
@@ -35,7 +35,7 @@ func execCmd(args []string, opts Options) int {
 	}
 	argv := fs.Args()
 	if len(argv) == 0 {
-		fmt.Fprintf(opts.Stderr, "gocached trace exec: no command\n%s\n", usage)
+		fmt.Fprintf(opts.Stderr, "gobuildd trace exec: no command\n%s\n", usage)
 		return 2
 	}
 	if sf.Name == "" {
@@ -63,7 +63,7 @@ func execSpan(argv []string, sf SpanFlags, opts Options) int {
 
 	code, usage, runErr := run(argv, environ, opts)
 	if runErr != nil {
-		fmt.Fprintf(opts.Stderr, "gocached trace exec: %v\n", runErr)
+		fmt.Fprintf(opts.Stderr, "gobuildd trace exec: %v\n", runErr)
 	}
 	if beginErr != nil {
 		return code

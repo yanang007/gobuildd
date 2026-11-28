@@ -9,8 +9,8 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/yanang007/gocached/internal/tracectx"
-	"github.com/yanang007/gocached/internal/tracing"
+	"github.com/yanang007/gobuildd/internal/tracectx"
+	"github.com/yanang007/gobuildd/internal/tracing"
 )
 
 const jenkins = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"

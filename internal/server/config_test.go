@@ -4,15 +4,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gocached/internal/server"
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/internal/server"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 func TestConfigDefaults(t *testing.T) {
-	t.Setenv("GOCACHED_DIR", t.TempDir())
-	t.Setenv("GOCACHED_SHARE", "")
-	t.Setenv("GOCACHED_SKIP_KINDS", "")
-	t.Setenv("GOCACHED_ADDR", "")
+	t.Setenv("GOBUILDD_DIR", t.TempDir())
+	t.Setenv("GOBUILDD_SHARE", "")
+	t.Setenv("GOBUILDD_SKIP_KINDS", "")
+	t.Setenv("GOBUILDD_ADDR", "")
 	cfg, err := server.ConfigFromEnv()
 	if err != nil {
 		t.Fatal(err)
@@ -26,11 +26,11 @@ func TestConfigDefaults(t *testing.T) {
 }
 
 func TestConfigNamesABadVariable(t *testing.T) {
-	t.Setenv("GOCACHED_DIR", t.TempDir())
-	t.Setenv("GOCACHED_SHARE", "")
-	t.Setenv("GOCACHED_PUSH_INTERVAL", "0")
+	t.Setenv("GOBUILDD_DIR", t.TempDir())
+	t.Setenv("GOBUILDD_SHARE", "")
+	t.Setenv("GOBUILDD_PUSH_INTERVAL", "0")
 	_, err := server.ConfigFromEnv()
-	if err == nil || !strings.Contains(err.Error(), "GOCACHED_PUSH_INTERVAL") {
-		t.Errorf("err = %v, want one naming GOCACHED_PUSH_INTERVAL", err)
+	if err == nil || !strings.Contains(err.Error(), "GOBUILDD_PUSH_INTERVAL") {
+		t.Errorf("err = %v, want one naming GOBUILDD_PUSH_INTERVAL", err)
 	}
 }

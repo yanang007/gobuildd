@@ -10,17 +10,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gocached/internal/tracecmd"
+	"github.com/yanang007/gobuildd/internal/tracecmd"
 )
 
 // childEnv makes the test binary act as the command that `trace exec` runs.
-const childEnv = "GOCACHED_TRACECMD_TEST_CHILD"
+const childEnv = "GOBUILDD_TRACECMD_TEST_CHILD"
 
 // TestMain lets the test binary be the child command:
 //
 //	exit:N  print TRACEPARENT and exit with N
 //	sleep   print TRACEPARENT and sleep until killed
-//	trace   run `gocached trace <args>`, e.g. a nested exec
+//	trace   run `gobuildd trace <args>`, e.g. a nested exec
 //	env:K,...  print K=value, or K unset, for each key
 func TestMain(m *testing.M) {
 	switch mode := os.Getenv(childEnv); {
@@ -49,7 +49,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// exec runs `gocached trace exec args...` in the shell's environment plus
+// exec runs `gobuildd trace exec args...` in the shell's environment plus
 // env, and returns the exit code and stdout.
 func (s *shell) exec(env []string, args ...string) (int, string) {
 	s.t.Helper()
@@ -109,7 +109,7 @@ func exportCount(t *testing.T, file string) int {
 
 func TestExecInsideBeginEndIsAChildAndLeavesExportToEnd(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "trace.jsonl")
-	sh := newShell(t, "GOCACHED_TRACE_FILE="+file)
+	sh := newShell(t, "GOBUILDD_TRACE_FILE="+file)
 	build := sh.export("begin", "-n", "build")
 	code, out := sh.exec([]string{childEnv + "=exit:5"}, "-n", "test", "--", self(t))
 	if code != 5 {
@@ -134,8 +134,8 @@ func TestExecInsideBeginEndIsAChildAndLeavesExportToEnd(t *testing.T) {
 
 func TestNestedExecChainsSpansAndOnlyTheOutermostExports(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "trace.jsonl")
-	sh := newShell(t, "TRACEPARENT="+jenkins, "GOCACHED_TRACE_FILE="+file)
-	// The outer command is `gocached trace exec -n inner -- <child exiting 0>`.
+	sh := newShell(t, "TRACEPARENT="+jenkins, "GOBUILDD_TRACE_FILE="+file)
+	// The outer command is `gobuildd trace exec -n inner -- <child exiting 0>`.
 	code, _ := sh.exec([]string{childEnv + "=trace", childEnv + "_NEXT=exit:0"},
 		"-n", "outer", "--", self(t), "exec", "-n", "inner", "--", self(t))
 	if code != 0 {
@@ -157,12 +157,12 @@ func TestNestedExecChainsSpansAndOnlyTheOutermostExports(t *testing.T) {
 }
 
 func TestExecAddsResourceUsageOnlyWithTraceRusage(t *testing.T) {
-	keys := []string{"gocached.cpu.user", "gocached.cpu.system", "gocached.memory.peak"}
+	keys := []string{"gobuildd.cpu.user", "gobuildd.cpu.system", "gobuildd.memory.peak"}
 	for _, on := range []bool{false, true} {
 		file := filepath.Join(t.TempDir(), "trace.jsonl")
-		sh := newShell(t, "GOCACHED_TRACE_FILE="+file)
+		sh := newShell(t, "GOBUILDD_TRACE_FILE="+file)
 		if on {
-			sh.env["GOCACHED_TRACE_RUSAGE"] = "1"
+			sh.env["GOBUILDD_TRACE_RUSAGE"] = "1"
 		}
 		if code, _ := sh.exec([]string{childEnv + "=exit:0"}, "-n", "build", "--", self(t)); code != 0 {
 			t.Fatalf("exit code %d", code)
@@ -170,18 +170,18 @@ func TestExecAddsResourceUsageOnlyWithTraceRusage(t *testing.T) {
 		b := spansByName(t, file, 1)["build"]
 		for _, k := range keys {
 			if _, ok := b.Attrs[k]; ok != on {
-				t.Errorf("GOCACHED_TRACE_RUSAGE set %v: %s present %v (attrs %v)", on, k, ok, b.Attrs)
+				t.Errorf("GOBUILDD_TRACE_RUSAGE set %v: %s present %v (attrs %v)", on, k, ok, b.Attrs)
 			}
 		}
 		if !on {
 			continue
 		}
-		if b.Types["gocached.cpu.user"] != "double" || b.Types["gocached.cpu.system"] != "double" || b.Types["gocached.memory.peak"] != "int" {
+		if b.Types["gobuildd.cpu.user"] != "double" || b.Types["gobuildd.cpu.system"] != "double" || b.Types["gobuildd.memory.peak"] != "int" {
 			t.Errorf("types %v, want double CPU times and int peak memory", b.Types)
 		}
 		// The child is a Go test binary: its peak memory is at least 1 MiB.
-		if peak, _ := strconv.ParseInt(b.Attrs["gocached.memory.peak"], 10, 64); peak < 1<<20 {
-			t.Errorf("gocached.memory.peak = %q, want at least 1 MiB", b.Attrs["gocached.memory.peak"])
+		if peak, _ := strconv.ParseInt(b.Attrs["gobuildd.memory.peak"], 10, 64); peak < 1<<20 {
+			t.Errorf("gobuildd.memory.peak = %q, want at least 1 MiB", b.Attrs["gobuildd.memory.peak"])
 		}
 	}
 }

@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/disk"
-	"github.com/yanang007/gocached/chain"
-	"github.com/yanang007/gocached/internal/backendtest"
+	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/backend/disk"
+	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/internal/backendtest"
 )
 
 // fake is an in-memory backend that records the calls it receives.

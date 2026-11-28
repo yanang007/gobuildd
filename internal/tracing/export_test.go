@@ -12,7 +12,7 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/yanang007/gocached/internal/tracing"
+	"github.com/yanang007/gobuildd/internal/tracing"
 )
 
 func TestFileExporterWritesOneOTLPDocumentAndEmptiesSession(t *testing.T) {

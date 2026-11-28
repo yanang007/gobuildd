@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gocached/protocol/cacheprog"
+	"github.com/yanang007/gobuildd/protocol/cacheprog"
 )
 
 // fakeHandler answers through optional per-test funcs; a nil get is a miss.

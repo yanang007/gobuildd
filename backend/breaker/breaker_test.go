@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/breaker"
-	"github.com/yanang007/gocached/backend/remote"
-	"github.com/yanang007/gocached/internal/backendtest"
-	"github.com/yanang007/gocached/internal/wire"
+	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/backend/breaker"
+	"github.com/yanang007/gobuildd/backend/remote"
+	"github.com/yanang007/gobuildd/internal/backendtest"
+	"github.com/yanang007/gobuildd/internal/wire"
 )
 
 func actionID(seed string) []byte {

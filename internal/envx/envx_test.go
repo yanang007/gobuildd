@@ -4,7 +4,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/yanang007/gocached/internal/envx"
+	"github.com/yanang007/gobuildd/internal/envx"
 )
 
 func TestLookupReturnsTheLastValue(t *testing.T) {
@@ -35,23 +35,23 @@ func TestLookupFoldsCaseOnlyOnWindows(t *testing.T) {
 }
 
 func TestMapResolvesKeysAsLookupDoes(t *testing.T) {
-	m := envx.Map([]string{"A=1", "Gocached_X=lower", "GOCACHED_X=upper", "A=2"})
+	m := envx.Map([]string{"A=1", "Gobuildd_X=lower", "GOBUILDD_X=upper", "A=2"})
 	if m["A"] != "2" {
 		t.Errorf("A = %q, want the last value 2", m["A"])
 	}
 	want := "upper"
 	if runtime.GOOS == "windows" {
 		want = "upper" // both spellings are one key; the last wins
-		if _, ok := m["Gocached_X"]; ok {
-			t.Errorf("Map kept a second spelling of GOCACHED_X: %v", m)
+		if _, ok := m["Gobuildd_X"]; ok {
+			t.Errorf("Map kept a second spelling of GOBUILDD_X: %v", m)
 		}
-	} else if m["Gocached_X"] != "lower" {
-		t.Errorf("Gocached_X = %q, want its own value off Windows", m["Gocached_X"])
+	} else if m["Gobuildd_X"] != "lower" {
+		t.Errorf("Gobuildd_X = %q, want its own value off Windows", m["Gobuildd_X"])
 	}
-	if m["GOCACHED_X"] != want {
-		t.Errorf("GOCACHED_X = %q, want %q", m["GOCACHED_X"], want)
+	if m["GOBUILDD_X"] != want {
+		t.Errorf("GOBUILDD_X = %q, want %q", m["GOBUILDD_X"], want)
 	}
-	if v := envx.Map([]string{"gocached_y=v"})["GOCACHED_Y"]; (v == "v") != (runtime.GOOS == "windows") {
-		t.Errorf("GOCACHED_Y = %q from gocached_y on %s", v, runtime.GOOS)
+	if v := envx.Map([]string{"gobuildd_y=v"})["GOBUILDD_Y"]; (v == "v") != (runtime.GOOS == "windows") {
+		t.Errorf("GOBUILDD_Y = %q from gobuildd_y on %s", v, runtime.GOOS)
 	}
 }

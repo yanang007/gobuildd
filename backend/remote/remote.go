@@ -1,4 +1,4 @@
-// Package remote is a backend that talks to a gocached server over HTTP.
+// Package remote is a backend that talks to a gobuildd server over HTTP.
 // The wire format is defined in internal/wire.
 package remote
 
@@ -6,11 +6,11 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/internal/wire"
+	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/internal/wire"
 )
 
-// Remote is a backend.Backend over a gocached server.
+// Remote is a backend.Backend over a gobuildd server.
 type Remote struct {
 	base   string
 	client *http.Client

@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/yanang007/gocached/protocol/toolexec"
+	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
 // recordDirEnv, when set, makes the test binary act as a -toolexec wrapper

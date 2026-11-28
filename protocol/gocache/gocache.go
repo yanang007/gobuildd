@@ -1,7 +1,7 @@
 // Package gocache reads and writes a directory in go's native on-disk
 // GOCACHE format (cmd/go/internal/cache), so the same directory can be shared
 // with the go command itself, and recognizes the kind of a cache entry from
-// its content. It knows nothing about gocached's backends.
+// its content. It knows nothing about gobuildd's backends.
 //
 // The API is unstable: it may change in any release, and the package may
 // move to its own module.
@@ -25,7 +25,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/yanang007/gocached/protocol/gocache/fsx"
+	"github.com/yanang007/gobuildd/protocol/gocache/fsx"
 )
 
 const (
@@ -114,7 +114,7 @@ func (d *Dir) OutputFile(outputID []byte) string {
 // Lookup reads the action entry for actionID and returns it with the absolute
 // path of its output file. The output must be a regular file of the recorded
 // size. On a hit, the mtimes of both files are refreshed the way go does, so
-// go's trim keeps entries gocached is still using. Anything else is
+// go's trim keeps entries gobuildd is still using. Anything else is
 // ErrNotFound.
 func (d *Dir) Lookup(actionID []byte) (Entry, string, error) {
 	if len(actionID) != hashSize {

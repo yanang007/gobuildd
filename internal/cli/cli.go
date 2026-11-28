@@ -1,4 +1,4 @@
-// Package cli is a thin command table for gocached's binaries, on the
+// Package cli is a thin command table for gobuildd's binaries, on the
 // standard library flag package. Only flags before the command name are
 // parsed; everything after it goes to the command untouched.
 package cli

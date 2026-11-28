@@ -8,7 +8,7 @@ import (
 // HeaderNodeTag carries the node tag of the client that sent a request: a
 // short operator-chosen name for a CI node or repository, such as
 // "ci-linux/backend". It is optional.
-const HeaderNodeTag = "Gocached-Node-Tag"
+const HeaderNodeTag = "Gobuildd-Node-Tag"
 
 // MaxNodeTagLen is the longest valid node tag, in bytes.
 const MaxNodeTagLen = 128

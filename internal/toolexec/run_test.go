@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gocached/internal/toolexec"
+	"github.com/yanang007/gobuildd/internal/toolexec"
 )
 
 // fakeToolEnv makes the test binary act as a tool: it echoes stdin to
@@ -150,7 +150,7 @@ func TestMissingToolIsReportedOnStderr(t *testing.T) {
 	h := &recordingHook{}
 	code := toolexec.Run([]string{"/does/not/exist/compile"}, toolexec.Options{Trace: true, Hooks: []toolexec.Hook{h},
 		Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr})
-	if code == 0 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "gocached toolexec") {
+	if code == 0 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "gobuildd toolexec") {
 		t.Fatalf("code %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 	if len(h.results) != 1 || h.results[0].Err == nil {

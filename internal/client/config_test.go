@@ -4,14 +4,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gocached/internal/client"
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/internal/client"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 func TestConfigSkipsIndexByDefault(t *testing.T) {
-	t.Setenv("GOCACHED_DIR", t.TempDir())
-	t.Setenv("GOCACHED_SHARE", "")
-	t.Setenv("GOCACHED_SKIP_KINDS", "")
+	t.Setenv("GOBUILDD_DIR", t.TempDir())
+	t.Setenv("GOBUILDD_SHARE", "")
+	t.Setenv("GOBUILDD_SKIP_KINDS", "")
 	cfg, err := client.ConfigFromEnv()
 	if err != nil {
 		t.Fatal(err)
@@ -22,11 +22,11 @@ func TestConfigSkipsIndexByDefault(t *testing.T) {
 }
 
 func TestConfigNamesABadVariable(t *testing.T) {
-	t.Setenv("GOCACHED_DIR", t.TempDir())
-	t.Setenv("GOCACHED_SHARE", "")
-	t.Setenv("GOCACHED_UPLOAD_BATCH_BYTES", "4MiB")
+	t.Setenv("GOBUILDD_DIR", t.TempDir())
+	t.Setenv("GOBUILDD_SHARE", "")
+	t.Setenv("GOBUILDD_UPLOAD_BATCH_BYTES", "4MiB")
 	_, err := client.ConfigFromEnv()
-	if err == nil || !strings.Contains(err.Error(), "GOCACHED_UPLOAD_BATCH_BYTES") {
-		t.Errorf("err = %v, want one naming GOCACHED_UPLOAD_BATCH_BYTES", err)
+	if err == nil || !strings.Contains(err.Error(), "GOBUILDD_UPLOAD_BATCH_BYTES") {
+		t.Errorf("err = %v, want one naming GOBUILDD_UPLOAD_BATCH_BYTES", err)
 	}
 }

@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gocached/internal/rusage"
-	"github.com/yanang007/gocached/internal/toolexec"
-	"github.com/yanang007/gocached/internal/tooltrace"
-	"github.com/yanang007/gocached/internal/tracing"
+	"github.com/yanang007/gobuildd/internal/rusage"
+	"github.com/yanang007/gobuildd/internal/toolexec"
+	"github.com/yanang007/gobuildd/internal/tooltrace"
+	"github.com/yanang007/gobuildd/internal/tracing"
 )
 
 const parent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
@@ -74,7 +74,7 @@ func TestCompileSpanIsChildOfTraceparentWithActionID(t *testing.T) {
 	dir := t.TempDir()
 	start := time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)
 	res := toolexec.Result{Start: start, End: start.Add(1500 * time.Millisecond)}
-	runHooks(t, []string{"TRACEPARENT=" + parent, "GOCACHED_TRACE_SESSION_DIR=" + dir, "OTEL_SERVICE_NAME=ci"}, compile, res)
+	runHooks(t, []string{"TRACEPARENT=" + parent, "GOBUILDD_TRACE_SESSION_DIR=" + dir, "OTEL_SERVICE_NAME=ci"}, compile, res)
 
 	spans := spooled(t, dir)
 	if len(spans) != 1 {
@@ -88,11 +88,11 @@ func TestCompileSpanIsChildOfTraceparentWithActionID(t *testing.T) {
 		t.Errorf("span %v..%v service %q, want the tool's run time and service ci", s.Start, s.End, s.Service)
 	}
 	want := map[string]string{
-		"gocached.tool":      "compile",
-		"gocached.package":   "example.com/p",
-		"gocached.action_id": "abcdefghijklmnopqrst",
-		"gocached.output":    "/work/b001/_pkg_.a",
-		"gocached.exit_code": "0",
+		"gobuildd.tool":      "compile",
+		"gobuildd.package":   "example.com/p",
+		"gobuildd.action_id": "abcdefghijklmnopqrst",
+		"gobuildd.output":    "/work/b001/_pkg_.a",
+		"gobuildd.exit_code": "0",
 	}
 	for k, v := range want {
 		if got := attr(s, k); got != v {
@@ -100,8 +100,8 @@ func TestCompileSpanIsChildOfTraceparentWithActionID(t *testing.T) {
 		}
 	}
 	for _, a := range s.Attrs {
-		if a.Key == "gocached.exit_code" && a.Value.Type != tracing.IntType {
-			t.Errorf("gocached.exit_code type %v, want int", a.Value.Type)
+		if a.Key == "gobuildd.exit_code" && a.Value.Type != tracing.IntType {
+			t.Errorf("gobuildd.exit_code type %v, want int", a.Value.Type)
 		}
 	}
 	if s.Status.Code == tracing.StatusError {
@@ -111,7 +111,7 @@ func TestCompileSpanIsChildOfTraceparentWithActionID(t *testing.T) {
 
 func TestFailedToolSpanHasErrorStatus(t *testing.T) {
 	dir := t.TempDir()
-	env := []string{"TRACEPARENT=" + parent, "GOCACHED_TRACE_SESSION_DIR=" + dir}
+	env := []string{"TRACEPARENT=" + parent, "GOBUILDD_TRACE_SESSION_DIR=" + dir}
 	runHooks(t, env, compile, toolexec.Result{Start: time.Now(), End: time.Now(), ExitCode: 2})
 	runHooks(t, env, compile, toolexec.Result{Start: time.Now(), End: time.Now(), ExitCode: 1, Err: errors.New("exec: not found")})
 	spans := spooled(t, dir)
@@ -119,8 +119,8 @@ func TestFailedToolSpanHasErrorStatus(t *testing.T) {
 		t.Fatalf("got %d spans, want 2", len(spans))
 	}
 	for _, s := range spans {
-		if s.Status.Code != tracing.StatusError || attr(s, "gocached.exit_code") == "0" {
-			t.Errorf("span status %+v exit %s, want error", s.Status, attr(s, "gocached.exit_code"))
+		if s.Status.Code != tracing.StatusError || attr(s, "gobuildd.exit_code") == "0" {
+			t.Errorf("span status %+v exit %s, want error", s.Status, attr(s, "gobuildd.exit_code"))
 		}
 	}
 }
@@ -129,21 +129,21 @@ func TestUnknownToolSpanIsNamedAfterItAndSkippedAsToolOther(t *testing.T) {
 	cover := toolexec.Event{Tool: "cover", ImportPath: "example.com/p"}
 	res := toolexec.Result{Start: time.Now(), End: time.Now()}
 	dir := t.TempDir()
-	runHooks(t, []string{"TRACEPARENT=" + parent, "GOCACHED_TRACE_SESSION_DIR=" + dir}, cover, res)
+	runHooks(t, []string{"TRACEPARENT=" + parent, "GOBUILDD_TRACE_SESSION_DIR=" + dir}, cover, res)
 	spans := spooled(t, dir)
-	if len(spans) != 1 || spans[0].Name != "cover example.com/p" || attr(spans[0], "gocached.tool") != "cover" {
-		t.Fatalf("spans %+v, want one span \"cover example.com/p\" with gocached.tool=cover", spans)
+	if len(spans) != 1 || spans[0].Name != "cover example.com/p" || attr(spans[0], "gobuildd.tool") != "cover" {
+		t.Fatalf("spans %+v, want one span \"cover example.com/p\" with gobuildd.tool=cover", spans)
 	}
-	runHooks(t, []string{"TRACEPARENT=" + parent, "GOCACHED_TRACE_SESSION_DIR=" + dir, "GOCACHED_TRACE_SKIP=tool.other"}, cover, res)
+	runHooks(t, []string{"TRACEPARENT=" + parent, "GOBUILDD_TRACE_SESSION_DIR=" + dir, "GOBUILDD_TRACE_SKIP=tool.other"}, cover, res)
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-		t.Errorf("GOCACHED_TRACE_SKIP=tool.other wrote %d files", len(entries))
+		t.Errorf("GOBUILDD_TRACE_SKIP=tool.other wrote %d files", len(entries))
 	}
 }
 
 func TestToolSpanWithoutImportPathIsNamedAfterTheTool(t *testing.T) {
 	dir := t.TempDir()
 	link := toolexec.Event{Tool: "link", Known: true}
-	runHooks(t, []string{"TRACEPARENT=" + parent, "GOCACHED_TRACE_SESSION_DIR=" + dir}, link, toolexec.Result{Start: time.Now(), End: time.Now()})
+	runHooks(t, []string{"TRACEPARENT=" + parent, "GOBUILDD_TRACE_SESSION_DIR=" + dir}, link, toolexec.Result{Start: time.Now(), End: time.Now()})
 	if spans := spooled(t, dir); len(spans) != 1 || spans[0].Name != "link" {
 		t.Fatalf("spans %+v, want one span named \"link\"", spans)
 	}
@@ -157,12 +157,12 @@ func TestNoSpanForVersionProbeSkippedTypeOrMissingTraceparent(t *testing.T) {
 		ev  toolexec.Event
 	}{
 		"version probe":  {[]string{"TRACEPARENT=" + parent}, probe},
-		"skipped type":   {[]string{"TRACEPARENT=" + parent, "GOCACHED_TRACE_SKIP=tool.vet,tool.compile"}, compile},
+		"skipped type":   {[]string{"TRACEPARENT=" + parent, "GOBUILDD_TRACE_SKIP=tool.vet,tool.compile"}, compile},
 		"no traceparent": {nil, compile},
 	}
 	for name, c := range cases {
 		dir := t.TempDir()
-		stderr := runHooks(t, append(c.env, "GOCACHED_TRACE_SESSION_DIR="+dir), c.ev, res)
+		stderr := runHooks(t, append(c.env, "GOBUILDD_TRACE_SESSION_DIR="+dir), c.ev, res)
 		if entries, _ := os.ReadDir(dir); len(entries) != 0 || stderr != "" {
 			t.Errorf("%s: wrote %d files, stderr %q; want nothing", name, len(entries), stderr)
 		}
@@ -171,17 +171,17 @@ func TestNoSpanForVersionProbeSkippedTypeOrMissingTraceparent(t *testing.T) {
 
 func TestWarningsGoToWarningsLogOfTheSession(t *testing.T) {
 	base := t.TempDir()
-	env := []string{"TRACEPARENT=" + parent, "GOCACHED_TRACE_BASE_DIR=" + base}
-	io.WriteString(tooltrace.WarnLog(env), "gocached toolexec: after hook: broken\n")
+	env := []string{"TRACEPARENT=" + parent, "GOBUILDD_TRACE_BASE_DIR=" + base}
+	io.WriteString(tooltrace.WarnLog(env), "gobuildd toolexec: after hook: broken\n")
 	got, err := os.ReadFile(filepath.Join(base, parent[3:35], "warnings.log"))
-	if err != nil || string(got) != "gocached toolexec: after hook: broken\n" {
+	if err != nil || string(got) != "gobuildd toolexec: after hook: broken\n" {
 		t.Errorf("warnings.log of the TRACEPARENT session = %q, %v", got, err)
 	}
 }
 
 func TestWarningsWithoutSessionAreDropped(t *testing.T) {
 	base := t.TempDir()
-	io.WriteString(tooltrace.WarnLog([]string{"GOCACHED_TRACE_BASE_DIR=" + base}), "lost\n")
+	io.WriteString(tooltrace.WarnLog([]string{"GOBUILDD_TRACE_BASE_DIR=" + base}), "lost\n")
 	if entries, _ := os.ReadDir(base); len(entries) != 0 {
 		t.Errorf("wrote %d entries without a session", len(entries))
 	}
@@ -189,7 +189,7 @@ func TestWarningsWithoutSessionAreDropped(t *testing.T) {
 
 func TestMalformedTraceparentWarnsAndWritesNothing(t *testing.T) {
 	dir := t.TempDir()
-	stderr := runHooks(t, []string{"TRACEPARENT=bogus", "GOCACHED_TRACE_SESSION_DIR=" + dir}, compile,
+	stderr := runHooks(t, []string{"TRACEPARENT=bogus", "GOBUILDD_TRACE_SESSION_DIR=" + dir}, compile,
 		toolexec.Result{Start: time.Now(), End: time.Now()})
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 || !strings.Contains(stderr, "TRACEPARENT") {
 		t.Errorf("wrote %d files, stderr %q; want nothing and a warning", len(entries), stderr)
@@ -199,24 +199,24 @@ func TestMalformedTraceparentWarnsAndWritesNothing(t *testing.T) {
 func TestResourceUsageAttributesOnlyWithTraceRusage(t *testing.T) {
 	res := toolexec.Result{Start: time.Now(), End: time.Now(),
 		Usage: rusage.Usage{User: 1500 * time.Millisecond, System: 250 * time.Millisecond, PeakMemory: 64 << 20}}
-	keys := []string{"gocached.cpu.user", "gocached.cpu.system", "gocached.memory.peak"}
+	keys := []string{"gobuildd.cpu.user", "gobuildd.cpu.system", "gobuildd.memory.peak"}
 
 	dir := t.TempDir()
-	runHooks(t, []string{"TRACEPARENT=" + parent, "GOCACHED_TRACE_SESSION_DIR=" + dir}, compile, res)
+	runHooks(t, []string{"TRACEPARENT=" + parent, "GOBUILDD_TRACE_SESSION_DIR=" + dir}, compile, res)
 	plain := spooled(t, dir)[0]
 	for _, k := range keys {
 		if got := attr(plain, k); got != "" {
-			t.Errorf("without GOCACHED_TRACE_RUSAGE: %s = %q, want absent", k, got)
+			t.Errorf("without GOBUILDD_TRACE_RUSAGE: %s = %q, want absent", k, got)
 		}
 	}
 
 	dir = t.TempDir()
-	runHooks(t, []string{"TRACEPARENT=" + parent, "GOCACHED_TRACE_SESSION_DIR=" + dir, "GOCACHED_TRACE_RUSAGE=1"}, compile, res)
+	runHooks(t, []string{"TRACEPARENT=" + parent, "GOBUILDD_TRACE_SESSION_DIR=" + dir, "GOBUILDD_TRACE_RUSAGE=1"}, compile, res)
 	s := spooled(t, dir)[0]
 	want := map[string]tracing.Value{
-		"gocached.cpu.user":    tracing.Double(1.5),
-		"gocached.cpu.system":  tracing.Double(0.25),
-		"gocached.memory.peak": tracing.Int(67108864),
+		"gobuildd.cpu.user":    tracing.Double(1.5),
+		"gobuildd.cpu.system":  tracing.Double(0.25),
+		"gobuildd.memory.peak": tracing.Int(67108864),
 	}
 	for _, a := range s.Attrs {
 		if w, ok := want[a.Key]; ok {
@@ -227,6 +227,6 @@ func TestResourceUsageAttributesOnlyWithTraceRusage(t *testing.T) {
 		}
 	}
 	for k := range want {
-		t.Errorf("with GOCACHED_TRACE_RUSAGE: %s missing", k)
+		t.Errorf("with GOBUILDD_TRACE_RUSAGE: %s missing", k)
 	}
 }

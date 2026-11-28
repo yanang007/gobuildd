@@ -1,4 +1,4 @@
-// Package backend defines the storage interface shared by every gocached
+// Package backend defines the storage interface shared by every gobuildd
 // cache backend (local disk, remote server, and future ones such as OSS).
 //
 // Every operation takes a batch. A caller with one object passes a batch of
@@ -12,7 +12,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 // ErrMiss reports that the backend does not hold the requested action.

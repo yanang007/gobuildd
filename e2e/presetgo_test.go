@@ -33,12 +33,12 @@ func TestExecGoPresetTracesAGoBuildBelowAnyCommandIntoTheDefaultFile(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A copy of gocached under a path with a space, as in C:\Program Files.
-	bin := filepath.Join(t.TempDir(), "with space", filepath.Base(gocachedBin))
+	// A copy of gobuildd under a path with a space, as in C:\Program Files.
+	bin := filepath.Join(t.TempDir(), "with space", filepath.Base(gobuilddBin))
 	if err := os.MkdirAll(filepath.Dir(bin), 0o777); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(gocachedBin)
+	data, err := os.ReadFile(gobuilddBin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,20 +52,20 @@ func TestExecGoPresetTracesAGoBuildBelowAnyCommandIntoTheDefaultFile(t *testing.
 	cmd := exec.Command(bin, "trace", "exec", "--go", "-n", "build", "--",
 		bin, "trace", "exec", "-n", "make", "--", "go", "-C", fixture, "build", "-o", filepath.Join(t.TempDir(), "out"), ".")
 	cmd.Dir = work
-	cmd.Env = append(withoutEnv("GOCACHEPROG", "GOFLAGS", "GOCACHED_TRACE", "GOCACHED_SHARE", "GOCACHED_DIR",
-		"GOCACHED_TRACE_RUSAGE", "GOCACHED_TRACE_FILE", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-		"TRACEPARENT", "TRACESTATE", "GOCACHED_TRACE_KEY", "GOCACHED_TRACE_SESSION_DIR", "GOCACHED_URL", "GOCACHED_TRACE_SKIP"),
-		"GOCACHE="+filepath.Join(t.TempDir(), "fresh"), "GOCACHED_TRACE_BASE_DIR="+t.TempDir(), "GOWORK=off")
+	cmd.Env = append(withoutEnv("GOCACHEPROG", "GOFLAGS", "GOBUILDD_TRACE", "GOBUILDD_SHARE", "GOBUILDD_DIR",
+		"GOBUILDD_TRACE_RUSAGE", "GOBUILDD_TRACE_FILE", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+		"TRACEPARENT", "TRACESTATE", "GOBUILDD_TRACE_KEY", "GOBUILDD_TRACE_SESSION_DIR", "GOBUILDD_URL", "GOBUILDD_TRACE_SKIP"),
+		"GOCACHE="+filepath.Join(t.TempDir(), "fresh"), "GOBUILDD_TRACE_BASE_DIR="+t.TempDir(), "GOWORK=off")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("trace exec --go: %v\n%s", err, stderr.String())
 	}
-	if !strings.Contains(stderr.String(), "gocached-trace.jsonl") {
+	if !strings.Contains(stderr.String(), "gobuildd-trace.jsonl") {
 		t.Errorf("stderr does not name the default trace file:\n%s", stderr.String())
 	}
 
-	spans := readExported(t, filepath.Join(work, "gocached-trace.jsonl"))
+	spans := readExported(t, filepath.Join(work, "gobuildd-trace.jsonl"))
 	var root exportedSpan
 	for _, s := range spans {
 		if s.Name == "build" {
@@ -90,7 +90,7 @@ func TestExecGoPresetTracesAGoBuildBelowAnyCommandIntoTheDefaultFile(t *testing.
 			t.Errorf("span %q in trace %s, want %s", s.Name, s.TraceID, root.TraceID)
 		}
 		switch {
-		case s.Attrs["gocached.tool"] == "compile":
+		case s.Attrs["gobuildd.tool"] == "compile":
 			seen["tool"] = true
 		case s.Name == "gocacheprog":
 			seen["prog"] = true

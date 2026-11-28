@@ -15,7 +15,7 @@ import (
 )
 
 // kindsModule writes a module whose build and test produce every kind
-// gocached recognizes: package indexes (its files are older than go's 2s
+// gobuildd recognizes: package indexes (its files are older than go's 2s
 // index cutoff), compiled archives, empty compile stdout, and a test log
 // from a cacheable `go test ./...` run. It returns the module dir.
 func kindsModule(t *testing.T) string {
@@ -43,20 +43,20 @@ func kindsModule(t *testing.T) string {
 	return dir
 }
 
-// goIn runs go with args in dir through gocached prog over cacheDir and
-// returns stderr. Unlike goBuild it keeps GOCACHED_SKIP_KINDS at its
+// goIn runs go with args in dir through gobuildd prog over cacheDir and
+// returns stderr. Unlike goBuild it keeps GOBUILDD_SKIP_KINDS at its
 // default unless extraEnv sets it.
 func goIn(t *testing.T, dir, cacheDir string, args []string, extraEnv ...string) string {
 	t.Helper()
 	cmd := exec.Command("go", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(),
-		`GOCACHEPROG="`+gocachedBin+`" prog`,
+		`GOCACHEPROG="`+gobuilddBin+`" prog`,
 		"GOCACHE="+t.TempDir(),
-		"GOCACHED_DIR="+cacheDir,
-		"GOCACHED_SHARE=",
-		"GOCACHED_QUIET=",
-		"GOCACHED_SKIP_KINDS=",
+		"GOBUILDD_DIR="+cacheDir,
+		"GOBUILDD_SHARE=",
+		"GOBUILDD_QUIET=",
+		"GOBUILDD_SKIP_KINDS=",
 		"GOFLAGS=",
 		"GOWORK=off",
 		"GODEBUG=",
@@ -96,7 +96,7 @@ func kindCounts(t *testing.T, stderr string) map[string][2]int {
 }
 
 // storedPrefixes counts the output files in a GOCACHE-format dir by their
-// leading bytes, read independently of gocached's classifier.
+// leading bytes, read independently of gobuildd's classifier.
 func storedPrefixes(t *testing.T, dir string) map[string]int {
 	t.Helper()
 	prefixes := map[string]string{"index": "go index v", "archive": "!<arch>\n", "testlog": "# test log\n"}
@@ -127,12 +127,12 @@ func storedPrefixes(t *testing.T, dir string) map[string]int {
 
 func TestRealGoOutputIsClassifiedByKind(t *testing.T) {
 	mod := kindsModule(t)
-	serverDir := gocacheDir(t)
+	serverDir := freshGOCACHE(t)
 	url := startServerAt(t, serverDir)
 	cacheDir := t.TempDir()
 
-	build := goIn(t, mod, cacheDir, []string{"build", "-o", filepath.Join(t.TempDir(), "out"), "."}, "GOCACHED_URL="+url)
-	test := goIn(t, mod, cacheDir, []string{"test", "./..."}, "GOCACHED_URL="+url)
+	build := goIn(t, mod, cacheDir, []string{"build", "-o", filepath.Join(t.TempDir(), "out"), "."}, "GOBUILDD_URL="+url)
+	test := goIn(t, mod, cacheDir, []string{"test", "./..."}, "GOBUILDD_URL="+url)
 
 	b, tc := kindCounts(t, build), kindCounts(t, test)
 	// Default skip list: every index is kept local, everything else is
@@ -180,17 +180,17 @@ func TestDefaultSkipKeepsIndexesLocalButTheyStillHit(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "out")
 	args := []string{"build", "-o", out, "."}
 
-	first := parseStats(t, goIn(t, mod, cacheDir, args, "GOCACHED_URL="+url))
+	first := parseStats(t, goIn(t, mod, cacheDir, args, "GOBUILDD_URL="+url))
 	if first["skip"] == 0 || first["upload_fail"] != 0 || first["rejected"] != 0 {
 		t.Fatalf("index puts should be skipped, not failed, got %v", first)
 	}
-	second := parseStats(t, goIn(t, mod, cacheDir, args, "GOCACHED_URL="+url))
+	second := parseStats(t, goIn(t, mod, cacheDir, args, "GOBUILDD_URL="+url))
 	if second["miss"] != 0 || second["hit_local"] != second["get"] {
 		t.Fatalf("a second build on the same machine should hit locally, indexes included, got %v", second)
 	}
 
 	// Another machine gets everything but the indexes from the server.
-	other := parseStats(t, goIn(t, mod, t.TempDir(), args, "GOCACHED_URL="+url))
+	other := parseStats(t, goIn(t, mod, t.TempDir(), args, "GOBUILDD_URL="+url))
 	if other["hit_remote"] == 0 || other["miss"] == 0 {
 		t.Fatalf("a fresh client should hit archives remotely and miss indexes, got %v", other)
 	}
@@ -198,12 +198,12 @@ func TestDefaultSkipKeepsIndexesLocalButTheyStillHit(t *testing.T) {
 
 func TestServerRejectsSkippedKindAndClientStopsUploadingIt(t *testing.T) {
 	mod := kindsModule(t)
-	serverDir := gocacheDir(t)
-	url, _ := runServe(t, serverDir, "GOCACHED_SKIP_KINDS=index")
+	serverDir := freshGOCACHE(t)
+	url, _ := runServe(t, serverDir, "GOBUILDD_SKIP_KINDS=index")
 	args := []string{"build", "-o", filepath.Join(t.TempDir(), "out"), "."}
 
-	s := parseStats(t, goIn(t, mod, t.TempDir(), args, "GOCACHED_URL="+url, "GOCACHED_SKIP_KINDS=none"))
-	k := kindCounts(t, goIn(t, mod, t.TempDir(), args, "GOCACHED_URL="+url, "GOCACHED_SKIP_KINDS=none"))
+	s := parseStats(t, goIn(t, mod, t.TempDir(), args, "GOBUILDD_URL="+url, "GOBUILDD_SKIP_KINDS=none"))
+	k := kindCounts(t, goIn(t, mod, t.TempDir(), args, "GOBUILDD_URL="+url, "GOBUILDD_SKIP_KINDS=none"))
 	if s["rejected"] == 0 || s["upload_fail"] != 0 {
 		t.Fatalf("the server should reject index uploads without failures, got %v", s)
 	}
@@ -220,17 +220,17 @@ func TestServerRejectsSkippedKindAndClientStopsUploadingIt(t *testing.T) {
 	}
 
 	// Rejections did not trip the breaker: gets keep being served.
-	b := parseStats(t, goIn(t, mod, t.TempDir(), args, "GOCACHED_URL="+url, "GOCACHED_SKIP_KINDS=none"))
+	b := parseStats(t, goIn(t, mod, t.TempDir(), args, "GOBUILDD_URL="+url, "GOBUILDD_SKIP_KINDS=none"))
 	if b["hit_remote"] == 0 {
 		t.Fatalf("remote should keep serving gets after rejections, got %v", b)
 	}
 }
 
 func TestInvalidSkipKindsFailFast(t *testing.T) {
-	for _, args := range [][]string{{gocachedBin, "prog"}, {serverBin}} {
-		env := []string{"GOCACHED_DIR=" + gocacheDir(t), "GOCACHED_ADDR=127.0.0.1:0", "GOCACHED_SKIP_KINDS=index,bogus"}
-		if out := runFailing(t, args, env...); !strings.Contains(out, "GOCACHED_SKIP_KINDS") || !strings.Contains(out, "bogus") {
-			t.Errorf("gocached %v with a bad kind: output does not name the variable and kind:\n%s", args, out)
+	for _, args := range [][]string{{gobuilddBin, "prog"}, {serverBin}} {
+		env := []string{"GOBUILDD_DIR=" + freshGOCACHE(t), "GOBUILDD_ADDR=127.0.0.1:0", "GOBUILDD_SKIP_KINDS=index,bogus"}
+		if out := runFailing(t, args, env...); !strings.Contains(out, "GOBUILDD_SKIP_KINDS") || !strings.Contains(out, "bogus") {
+			t.Errorf("gobuildd %v with a bad kind: output does not name the variable and kind:\n%s", args, out)
 		}
 	}
 }

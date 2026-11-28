@@ -5,18 +5,18 @@ import (
 	"os"
 	"time"
 
-	"github.com/yanang007/gocached/internal/envconf"
+	"github.com/yanang007/gobuildd/internal/envconf"
 )
 
-// Config is the environment of `gocached-server`.
+// Config is the environment of `gobuildd-server`.
 type Config struct {
 	envconf.CacheDirEnv
-	Addr         string           `env:"GOCACHED_ADDR" envDefault:":8080"`
-	Token        string           `env:"GOCACHED_TOKEN"` // empty means no authentication
-	MetricsPull  envconf.Flag     `env:"GOCACHED_METRICS_PULL"`
-	Pushgateway  string           `env:"GOCACHED_PUSHGATEWAY"`
-	PushInterval envconf.Duration `env:"GOCACHED_PUSH_INTERVAL"`
-	SkipKinds    envconf.KindSet  `env:"GOCACHED_SKIP_KINDS" envDefault:"index"` // refused on put
+	Addr         string           `env:"GOBUILDD_ADDR" envDefault:":8080"`
+	Token        string           `env:"GOBUILDD_TOKEN"` // empty means no authentication
+	MetricsPull  envconf.Flag     `env:"GOBUILDD_METRICS_PULL"`
+	Pushgateway  string           `env:"GOBUILDD_PUSHGATEWAY"`
+	PushInterval envconf.Duration `env:"GOBUILDD_PUSH_INTERVAL"`
+	SkipKinds    envconf.KindSet  `env:"GOBUILDD_SKIP_KINDS" envDefault:"index"` // refused on put
 	envconf.BatchLimits
 }
 

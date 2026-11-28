@@ -15,13 +15,13 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/disk"
-	"github.com/yanang007/gocached/internal/bundler"
-	"github.com/yanang007/gocached/internal/client"
-	"github.com/yanang007/gocached/internal/tracectx"
-	"github.com/yanang007/gocached/internal/tracing"
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/backend/disk"
+	"github.com/yanang007/gobuildd/internal/bundler"
+	"github.com/yanang007/gobuildd/internal/client"
+	"github.com/yanang007/gobuildd/internal/tracectx"
+	"github.com/yanang007/gobuildd/internal/tracing"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 const ciTraceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
@@ -53,9 +53,9 @@ func parseTP(t *testing.T, tp string) trace.SpanContext {
 func traced(t *testing.T, opts client.Options, skip ...string) (client.Options, string) {
 	t.Helper()
 	dir := t.TempDir()
-	environ := []string{"GOCACHED_TRACE_SESSION_DIR=" + dir, "OTEL_SERVICE_NAME=ci"}
+	environ := []string{"GOBUILDD_TRACE_SESSION_DIR=" + dir, "OTEL_SERVICE_NAME=ci"}
 	for _, s := range skip {
-		environ = append(environ, "GOCACHED_TRACE_SKIP="+s)
+		environ = append(environ, "GOBUILDD_TRACE_SKIP="+s)
 	}
 	cfg, err := tracing.ConfigFromEnviron(environ, nil)
 	if err != nil {
@@ -99,11 +99,11 @@ func named(spans []tracing.Span, name string) []tracing.Span {
 	return out
 }
 
-// gets returns the "cache get" spans whose gocached.cache.result is result.
+// gets returns the "cache get" spans whose gobuildd.cache.result is result.
 func gets(spans []tracing.Span, result string) []tracing.Span {
 	var out []tracing.Span
 	for _, s := range named(spans, "cache get") {
-		if attr(s, "gocached.cache.result") == result {
+		if attr(s, "gobuildd.cache.result") == result {
 			out = append(out, s)
 		}
 	}
@@ -162,8 +162,8 @@ func TestMissIsASpanUnderTheSessionSpan(t *testing.T) {
 	if m.ParentSpanID != sess.SpanID || m.TraceID != sess.TraceID {
 		t.Errorf("miss span should be a child of the session span, got %+v", m)
 	}
-	if got := attr(m, "gocached.action_id"); got != knownActionString {
-		t.Errorf("gocached.action_id = %q, want %q", got, knownActionString)
+	if got := attr(m, "gobuildd.action_id"); got != knownActionString {
+		t.Errorf("gobuildd.action_id = %q, want %q", got, knownActionString)
 	}
 	if m.Start.Before(sess.Start) || m.End.After(sess.End) || m.End.Before(m.Start) {
 		t.Errorf("miss span %v..%v should lie within the session %v..%v", m.Start, m.End, sess.Start, sess.End)
@@ -198,7 +198,7 @@ func TestHitSpansNameTheBackendThatHit(t *testing.T) {
 	}
 	var backends []string
 	for _, h := range hits {
-		backends = append(backends, attr(h, "gocached.backend"))
+		backends = append(backends, attr(h, "gobuildd.backend"))
 	}
 	slices.Sort(backends)
 	if !slices.Equal(backends, []string{"local", "remote"}) {
@@ -252,7 +252,7 @@ func TestTracingFailureKeepsProtocolAndStatsLine(t *testing.T) {
 	if stats["get"] != "1" || stats["miss"] != "1" || stats["put"] != "1" || stats["upload_ok"] != "1" {
 		t.Fatalf("stats %v", stats)
 	}
-	if !strings.Contains(s.stderr.String(), "gocached trace: warning") {
+	if !strings.Contains(s.stderr.String(), "gobuildd trace: warning") {
 		t.Errorf("want a trace warning on stderr, got:\n%s", s.stderr.String())
 	}
 }
@@ -293,15 +293,15 @@ func TestPutAndUploadSpansCarryKindSizeAndResult(t *testing.T) {
 	}
 	byKind := map[string]tracing.Span{}
 	for _, p := range puts {
-		byKind[attr(p, "gocached.kind")] = p
+		byKind[attr(p, "gobuildd.kind")] = p
 	}
-	if a := byKind["archive"]; attr(a, "gocached.size") != "23" || attr(a, "gocached.action_id") == "" {
+	if a := byKind["archive"]; attr(a, "gobuildd.size") != "23" || attr(a, "gobuildd.action_id") == "" {
 		t.Errorf("archive put span %+v", a)
 	}
-	if typ := attrType(byKind["archive"], "gocached.size"); typ != tracing.IntType {
-		t.Errorf("gocached.size type %v, want int", typ)
+	if typ := attrType(byKind["archive"], "gobuildd.size"); typ != tracing.IntType {
+		t.Errorf("gobuildd.size type %v, want int", typ)
 	}
-	if attr(byKind["index"], "gocached.upload") != "skipped" {
+	if attr(byKind["index"], "gobuildd.upload") != "skipped" {
 		t.Errorf("index put span should say it is not uploaded, got %+v", byKind["index"])
 	}
 	ups := named(spans, "cache upload")
@@ -309,17 +309,17 @@ func TestPutAndUploadSpansCarryKindSizeAndResult(t *testing.T) {
 		t.Fatalf("want one upload span, got %v", spans)
 	}
 	u := ups[0]
-	if attr(u, "gocached.failed") != "1" || u.Status.Code != tracing.StatusError {
+	if attr(u, "gobuildd.failed") != "1" || u.Status.Code != tracing.StatusError {
 		t.Errorf("upload span should record the failure, got %+v", u)
 	}
-	if attr(u, "gocached.batch_size") != "1" || attrType(u, "gocached.batch_size") != tracing.IntType {
-		t.Errorf("upload span batch size %q (type %v), want int 1", attr(u, "gocached.batch_size"), attrType(u, "gocached.batch_size"))
+	if attr(u, "gobuildd.batch_size") != "1" || attrType(u, "gobuildd.batch_size") != tracing.IntType {
+		t.Errorf("upload span batch size %q (type %v), want int 1", attr(u, "gobuildd.batch_size"), attrType(u, "gobuildd.batch_size"))
 	}
 	if len(u.Events) != 1 {
 		t.Fatalf("want one event for the failed object, got %+v", u.Events)
 	}
 	ev := tracing.Span{Attrs: u.Events[0].Attrs}
-	if attr(ev, "gocached.action_id") != attr(byKind["archive"], "gocached.action_id") || attr(ev, "exception.message") != "server unavailable" {
+	if attr(ev, "gobuildd.action_id") != attr(byKind["archive"], "gobuildd.action_id") || attr(ev, "exception.message") != "server unavailable" {
 		t.Errorf("failure event should name the put's action ID and the error, got %+v", u.Events[0])
 	}
 }
@@ -332,7 +332,7 @@ func TestSkippedPutSpansAreNotLinked(t *testing.T) {
 	s.close()
 
 	ups := named(spooled(t, dir), "cache upload")
-	if len(ups) != 1 || attr(ups[0], "gocached.uploaded") != "1" {
+	if len(ups) != 1 || attr(ups[0], "gobuildd.uploaded") != "1" {
 		t.Fatalf("want one upload span of one object, got %v", ups)
 	}
 	if len(ups[0].Links) != 0 {
@@ -358,7 +358,7 @@ func TestUploadSpanPerBatchLinksPutSpans(t *testing.T) {
 		t.Fatalf("want one upload span for the one batch, got %v", ups)
 	}
 	u := ups[0]
-	for key, want := range map[string]string{"gocached.batch_size": "3", "gocached.uploaded": "2", "gocached.skipped": "1", "gocached.failed": "0"} {
+	for key, want := range map[string]string{"gobuildd.batch_size": "3", "gobuildd.uploaded": "2", "gobuildd.skipped": "1", "gobuildd.failed": "0"} {
 		if attr(u, key) != want || attrType(u, key) != tracing.IntType {
 			t.Errorf("%s = %q (type %v), want int %s", key, attr(u, key), attrType(u, key), want)
 		}
@@ -442,11 +442,11 @@ func TestBatchDroppedWhileQueuedStillRecordsUploadSpan(t *testing.T) {
 	}
 	var dropped tracing.Span
 	for _, u := range ups {
-		if len(u.Links) == 1 && attr(u, "gocached.skipped") == "1" {
+		if len(u.Links) == 1 && attr(u, "gobuildd.skipped") == "1" {
 			dropped = u
 		}
 	}
-	for key, want := range map[string]string{"gocached.batch_size": "1", "gocached.uploaded": "0", "gocached.skipped": "1", "gocached.failed": "0"} {
+	for key, want := range map[string]string{"gobuildd.batch_size": "1", "gobuildd.uploaded": "0", "gobuildd.skipped": "1", "gobuildd.failed": "0"} {
 		if attr(dropped, key) != want {
 			t.Errorf("%s = %q, want %s (spans %+v)", key, attr(dropped, key), want, ups)
 		}

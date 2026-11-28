@@ -1,24 +1,24 @@
 #!/bin/sh
-# Install the gocached client (or, with SERVER=1, gocached-server) from
+# Install the gobuildd client (or, with SERVER=1, gobuildd-server) from
 # GitHub releases.
 #
-#   curl -fsSL https://github.com/yanang007/gocached/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/yanang007/gobuildd/releases/latest/download/install.sh | sh
 #   curl -fsSL .../install.sh | SERVER=1 sh
 #
 # Environment:
-#   SERVER       set to 1 to install gocached-server instead of the client
+#   SERVER       set to 1 to install gobuildd-server instead of the client
 #   VERSION      release to install, e.g. v1.2.3 or 1.2.3 (default: latest)
 #   INSTALL_DIR  target directory (default: /usr/local/bin)
 #   GITHUB_URL   base URL of the repository or a mirror of its releases
-#                (default: https://github.com/yanang007/gocached)
+#                (default: https://github.com/yanang007/gobuildd)
 set -eu
 
-REPO_URL=${GITHUB_URL:-https://github.com/yanang007/gocached}
+REPO_URL=${GITHUB_URL:-https://github.com/yanang007/gobuildd}
 INSTALL_DIR=${INSTALL_DIR:-/usr/local/bin}
 VERSION=${VERSION:-latest}
 case ${SERVER:-} in
-1) bin=gocached-server ;;
-"" | 0) bin=gocached ;;
+1) bin=gobuildd-server ;;
+"" | 0) bin=gobuildd ;;
 *) echo "install.sh: SERVER must be 1 or unset, got $SERVER" >&2; exit 1 ;;
 esac
 
@@ -86,7 +86,7 @@ version=${tag#v}
 archive="${bin}_${version}_${os}_${arch}.tar.gz"
 base="$REPO_URL/releases/download/$tag"
 
-tmp=$(mktemp -d 2>/dev/null || mktemp -d -t gocached)
+tmp=$(mktemp -d 2>/dev/null || mktemp -d -t gobuildd)
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' INT TERM
 

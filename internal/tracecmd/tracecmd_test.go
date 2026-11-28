@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gocached/internal/tracecmd"
+	"github.com/yanang007/gobuildd/internal/tracecmd"
 )
 
 const jenkins = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
@@ -26,7 +26,7 @@ type shell struct {
 }
 
 func newShell(t *testing.T, env ...string) *shell {
-	s := &shell{t: t, env: map[string]string{"GOCACHED_TRACE_BASE_DIR": t.TempDir()}}
+	s := &shell{t: t, env: map[string]string{"GOBUILDD_TRACE_BASE_DIR": t.TempDir()}}
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
 		s.env[k] = v
@@ -42,7 +42,7 @@ func (s *shell) environ() []string {
 	return env
 }
 
-// run runs `gocached trace args...` and returns its stdout without the
+// run runs `gobuildd trace args...` and returns its stdout without the
 // trailing newline and its stderr. Every trace command must exit 0.
 func (s *shell) run(args ...string) (stdout, stderr string) {
 	s.t.Helper()
@@ -55,9 +55,9 @@ func (s *shell) run(args ...string) (stdout, stderr string) {
 }
 
 // exportReport matches the line an export prints for each session.
-var exportReport = regexp.MustCompile(`(?m)^gocached trace: exported \d+ spans of trace [0-9a-f]{32}\n`)
+var exportReport = regexp.MustCompile(`(?m)^gobuildd trace: exported \d+ spans of trace [0-9a-f]{32}\n`)
 
-// export runs `export TRACEPARENT=$(gocached trace args...)`.
+// export runs `export TRACEPARENT=$(gobuildd trace args...)`.
 func (s *shell) export(args ...string) string {
 	s.t.Helper()
 	out, stderr := s.run(args...)
@@ -99,7 +99,7 @@ func TestFailuresWarnExitZeroAndKeepTraceparent(t *testing.T) {
 	}{
 		{"bad traceparent begin", "garbage", []string{"begin", "-n", "x"}, nil},
 		{"bad traceparent end", "garbage", []string{"end"}, nil},
-		{"unwritable session dir", jenkins, []string{"begin", "-n", "x"}, []string{"GOCACHED_TRACE_SESSION_DIR=" + notADir}},
+		{"unwritable session dir", jenkins, []string{"begin", "-n", "x"}, []string{"GOBUILDD_TRACE_SESSION_DIR=" + notADir}},
 		{"end of a span never begun", jenkins, []string{"end"}, nil},
 		{"end without traceparent", "", []string{"end"}, nil},
 	}
@@ -117,7 +117,7 @@ func TestFailuresWarnExitZeroAndKeepTraceparent(t *testing.T) {
 	}
 }
 
-// exported reads the spans of a GOCACHED_TRACE_FILE, one OTLP JSON
+// exported reads the spans of a GOBUILDD_TRACE_FILE, one OTLP JSON
 // document per line, with a hand-written shape.
 type exportedSpan struct {
 	Service, Name, SpanID, ParentSpanID string
@@ -199,8 +199,8 @@ func exported(t *testing.T, path string) []exportedSpan {
 
 func TestServiceAndAttributesFromEnvAndFlags(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "trace.jsonl")
-	sh := newShell(t, "GOCACHED_TRACE_FILE="+file, "OTEL_SERVICE_NAME=ci",
-		"GOCACHED_TRACE_ATTRS=repo=gocached,job=1", "GOCACHED_NODE_TAG=runner-3")
+	sh := newShell(t, "GOBUILDD_TRACE_FILE="+file, "OTEL_SERVICE_NAME=ci",
+		"GOBUILDD_TRACE_ATTRS=repo=gobuildd,job=1", "GOBUILDD_NODE_TAG=runner-3")
 	sh.export("begin", "-n", "build", "-a", "job=2", "-a", "step=compile")
 	sh.export("begin", "-n", "lint", "-s", "linter")
 	sh.export("end")
@@ -219,7 +219,7 @@ func TestServiceAndAttributesFromEnvAndFlags(t *testing.T) {
 	if b.Service != "ci" || l.Service != "linter" {
 		t.Errorf("services %q, %q; want ci, linter", b.Service, l.Service)
 	}
-	want := map[string]string{"repo": "gocached", "job": "2", "step": "compile", "gocached.node_tag": "runner-3"}
+	want := map[string]string{"repo": "gobuildd", "job": "2", "step": "compile", "gobuildd.node_tag": "runner-3"}
 	for k, v := range want {
 		if b.Attrs[k] != v {
 			t.Errorf("build attribute %s = %q, want %q (all: %v)", k, b.Attrs[k], v, b.Attrs)
@@ -235,10 +235,10 @@ func TestServiceAndAttributesFromEnvAndFlags(t *testing.T) {
 
 func TestExportClosesOpenSpansWithStatusError(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "trace.jsonl")
-	sh := newShell(t, "GOCACHED_TRACE_FILE="+file)
+	sh := newShell(t, "GOBUILDD_TRACE_FILE="+file)
 	sh.export("begin", "-n", "build")
 	sh.export("begin", "-n", "killed")
-	want := "gocached trace: exported 2 spans of trace " + sh.env["TRACEPARENT"][3:35] + "\n"
+	want := "gobuildd trace: exported 2 spans of trace " + sh.env["TRACEPARENT"][3:35] + "\n"
 	if out, stderr := sh.run("export"); out != "" || stderr != want {
 		t.Fatalf("export printed %q, stderr %q; want stderr %q", out, stderr, want)
 	}
@@ -263,11 +263,11 @@ func TestExportAllScansEveryBaseDirSession(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "trace.jsonl")
 	base := t.TempDir()
 	for _, key := range []string{"job-1", "job-2"} {
-		sh := newShell(t, "GOCACHED_TRACE_BASE_DIR="+base, "GOCACHED_TRACE_KEY="+key)
+		sh := newShell(t, "GOBUILDD_TRACE_BASE_DIR="+base, "GOBUILDD_TRACE_KEY="+key)
 		sh.export("begin", "-n", key)
 		sh.export("end")
 	}
-	sh := newShell(t, "GOCACHED_TRACE_BASE_DIR="+base, "GOCACHED_TRACE_FILE="+file)
+	sh := newShell(t, "GOBUILDD_TRACE_BASE_DIR="+base, "GOBUILDD_TRACE_FILE="+file)
 	if _, stderr := sh.run("export", "--all"); len(exportReport.FindAllString(stderr, -1)) != 2 || exportReport.ReplaceAllString(stderr, "") != "" {
 		t.Fatalf("export --all stderr %q, want one report line per session", stderr)
 	}
@@ -305,7 +305,7 @@ func TestBeginEndWithoutTraceparentEndsWithEmptyAtRoot(t *testing.T) {
 
 func TestKindFromBeginAndExecDefaultsToInternal(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "trace.jsonl")
-	sh := newShell(t, "GOCACHED_TRACE_FILE="+file)
+	sh := newShell(t, "GOBUILDD_TRACE_FILE="+file)
 	sh.export("begin", "-n", "pipeline", "-k", "server")
 	sh.export("begin", "-n", "plain")
 	sh.export("end")
@@ -351,7 +351,7 @@ func TestEndSetsStatusFromExitCodeOrFlags(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "trace.jsonl")
-			sh := newShell(t, "GOCACHED_TRACE_FILE="+file)
+			sh := newShell(t, "GOBUILDD_TRACE_FILE="+file)
 			sh.export("begin", "-n", "job")
 			sh.export(append([]string{"end", "--export"}, c.args...)...)
 			s := spansByName(t, file, 1)["job"]
@@ -379,7 +379,7 @@ func TestBadEndStatusIsAUsageError(t *testing.T) {
 
 func TestConcurrentSetCallsAllLandOnTheSpan(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "trace.jsonl")
-	sh := newShell(t, "GOCACHED_TRACE_FILE="+file)
+	sh := newShell(t, "GOBUILDD_TRACE_FILE="+file)
 	sh.export("begin", "-n", "job", "-a", "keep=begin")
 	environ := sh.environ()
 	const n = 20
@@ -414,7 +414,7 @@ func TestConcurrentSetCallsAllLandOnTheSpan(t *testing.T) {
 
 func TestLaterSetOverridesEarlierAndEndOverridesSet(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "trace.jsonl")
-	sh := newShell(t, "GOCACHED_TRACE_FILE="+file)
+	sh := newShell(t, "GOBUILDD_TRACE_FILE="+file)
 	sh.export("begin", "-n", "job")
 	sh.run("set", "-a", "result=first", "-a", "step=1")
 	sh.run("set", "-a", "result=second")
@@ -428,7 +428,7 @@ func TestLaterSetOverridesEarlierAndEndOverridesSet(t *testing.T) {
 func TestExportOfAnOpenSpanIncludesSetAttributes(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "trace.jsonl")
 	base := t.TempDir()
-	sh := newShell(t, "GOCACHED_TRACE_FILE="+file, "GOCACHED_TRACE_BASE_DIR="+base)
+	sh := newShell(t, "GOBUILDD_TRACE_FILE="+file, "GOBUILDD_TRACE_BASE_DIR="+base)
 	sh.export("begin", "-n", "killed")
 	sh.run("set", "-a", "stage=deploy")
 	sh.run("export")

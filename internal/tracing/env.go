@@ -9,38 +9,38 @@ import (
 
 	"github.com/caarlos0/env/v11"
 
-	"github.com/yanang007/gocached/internal/envx"
+	"github.com/yanang007/gobuildd/internal/envx"
 )
 
-// NodeTagAttr is the span attribute that carries GOCACHED_NODE_TAG.
-const NodeTagAttr = "gocached.node_tag"
+// NodeTagAttr is the span attribute that carries GOBUILDD_NODE_TAG.
+const NodeTagAttr = "gobuildd.node_tag"
 
 // envConfig is the tracing environment shared by every process that writes
 // spans: the trace commands, toolexec and prog.
 type envConfig struct {
-	SessionDir  string `env:"GOCACHED_TRACE_SESSION_DIR"`
-	BaseDir     string `env:"GOCACHED_TRACE_BASE_DIR"`
-	Key         string `env:"GOCACHED_TRACE_KEY"`
+	SessionDir  string `env:"GOBUILDD_TRACE_SESSION_DIR"`
+	BaseDir     string `env:"GOBUILDD_TRACE_BASE_DIR"`
+	Key         string `env:"GOBUILDD_TRACE_KEY"`
 	Service     string `env:"OTEL_SERVICE_NAME"`
-	Attrs       attrs  `env:"GOCACHED_TRACE_ATTRS"`
-	NodeTag     string `env:"GOCACHED_NODE_TAG"`
-	File        string `env:"GOCACHED_TRACE_FILE"`
-	Skip        string `env:"GOCACHED_TRACE_SKIP"`
-	Batch       int    `env:"GOCACHED_TRACE_EXPORT_BATCH"`
-	Concurrency int    `env:"GOCACHED_TRACE_EXPORT_CONCURRENCY"`
-	URLTemplate string `env:"GOCACHED_TRACE_URL_TEMPLATE"`
-	Rusage      string `env:"GOCACHED_TRACE_RUSAGE"`
+	Attrs       attrs  `env:"GOBUILDD_TRACE_ATTRS"`
+	NodeTag     string `env:"GOBUILDD_NODE_TAG"`
+	File        string `env:"GOBUILDD_TRACE_FILE"`
+	Skip        string `env:"GOBUILDD_TRACE_SKIP"`
+	Batch       int    `env:"GOBUILDD_TRACE_EXPORT_BATCH"`
+	Concurrency int    `env:"GOBUILDD_TRACE_EXPORT_CONCURRENCY"`
+	URLTemplate string `env:"GOBUILDD_TRACE_URL_TEMPLATE"`
+	Rusage      string `env:"GOBUILDD_TRACE_RUSAGE"`
 }
 
 // ConfigFromEnviron builds a Config from environ (KEY=value pairs, as
-// os.Environ): session dir from GOCACHED_TRACE_SESSION_DIR, _BASE_DIR and
-// _KEY; service from OTEL_SERVICE_NAME; attributes from GOCACHED_TRACE_ATTRS
-// (k=v,...) plus gocached.node_tag from GOCACHED_NODE_TAG; exporters from
-// GOCACHED_TRACE_FILE and the OTEL_EXPORTER_OTLP_* variables; span types to
-// drop from GOCACHED_TRACE_SKIP (comma list, see Skip); export batching
-// from GOCACHED_TRACE_EXPORT_BATCH and _CONCURRENCY (positive integers); the
-// exported trace's link from GOCACHED_TRACE_URL_TEMPLATE; Rusage from
-// GOCACHED_TRACE_RUSAGE (any non-empty value). Warnings go to
+// os.Environ): session dir from GOBUILDD_TRACE_SESSION_DIR, _BASE_DIR and
+// _KEY; service from OTEL_SERVICE_NAME; attributes from GOBUILDD_TRACE_ATTRS
+// (k=v,...) plus gobuildd.node_tag from GOBUILDD_NODE_TAG; exporters from
+// GOBUILDD_TRACE_FILE and the OTEL_EXPORTER_OTLP_* variables; span types to
+// drop from GOBUILDD_TRACE_SKIP (comma list, see Skip); export batching
+// from GOBUILDD_TRACE_EXPORT_BATCH and _CONCURRENCY (positive integers); the
+// exported trace's link from GOBUILDD_TRACE_URL_TEMPLATE; Rusage from
+// GOBUILDD_TRACE_RUSAGE (any non-empty value). Warnings go to
 // warn. On error the returned Config is still usable with whatever parsed,
 // so callers can fail open.
 func ConfigFromEnviron(environ []string, warn io.Writer) (Config, error) {
@@ -71,8 +71,8 @@ func ConfigFromEnviron(environ []string, warn io.Writer) (Config, error) {
 		val         int
 		dst         *int
 	}{
-		{"Batch", "GOCACHED_TRACE_EXPORT_BATCH", e.Batch, &c.Batch},
-		{"Concurrency", "GOCACHED_TRACE_EXPORT_CONCURRENCY", e.Concurrency, &c.Concurrency},
+		{"Batch", "GOBUILDD_TRACE_EXPORT_BATCH", e.Batch, &c.Batch},
+		{"Concurrency", "GOBUILDD_TRACE_EXPORT_CONCURRENCY", e.Concurrency, &c.Concurrency},
 	} {
 		raw := m[p.name]
 		if raw == "" {
@@ -139,7 +139,7 @@ func ParseAttr(s string) (Attr, error) {
 	return Attr{Key: k, Value: String(v)}, nil
 }
 
-// attrs is GOCACHED_TRACE_ATTRS: comma-separated key=value pairs.
+// attrs is GOBUILDD_TRACE_ATTRS: comma-separated key=value pairs.
 type attrs []Attr
 
 func (a *attrs) UnmarshalText(text []byte) error {
@@ -159,7 +159,7 @@ func (a *attrs) UnmarshalText(text []byte) error {
 }
 
 // Skip reports whether spans with skip key key (such as "tool.compile" or
-// "cache.get.hit") are dropped by GOCACHED_TRACE_SKIP.
+// "cache.get.hit") are dropped by GOBUILDD_TRACE_SKIP.
 func (c Config) Skip(key string) bool {
 	return c.skip[key]
 }

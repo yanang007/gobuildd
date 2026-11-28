@@ -85,13 +85,13 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, h Handler) error {
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
-			return fmt.Errorf("gocached: reading request: %w", err)
+			return fmt.Errorf("gobuildd: reading request: %w", err)
 		}
 		var body []byte
 		if req.Command == "put" && req.BodySize > 0 {
 			// The body follows as a JSON string holding standard base64.
 			if err := dec.Decode(&body); err != nil {
-				return fmt.Errorf("gocached: reading put body: %w", err)
+				return fmt.Errorf("gobuildd: reading put body: %w", err)
 			}
 		}
 		if req.Command == "close" {

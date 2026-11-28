@@ -9,28 +9,28 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/breaker"
-	"github.com/yanang007/gocached/backend/disk"
-	"github.com/yanang007/gocached/backend/remote"
-	"github.com/yanang007/gocached/chain"
-	"github.com/yanang007/gocached/internal/toolexec"
-	"github.com/yanang007/gocached/internal/tooltrace"
-	"github.com/yanang007/gocached/internal/tracectx"
-	"github.com/yanang007/gocached/internal/tracing"
-	"github.com/yanang007/gocached/internal/wire"
-	"github.com/yanang007/gocached/protocol/gocache"
+	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/backend/breaker"
+	"github.com/yanang007/gobuildd/backend/disk"
+	"github.com/yanang007/gobuildd/backend/remote"
+	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/internal/toolexec"
+	"github.com/yanang007/gobuildd/internal/tooltrace"
+	"github.com/yanang007/gobuildd/internal/tracectx"
+	"github.com/yanang007/gobuildd/internal/tracing"
+	"github.com/yanang007/gobuildd/internal/wire"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 // traceEnv turns on tool and prog spans when set to any non-empty value.
-const traceEnv = "GOCACHED_TRACE"
+const traceEnv = "GOBUILDD_TRACE"
 
 // tracingOn reports whether traceEnv is set.
 func tracingOn() bool { return os.Getenv(traceEnv) != "" }
 
 // RunToolexec runs one tool for go's -toolexec with the process's stdio and
 // returns its exit code. args are the tool and its arguments, untouched.
-// Without GOCACHED_TRACE it reads no other config and only runs the tool
+// Without GOBUILDD_TRACE it reads no other config and only runs the tool
 // (ADR 0006).
 func RunToolexec(args []string) int {
 	opts := toolexec.Options{
@@ -83,7 +83,7 @@ func RunProg() error {
 func progTrace() (tracing.Config, trace.SpanContext) {
 	parent, err := tracectx.FromEnv()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "gocached trace: warning:", err)
+		fmt.Fprintln(os.Stderr, "gobuildd trace: warning:", err)
 		return tracing.Config{}, trace.SpanContext{}
 	}
 	if !parent.IsValid() {
@@ -91,7 +91,7 @@ func progTrace() (tracing.Config, trace.SpanContext) {
 	}
 	cfg, err := tracing.ConfigFromEnviron(os.Environ(), os.Stderr)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "gocached trace: warning:", err)
+		fmt.Fprintln(os.Stderr, "gobuildd trace: warning:", err)
 	}
 	return cfg, parent
 }

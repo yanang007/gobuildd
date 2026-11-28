@@ -21,7 +21,7 @@ func RequireToken(token string, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := []byte(r.Header.Get(headerAuth))
 		if subtle.ConstantTimeCompare(got, want) != 1 {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="gocached"`)
+			w.Header().Set("WWW-Authenticate", `Bearer realm="gobuildd"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
