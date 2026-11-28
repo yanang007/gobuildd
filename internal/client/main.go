@@ -67,6 +67,7 @@ func RunProg() error {
 		Chain:         chain.New(cache, rest...),
 		Quiet:         bool(cfg.Quiet),
 		Skip:          gocache.Set(cfg.SkipKinds),
+		SkipCommands:  cfg.SkipCommands,
 		DrainTimeout:  time.Duration(cfg.DrainTimeout),
 		Upload:        cfg.upload(),
 		UploadTimeout: time.Duration(cfg.UploadTimeout),

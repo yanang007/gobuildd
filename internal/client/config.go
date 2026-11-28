@@ -23,6 +23,10 @@ type Config struct {
 	Quiet         envconf.Flag     `env:"GOBUILDD_QUIET"`
 	// SkipKinds lists the kinds not uploaded.
 	envconf.SkipKindsEnv
+	// SkipCommands lists regex rules that, when matched against the parent
+	// process command line, cause the session to bypass the remote backend.
+	// "none" disables. See skipcmd.go for the rule format.
+	SkipCommands skipRules `env:"GOBUILDD_SKIP_COMMANDS" envDefault:"!^go list .*-(export|compiled)(=true)?( |$),^go list( |$)"`
 	envconf.BatchLimits
 	SmallMax      envconf.Count    `env:"GOBUILDD_UPLOAD_SMALL_MAX"`
 	BatchDelay    envconf.Duration `env:"GOBUILDD_UPLOAD_BATCH_DELAY"`

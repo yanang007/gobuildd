@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 	"github.com/yanang007/gobuildd/backend"
 	"github.com/yanang007/gobuildd/chain"
 	"github.com/yanang007/gobuildd/internal/bundler"
+	"github.com/yanang007/gobuildd/internal/procx"
 	"github.com/yanang007/gobuildd/internal/tracing"
 	"github.com/yanang007/gobuildd/protocol/cacheprog"
 	"github.com/yanang007/gobuildd/protocol/gocache"
@@ -33,6 +35,12 @@ type Options struct {
 	// Skip lists the kinds that are stored locally but never uploaded
 	// (ADR 0004).
 	Skip gocache.Set
+
+	// SkipCommands is the parsed GOBUILDD_SKIP_COMMANDS value. When the parent
+	// process command line matches a rule, the session bypasses the remote
+	// backend (local disk still serves both get and put). The zero value
+	// skips nothing. See skipcmd.go.
+	SkipCommands skipRules
 
 	// DrainTimeout bounds how long close waits for pending uploads; the ones
 	// still running after it are dropped. Zero means DefaultDrainTimeout.
@@ -113,6 +121,8 @@ func Run(ctx context.Context, in io.Reader, out, errOut io.Writer, opts Options)
 		opts.UploadTimeout = DefaultUploadTimeout
 	}
 	s := &session{opts: opts, errOut: errOut, tr: newTracer(opts.Trace, opts.TraceParent)}
+	s.applySkipCommand()
+	s.localOnly = s.opts.Chain.Len() < 2
 	s.uploads = bundler.New(withDefaults(opts.Upload), func(q queued) int64 { return q.Object.Size }, s.uploadBatch)
 	defer func() {
 		// Stops uploads left over when Serve failed; a no-op after drain.
@@ -135,6 +145,11 @@ type session struct {
 	stats  counters
 	closed bool // Close ran; set and read on Serve's goroutine only
 
+	// localOnly is set when the session has no remote backend, because none
+	// is configured or GOBUILDD_SKIP_COMMANDS matched. Get and put spans
+	// then carry gobuildd.local_only, apart from their own result.
+	localOnly bool
+
 	errOut  io.Writer
 	tr      *tracer // nil when not tracing
 	uploads *bundler.Bundler[queued]
@@ -151,6 +166,43 @@ type session struct {
 	refused map[gocache.Kind]bool
 }
 
+// parentProcess reads the parent process. Tests replace it to simulate a
+// specific parent command without spawning a real one.
+var parentProcess = procx.Parent
+
+// applySkipCommand checks the parent process command line against
+// SkipCommands rules. When a rule matches, it replaces opts.Chain with a
+// local-only chain so every get and put bypasses the remote backend.
+// A failure to read the parent process is silent: no skip, and a tracing
+// event is recorded on the session span when tracing is on.
+func (s *session) applySkipCommand() {
+	rules := s.opts.SkipCommands
+	if len(rules) == 0 {
+		return
+	}
+	p, err := parentProcess()
+	if err != nil {
+		s.tr.addEvent("parentproc failed", tracing.Attr{Key: "exception.message", Value: tracing.String(err.Error())})
+		return
+	}
+	cmd := strings.Join(p.Command(runtime.GOOS), " ")
+	if !matchSkipCommand(rules, cmd) {
+		return
+	}
+	// Replace the chain with a local-only one.
+	s.opts.Chain = chain.New(s.opts.Chain.Local())
+	s.tr.setAttr(tracing.Attr{Key: "gobuildd.skip_command", Value: tracing.String(matchedRule(rules, cmd))})
+}
+
+// withLocalOnly returns attrs, plus gobuildd.local_only when the session
+// has no remote backend.
+func (s *session) withLocalOnly(attrs ...tracing.Attr) []tracing.Attr {
+	if s.localOnly {
+		attrs = append(attrs, tracing.Attr{Key: localOnlyAttr, Value: tracing.Bool(true)})
+	}
+	return attrs
+}
+
 func (s *session) Get(ctx context.Context, actionID []byte) (cacheprog.Entry, error) {
 	s.stats.get.Add(1)
 	start := s.tr.now()
@@ -162,7 +214,7 @@ func (s *session) Get(ctx context.Context, actionID []byte) (cacheprog.Entry, er
 	f := s.opts.Chain.Fill(ctx, ids, hit)[0]
 	if f.Path == "" {
 		s.stats.miss.Add(1)
-		s.tr.record(spanGetMiss, start, actionID, tracing.Status{}, tracing.Attr{Key: cacheResultAttr, Value: tracing.String("miss")})
+		s.tr.record(spanGetMiss, start, actionID, tracing.Status{}, s.withLocalOnly(tracing.Attr{Key: cacheResultAttr, Value: tracing.String("miss")})...)
 		return cacheprog.Entry{}, cacheprog.ErrMiss
 	}
 	h := hit[0]
@@ -174,8 +226,8 @@ func (s *session) Get(ctx context.Context, actionID []byte) (cacheprog.Entry, er
 		from = "remote"
 	}
 	if s.tr != nil {
-		s.tr.record(spanGetHit, start, actionID, tracing.Status{}, tracing.Attr{Key: cacheResultAttr, Value: tracing.String("hit")},
-			tracing.Attr{Key: backendAttr, Value: tracing.String(from)}, sizeAttr(h.Object.Size))
+		s.tr.record(spanGetHit, start, actionID, tracing.Status{}, s.withLocalOnly(tracing.Attr{Key: cacheResultAttr, Value: tracing.String("hit")},
+			tracing.Attr{Key: backendAttr, Value: tracing.String(from)}, sizeAttr(h.Object.Size))...)
 	}
 	return cacheprog.Entry{OutputID: h.Object.OutputID, Size: h.Object.Size, Time: h.Object.Time, DiskPath: f.Path}, nil
 }
@@ -207,7 +259,7 @@ func (s *session) Put(ctx context.Context, actionID, outputID []byte, size int64
 		s.upload(ctx, queued{Stored: chain.Stored{ActionID: actionID, Object: obj, Path: path}, putSpan: putSpan})
 	}
 	if s.tr != nil {
-		s.tr.recordID(spanPut, putSpan, start, actionID, tracing.Status{}, kindAttr(obj.Kind), sizeAttr(size), uploadAttr(result))
+		s.tr.recordID(spanPut, putSpan, start, actionID, tracing.Status{}, s.withLocalOnly(kindAttr(obj.Kind), sizeAttr(size), uploadAttr(result))...)
 	}
 	return path, nil
 }

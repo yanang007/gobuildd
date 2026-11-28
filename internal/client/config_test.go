@@ -21,6 +21,16 @@ func TestConfigSkipsIndexByDefault(t *testing.T) {
 	}
 }
 
+func TestConfigRejectsABadSkipCommand(t *testing.T) {
+	t.Setenv("GOBUILDD_DIR", t.TempDir())
+	t.Setenv("GOBUILDD_SHARE", "")
+	t.Setenv("GOBUILDD_SKIP_COMMANDS", "[bad")
+	_, err := client.ConfigFromEnv()
+	if err == nil || !strings.Contains(err.Error(), "GOBUILDD_SKIP_COMMANDS") {
+		t.Errorf("err = %v, want one naming GOBUILDD_SKIP_COMMANDS", err)
+	}
+}
+
 func TestConfigNamesABadVariable(t *testing.T) {
 	t.Setenv("GOBUILDD_DIR", t.TempDir())
 	t.Setenv("GOBUILDD_SHARE", "")

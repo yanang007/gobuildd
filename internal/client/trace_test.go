@@ -17,6 +17,7 @@ import (
 
 	"github.com/yanang007/gobuildd/backend"
 	"github.com/yanang007/gobuildd/backend/disk"
+	"github.com/yanang007/gobuildd/chain"
 	"github.com/yanang007/gobuildd/internal/bundler"
 	"github.com/yanang007/gobuildd/internal/client"
 	"github.com/yanang007/gobuildd/internal/tracectx"
@@ -460,6 +461,43 @@ func TestBatchDroppedWhileQueuedStillRecordsUploadSpan(t *testing.T) {
 	for _, p := range named(spans, "cache put") {
 		if !linked[p.SpanID.String()] {
 			t.Errorf("put span %s is linked from no upload span", p.SpanID)
+		}
+	}
+}
+
+func TestLocalOnlySessionMarksGetAndPutSpans(t *testing.T) {
+	local, err := disk.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, dir := traced(t, client.Options{Chain: chain.New(local)})
+	s := start(t, opts)
+	s.put("!<arch>\nobject")
+	s.read()
+	s.get(make([]byte, 32))
+	s.close()
+
+	spans := spooled(t, dir)
+	for _, sp := range append(named(spans, "cache put"), named(spans, "cache get")...) {
+		if attr(sp, "gobuildd.local_only") != "true" || attrType(sp, "gobuildd.local_only") != tracing.BoolType {
+			t.Errorf("%s span should carry gobuildd.local_only=true, got %+v", sp.Name, sp.Attrs)
+		}
+	}
+	if attr(named(spans, "cache get")[0], "gobuildd.cache.result") != "miss" {
+		t.Errorf("the marker must not replace the get result")
+	}
+}
+
+func TestSessionWithRemoteHasNoLocalOnlyMarker(t *testing.T) {
+	opts, dir := traced(t, client.Options{Chain: newChain(t, &kindRemote{})})
+	s := start(t, opts)
+	s.put("!<arch>\nobject")
+	s.read()
+	s.close()
+
+	for _, sp := range named(spooled(t, dir), "cache put") {
+		if attrType(sp, "gobuildd.local_only") != -1 {
+			t.Errorf("put span with a remote should not carry gobuildd.local_only, got %+v", sp.Attrs)
 		}
 	}
 }
