@@ -41,7 +41,7 @@ exit "$status"
 - `trace begin` 开启 `ci` span，`trace end --export` 关闭它并导出整个会话。两次 `trace exec` 都在它内部运行，因此不会各自导出。
 - 构建或 staticcheck 失败时，`trace end --exit-code` 会把 `ci` span 的状态设为错误。
 - `--go` 会设置 `GOCACHED_SHARE=1`，所以两次运行都以主机的 `GOCACHE` 作为本地缓存目录。若想改用私有缓存目录，就为整个脚本设置 `GOCACHED_DIR`。
-- 设置 `GOCACHED_URL`（以及 `GOCACHED_TOKEN`）即可通过 `gocached serve` 在多个 runner 之间共享缓存。下面的运行没有服务端，所以所有命中都是本地命中。
+- 设置 `GOCACHED_URL`（以及 `GOCACHED_TOKEN`）即可通过 `gocached-server` 在多个 runner 之间共享缓存。下面的运行没有服务端，所以所有命中都是本地命中。
 
 ## 一次真实运行
 

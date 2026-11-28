@@ -1,6 +1,6 @@
 # gocached
 
-Self-hosted Go build cache for intranet CI: a `GOCACHEPROG` client (`gocached prog`) and an HTTP cache server (`gocached serve`) that shares the server host's own `GOCACHE`. Module: `github.com/yanang007/gocached`.
+Self-hosted Go build cache for intranet CI: a `GOCACHEPROG` client (`gocached prog`, `cmd/gocached`) and an HTTP cache server (`gocached-server`, `cmd/gocached-server`) that shares the server host's own `GOCACHE`. Module: `github.com/yanang007/gocached`.
 
 ## Conventions
 

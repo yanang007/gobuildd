@@ -34,7 +34,7 @@ type ResolveOptions struct {
 var ErrGOCACHEOff = errors.New("gocache: shared mode needs go's build cache, but GOCACHE=off")
 
 // Resolve returns the cache dir selected by o, by the rules of ADR 0003.
-// gocached prog and gocached serve both use it.
+// gocached prog and gocached-server both use it.
 //
 // Private mode (the default): o.Dir, otherwise <user cache dir>/gocached.
 // Nothing is checked; Open creates the dir if missing.

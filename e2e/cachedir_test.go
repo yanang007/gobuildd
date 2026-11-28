@@ -101,7 +101,7 @@ func TestProgSharedDirOverridesGoEnvGOCACHE(t *testing.T) {
 }
 
 func TestSharedModeRefusesDirWithoutREADME(t *testing.T) {
-	for _, args := range [][]string{{"prog"}, {"serve"}} {
+	for _, args := range [][]string{{gocachedBin, "prog"}, {serverBin}} {
 		dir := t.TempDir() // exists, but go never initialized it
 		out := runFailing(t, args, "GOCACHED_SHARE=1", "GOCACHED_DIR="+dir, "GOCACHED_ADDR=127.0.0.1:0")
 		if !strings.Contains(out, "README") || !strings.Contains(out, "GOCACHE="+dir) {
@@ -111,7 +111,7 @@ func TestSharedModeRefusesDirWithoutREADME(t *testing.T) {
 }
 
 func TestSharedModeRefusesGOCACHEOff(t *testing.T) {
-	for _, args := range [][]string{{"prog"}, {"serve"}} {
+	for _, args := range [][]string{{gocachedBin, "prog"}, {serverBin}} {
 		out := runFailing(t, args, "GOCACHED_SHARE=1", "GOCACHED_DIR=", "GOCACHE=off", "GOCACHED_ADDR=127.0.0.1:0")
 		if !strings.Contains(out, "GOCACHE=off") {
 			t.Errorf("gocached %v: want a GOCACHE=off failure, got:\n%s", args, out)

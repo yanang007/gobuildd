@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking (Go API):** the Go toolchain protocols are public packages under `protocol/`, documented as unstable: `protocol/cacheprog`, `protocol/toolexec` (`Event` and argument parsing), `protocol/gocache` (the GOCACHE disk format and entry kinds as `gocache.Kind`) and `protocol/gocache/fsx`. `backend/gocache` is now `backend/disk`, and `backend` uses `gocache.Kind`, so other modules can implement a backend. The commands behave as before.
+- **Breaking:** the server is its own binary, `gocached-server`, which serves when run with no command; `gocached serve` is gone. `gocached` keeps `prog`, `toolexec` and `trace`, and no longer links the server or Prometheus. Both binaries have `help` and `version`. Releases ship one archive per binary (`gocached_<version>_<os>_<arch>`, `gocached-server_<version>_<os>_<arch>`), the image `ghcr.io/yanang007/gocached` holds only the server (entrypoint `gocached-server`, no `serve` argument), and `install.sh` installs the client unless `SERVER=1`. The binaries are built from `cmd/gocached` and `cmd/gocached-server`; there is no `package main` at the module root.
 
 ## [0.6.2] - 2026-11-21
 

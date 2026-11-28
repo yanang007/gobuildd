@@ -5,14 +5,25 @@ project_name: gocached
 
 builds:
   - id: gocached
-    main: .
+    main: ./cmd/gocached
     binary: gocached
     env:
       - CGO_ENABLED=0
     flags:
       - -trimpath
     ldflags:
-      - -s -w
+      - -s -w -X main.version={{ .Version }}
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+  - id: gocached-server
+    main: ./cmd/gocached-server
+    binary: gocached-server
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
 
@@ -21,7 +32,17 @@ archives:
     ids: [gocached]
     formats: [tar.gz]
     # install.sh relies on this name: gocached_<version>_<os>_<arch>.tar.gz
-    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    name_template: "gocached_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+  - id: gocached-server
+    ids: [gocached-server]
+    formats: [tar.gz]
+    # install.sh relies on this name: gocached-server_<version>_<os>_<arch>.tar.gz
+    name_template: "gocached-server_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     format_overrides:
       - goos: windows
         formats: [zip]
@@ -34,8 +55,8 @@ checksum:
   algorithm: sha256
 
 dockers_v2:
-  - id: gocached
-    ids: [gocached]
+  - id: gocached-server
+    ids: [gocached-server]
     dockerfile: Dockerfile
     images:
       - ghcr.io/yanang007/gocached

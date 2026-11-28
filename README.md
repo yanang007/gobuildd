@@ -2,10 +2,12 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A self-hosted Go build cache for intranet CI. One binary, two main subcommands (plus [`gocached toolexec`](#toolexec-wrapper) and [`gocached trace`](#build-tracing)):
+A self-hosted Go build cache for intranet CI. Two binaries, released together with the same version:
 
-- `gocached prog` is a [`GOCACHEPROG`](https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching) client. It looks up a local directory first, then a gocached server. Objects that go compiles are written locally, go gets its answer immediately, and the upload to the server runs in the background.
-- `gocached serve` is an HTTP cache server that reads and writes a directory in go's native `GOCACHE` format.
+- `gocached` is the client. Its main command, `gocached prog`, is a [`GOCACHEPROG`](https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching) client. It looks up a local directory first, then a gocached server. Objects that go compiles are written locally, go gets its answer immediately, and the upload to the server runs in the background. It also has [`gocached toolexec`](#toolexec-wrapper) and [`gocached trace`](#build-tracing).
+- `gocached-server` is an HTTP cache server that reads and writes a directory in go's native `GOCACHE` format. It runs the server when started with no command.
+
+Both binaries print their commands with `help` and their version with `version`.
 
 The server needs no internet access, and the client does not either once it is installed.
 
@@ -33,6 +35,7 @@ The script picks the archive for the current OS and architecture (`uname`, linux
 
 | Variable      | Default                                 | Meaning                                    |
 | ------------- | --------------------------------------- | ------------------------------------------ |
+| `SERVER`      | unset                                   | Set to `1` to install `gocached-server` instead |
 | `VERSION`     | latest                                  | Release to install, e.g. `v1.2.3`          |
 | `INSTALL_DIR` | `/usr/local/bin`                        | Install directory (uses `sudo` if needed) |
 | `GITHUB_URL`  | `https://github.com/yanang007/gocached` | Base URL, e.g. an internal mirror          |
@@ -136,15 +139,25 @@ Durations are a Go duration (`500ms`, `1m`) or plain seconds (`1.5`). Counts and
 
 ## Server
 
-### Private setup
+### Install
 
-By default `gocached serve` uses a private directory, created if it does not exist, with no further checks.
+The server is its own binary, `gocached-server`. Install it with the same script:
 
 ```sh
-gocached serve
+curl -fsSL https://github.com/yanang007/gocached/releases/latest/download/install.sh | SERVER=1 sh
+```
+
+or run the [Docker image](#run-with-docker).
+
+### Private setup
+
+By default `gocached-server` uses a private directory, created if it does not exist, with no further checks.
+
+```sh
+gocached-server
 # uses <user cache dir>/gocached by default
 
-GOCACHED_DIR=/var/cache/gocached gocached serve
+GOCACHED_DIR=/var/cache/gocached gocached-server
 ```
 
 In this mode the served directory is separate from the host's GOCACHE. CI runners still share hits with each other through the server, but not with the host's own go builds.
@@ -162,9 +175,9 @@ GOCACHE=/path/to/cache go build std
 Then run the server:
 
 ```sh
-GOCACHED_SHARE=1 GOCACHED_DIR=/path/to/cache gocached serve
+GOCACHED_SHARE=1 GOCACHED_DIR=/path/to/cache gocached-server
 # or, using the host's default GOCACHE:
-GOCACHED_SHARE=1 gocached serve
+GOCACHED_SHARE=1 gocached-server
 ```
 
 Run the server as the same user that owns the GOCACHE, so files written by the server stay readable and writable for the host's go.
@@ -383,7 +396,7 @@ gocached never deletes cache entries.
 
 ## Releases
 
-Pushing a `v*` tag runs goreleaser in GitHub Actions. It builds `CGO_ENABLED=0`, `-trimpath` binaries for linux, darwin and windows on amd64 and arm64, publishes them with `checksums.txt` and `install.sh` as a GitHub release, and pushes a multi-arch image to `ghcr.io/yanang007/gocached`.
+Pushing a `v*` tag runs goreleaser in GitHub Actions. It builds `CGO_ENABLED=0`, `-trimpath` binaries of `gocached` and `gocached-server` for linux, darwin and windows on amd64 and arm64, publishes them as one archive per binary (`gocached_<version>_<os>_<arch>` and `gocached-server_<version>_<os>_<arch>`) with `checksums.txt` and `install.sh` as a GitHub release, and pushes a multi-arch image holding only the server to `ghcr.io/yanang007/gocached`.
 
 To try the release build locally:
 

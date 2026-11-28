@@ -1,4 +1,4 @@
-package metrics_test
+package server_test
 
 import (
 	"bytes"
@@ -23,14 +23,14 @@ import (
 	"github.com/yanang007/gocached/backend/remote"
 	"github.com/yanang007/gocached/chain"
 	"github.com/yanang007/gocached/internal/backendtest"
-	"github.com/yanang007/gocached/internal/metrics"
+
 	"github.com/yanang007/gocached/internal/server"
 	"github.com/yanang007/gocached/internal/wire"
 	"github.com/yanang007/gocached/protocol/gocache"
 )
 
-// startServer serves a fresh cache dir through metrics.Start(cfg).
-func startServer(t *testing.T, cfg metrics.Config, opts ...server.Option) *httptest.Server {
+// startServer serves a fresh cache dir through server.StartMetrics(cfg).
+func startServer(t *testing.T, cfg server.MetricsConfig, opts ...server.Option) *httptest.Server {
 	t.Helper()
 	cache, err := disk.New(t.TempDir())
 	if err != nil {
@@ -39,9 +39,9 @@ func startServer(t *testing.T, cfg metrics.Config, opts ...server.Option) *httpt
 	return startOver(t, cfg, cache, opts...)
 }
 
-func startOver(t *testing.T, cfg metrics.Config, cache *disk.Cache, opts ...server.Option) *httptest.Server {
+func startOver(t *testing.T, cfg server.MetricsConfig, cache *disk.Cache, opts ...server.Option) *httptest.Server {
 	t.Helper()
-	h, stop := metrics.Start(cfg, server.New(chain.New(cache), opts...))
+	h, stop := server.StartMetrics(cfg, server.New(chain.New(cache), opts...))
 	srv := httptest.NewServer(h)
 	t.Cleanup(func() { srv.Close(); stop() })
 	return srv
@@ -57,7 +57,7 @@ func sumHex(body string) string {
 	return hex.EncodeToString(s[:])
 }
 
-func object(body string) backend.Object {
+func plainObject(body string) backend.Object {
 	s := sha256.Sum256([]byte(body))
 	return backend.Object{OutputID: s[:], Size: int64(len(body))}
 }
@@ -94,8 +94,8 @@ func exercise(t *testing.T, srv *httptest.Server) {
 	r := remote.New(srv.URL, nil)
 	ctx := context.Background()
 	errs, err := r.Put(ctx, []backend.PutItem{
-		backendtest.Item(actionID("a"), object("hello metric"), "hello metric"),
-		backendtest.Item(actionID("b"), object("original"), "tampered"),
+		backendtest.Item(actionID("a"), plainObject("hello metric"), "hello metric"),
+		backendtest.Item(actionID("b"), plainObject("original"), "tampered"),
 	})
 	if err != nil || errs[0] != nil || errs[1] == nil {
 		t.Fatalf("put = %v, %v", errs, err)
@@ -138,7 +138,7 @@ func assertContains(t *testing.T, text string, want []string) {
 }
 
 func TestPullServesMetrics(t *testing.T) {
-	srv := startServer(t, metrics.Config{Pull: true})
+	srv := startServer(t, server.MetricsConfig{Pull: true})
 	exercise(t, srv)
 	resp, body := do(t, http.MethodGet, srv.URL+"/metrics", nil, "")
 	if resp.StatusCode != http.StatusOK {
@@ -153,7 +153,7 @@ func TestLocalWriteFailureIsErrorAndNotAVerifyFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := startOver(t, metrics.Config{Pull: true}, cache)
+	srv := startOver(t, server.MetricsConfig{Pull: true}, cache)
 
 	// A regular file where the output's shard directory belongs makes the
 	// write fail on the server side, like a full disk or a permission error.
@@ -164,7 +164,7 @@ func TestLocalWriteFailureIsErrorAndNotAVerifyFailure(t *testing.T) {
 	// A malformed output ID is a client error, but not a verification failure.
 	bad := backend.Object{OutputID: []byte("short"), Size: 4}
 	errs, err := remote.New(srv.URL, nil).Put(context.Background(), []backend.PutItem{
-		backendtest.Item(actionID("io"), object("valid body"), "valid body"),
+		backendtest.Item(actionID("io"), plainObject("valid body"), "valid body"),
 		backendtest.Item(actionID("bad"), bad, "body"),
 	})
 	if err != nil || errs[0] == nil || errs[1] == nil {
@@ -182,7 +182,7 @@ func TestLocalWriteFailureIsErrorAndNotAVerifyFailure(t *testing.T) {
 }
 
 func TestBrokenUploadIsNotCountedAsAnItem(t *testing.T) {
-	srv := startServer(t, metrics.Config{Pull: true})
+	srv := startServer(t, server.MetricsConfig{Pull: true})
 
 	// Promise a 100-byte part, send 4 bytes, then hang up.
 	conn, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
@@ -213,7 +213,7 @@ func TestBrokenUploadIsNotCountedAsAnItem(t *testing.T) {
 }
 
 func TestPullDisabledMetricsIs404(t *testing.T) {
-	srv := startServer(t, metrics.Config{})
+	srv := startServer(t, server.MetricsConfig{})
 	exercise(t, srv)
 	if code := status(t, http.MethodGet, srv.URL+"/metrics"); code != http.StatusNotFound {
 		t.Fatalf("/metrics status = %d, want 404", code)
@@ -221,7 +221,7 @@ func TestPullDisabledMetricsIs404(t *testing.T) {
 }
 
 func TestHealthz(t *testing.T) {
-	for _, cfg := range []metrics.Config{{}, {Pull: true}} {
+	for _, cfg := range []server.MetricsConfig{{}, {Pull: true}} {
 		srv := startServer(t, cfg)
 		if code := status(t, http.MethodGet, srv.URL+"/healthz"); code != http.StatusOK {
 			t.Fatalf("/healthz status = %d, want 200", code)
@@ -275,13 +275,13 @@ func drain(t *testing.T, ch <-chan pushRecord) pushRecord {
 	}
 }
 
-func startWithStop(t *testing.T, cfg metrics.Config) (*httptest.Server, func()) {
+func startWithStop(t *testing.T, cfg server.MetricsConfig) (*httptest.Server, func()) {
 	t.Helper()
 	cache, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, stop := metrics.Start(cfg, server.New(chain.New(cache)))
+	h, stop := server.StartMetrics(cfg, server.New(chain.New(cache)))
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return srv, stop
@@ -289,7 +289,7 @@ func startWithStop(t *testing.T, cfg metrics.Config) (*httptest.Server, func()) 
 
 func TestPushPeriodicallyAndOnStop(t *testing.T) {
 	gw, pushes := fakeGateway(t, http.StatusOK)
-	srv, stop := startWithStop(t, metrics.Config{
+	srv, stop := startWithStop(t, server.MetricsConfig{
 		Pushgateway:  gw.URL,
 		PushInterval: 20 * time.Millisecond,
 		Instance:     "ci-host",
@@ -317,7 +317,7 @@ func TestPushPeriodicallyAndOnStop(t *testing.T) {
 
 func TestPullAndPushTogether(t *testing.T) {
 	gw, pushes := fakeGateway(t, http.StatusOK)
-	srv, stop := startWithStop(t, metrics.Config{
+	srv, stop := startWithStop(t, server.MetricsConfig{
 		Pull:         true,
 		Pushgateway:  gw.URL,
 		PushInterval: time.Hour,
@@ -334,7 +334,7 @@ func TestPullAndPushTogether(t *testing.T) {
 
 func TestPushFailureDoesNotAffectCache(t *testing.T) {
 	gw, pushes := fakeGateway(t, http.StatusInternalServerError)
-	srv, stop := startWithStop(t, metrics.Config{
+	srv, stop := startWithStop(t, server.MetricsConfig{
 		Pushgateway:  gw.URL,
 		PushInterval: 10 * time.Millisecond,
 		Instance:     "ci-host",
@@ -374,7 +374,7 @@ func rawPut(t *testing.T, url string, items [][3]string) {
 
 func TestPutKindsAreCountedAndSkipsAreNotRejections(t *testing.T) {
 	skip := gocache.SetOf(gocache.Index)
-	srv := startServer(t, metrics.Config{Pull: true}, server.WithSkipKinds(skip))
+	srv := startServer(t, server.MetricsConfig{Pull: true}, server.WithSkipKinds(skip))
 	rawPut(t, srv.URL, [][3]string{
 		{"i", "", "go index v2\nbody"},
 		{"a", "archive", "!<arch>\n"},
@@ -392,12 +392,12 @@ func TestPutKindsAreCountedAndSkipsAreNotRejections(t *testing.T) {
 }
 
 func TestNodeTagLabelsEverySeries(t *testing.T) {
-	srv := startServer(t, metrics.Config{Pull: true})
+	srv := startServer(t, server.MetricsConfig{Pull: true})
 	ctx := context.Background()
 	for _, tag := range []string{"ci/repo-a", "bad tag"} {
 		c := &http.Client{Transport: headerRT{wire.HeaderNodeTag, tag}}
 		r := remote.New(srv.URL, c)
-		if err := backendtest.Put(ctx, r, actionID(tag), object(tag), tag); err != nil {
+		if err := backendtest.Put(ctx, r, actionID(tag), plainObject(tag), tag); err != nil {
 			t.Fatal(err)
 		}
 		if _, _, err := backendtest.Get(ctx, r, actionID(tag)); err != nil {

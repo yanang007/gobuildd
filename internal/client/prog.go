@@ -1,7 +1,7 @@
-// Package prog implements the GOCACHEPROG side of gocached: it speaks go's
+// Package client implements the GOCACHEPROG side of gocached: it speaks go's
 // cache-program protocol over stdin/stdout and serves requests from a chain
 // of a local GOCACHE-format directory followed by optional remote backends.
-package prog
+package client
 
 import (
 	"context"

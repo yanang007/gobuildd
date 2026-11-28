@@ -2,10 +2,12 @@
 
 [English](README.md) | 简体中文
 
-面向内网 CI 的自建 Go 构建缓存。一个二进制，两个主要子命令（另有 [`gocached toolexec`](#toolexec-包装器) 和 [`gocached trace`](#构建追踪)）：
+面向内网 CI 的自建 Go 构建缓存。两个二进制，以相同版本一起发布：
 
-- `gocached prog` 是 [`GOCACHEPROG`](https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching) 客户端。先查本地目录，再查 gocached 服务端。go 编译出的对象先写入本地，go 立即拿到结果，上传到服务端在后台进行。
-- `gocached serve` 是 HTTP 缓存服务，以 go 原生 `GOCACHE` 格式读写一个目录。
+- `gocached` 是客户端。它的主要命令 `gocached prog` 是 [`GOCACHEPROG`](https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching) 客户端。先查本地目录，再查 gocached 服务端。go 编译出的对象先写入本地，go 立即拿到结果，上传到服务端在后台进行。它还提供 [`gocached toolexec`](#toolexec-包装器) 和 [`gocached trace`](#构建追踪)。
+- `gocached-server` 是 HTTP 缓存服务，以 go 原生 `GOCACHE` 格式读写一个目录。不带命令启动时即运行服务。
+
+两个二进制都用 `help` 列出命令，用 `version` 打印版本。
 
 服务端不需要外网，客户端安装完成后也不需要。
 
@@ -33,6 +35,7 @@ curl -fsSL https://github.com/yanang007/gocached/releases/latest/download/instal
 
 | 变量          | 默认值                                  | 含义                                   |
 | ------------- | --------------------------------------- | -------------------------------------- |
+| `SERVER`      | 未设置                                  | 设为 `1` 时改为安装 `gocached-server`  |
 | `VERSION`     | latest                                  | 要安装的版本，例如 `v1.2.3`            |
 | `INSTALL_DIR` | `/usr/local/bin`                        | 安装目录（需要时使用 `sudo`）          |
 | `GITHUB_URL`  | `https://github.com/yanang007/gocached` | 下载基础地址，例如内网镜像             |
@@ -136,15 +139,25 @@ GOCACHE=/path/to/cache go build std
 
 ## 服务端
 
-### 私有模式
+### 安装
 
-默认情况下，`gocached serve` 使用私有目录，不存在时自动创建，不做其他检查。
+服务端是单独的二进制 `gocached-server`，用同一个脚本安装：
 
 ```sh
-gocached serve
+curl -fsSL https://github.com/yanang007/gocached/releases/latest/download/install.sh | SERVER=1 sh
+```
+
+或者运行 [Docker 镜像](#用-docker-运行)。
+
+### 私有模式
+
+默认情况下，`gocached-server` 使用私有目录，不存在时自动创建，不做其他检查。
+
+```sh
+gocached-server
 # 默认使用 <用户缓存目录>/gocached
 
-GOCACHED_DIR=/var/cache/gocached gocached serve
+GOCACHED_DIR=/var/cache/gocached gocached-server
 ```
 
 此模式下，服务的目录与主机的 GOCACHE 相互独立。CI runner 之间仍可通过服务端互相命中，但不会与主机自己的 go 构建共享。
@@ -162,9 +175,9 @@ GOCACHE=/path/to/cache go build std
 然后启动服务端：
 
 ```sh
-GOCACHED_SHARE=1 GOCACHED_DIR=/path/to/cache gocached serve
+GOCACHED_SHARE=1 GOCACHED_DIR=/path/to/cache gocached-server
 # 或者使用主机默认的 GOCACHE：
-GOCACHED_SHARE=1 gocached serve
+GOCACHED_SHARE=1 gocached-server
 ```
 
 请以拥有该 GOCACHE 的用户身份运行服务端，这样服务端写入的文件，主机上的 go 仍然可以读写。
@@ -383,7 +396,7 @@ gocached 从不删除缓存条目。
 
 ## 发布
 
-推送 `v*` tag 会在 GitHub Actions 中运行 goreleaser。它以 `CGO_ENABLED=0`、`-trimpath` 构建 linux、darwin、windows 在 amd64 和 arm64 上的二进制，连同 `checksums.txt` 和 `install.sh` 发布为 GitHub release，并把多架构镜像推送到 `ghcr.io/yanang007/gocached`。
+推送 `v*` tag 会在 GitHub Actions 中运行 goreleaser。它以 `CGO_ENABLED=0`、`-trimpath` 构建 `gocached` 和 `gocached-server` 在 linux、darwin、windows 及 amd64、arm64 上的二进制，每个二进制一个压缩包（`gocached_<version>_<os>_<arch>` 和 `gocached-server_<version>_<os>_<arch>`），连同 `checksums.txt` 和 `install.sh` 发布为 GitHub release，并把只含服务端的多架构镜像推送到 `ghcr.io/yanang007/gocached`。
 
 在本地试运行发布构建：
 
