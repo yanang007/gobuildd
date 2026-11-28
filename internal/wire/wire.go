@@ -40,7 +40,7 @@ import (
 	"time"
 
 	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/internal/kind"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
 // Routes, as net/http ServeMux patterns.
@@ -185,9 +185,9 @@ func (pb *PutBody) abort(err error) {
 
 // PutResult is the server's answer for one put item.
 type PutResult struct {
-	Result string    `json:"result"`
-	Kind   kind.Kind `json:"kind,omitempty"` // with ResultSkipped: the refused kind
-	Msg    string    `json:"msg,omitempty"`
+	Result string       `json:"result"`
+	Kind   gocache.Kind `json:"kind,omitempty"` // with ResultSkipped: the refused kind
+	Msg    string       `json:"msg,omitempty"`
 }
 
 // Err converts r to a per-item error as backend.Backend.Put returns it.
@@ -354,7 +354,7 @@ func parsePutHeader(h textproto.MIMEHeader) ([]byte, backend.Object, error) {
 	if !ok {
 		return nil, backend.Object{}, errors.New("missing or malformed " + HeaderOutputID)
 	}
-	k := kind.Kind(h.Get(HeaderKind))
+	k := gocache.Kind(h.Get(HeaderKind))
 	if !k.Known() {
 		k = ""
 	}

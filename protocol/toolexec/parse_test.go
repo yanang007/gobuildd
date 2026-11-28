@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/yanang007/gocached/internal/toolexec"
+	"github.com/yanang007/gocached/protocol/toolexec"
 )
 
 // toolDir is a tool directory in the host's path form, so that Parse can

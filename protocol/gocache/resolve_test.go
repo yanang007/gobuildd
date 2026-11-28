@@ -1,4 +1,4 @@
-package gocachedir_test
+package gocache_test
 
 import (
 	"errors"
@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gocached/internal/gocachedir"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
 func TestResolvePrivateDefaultsToUserCacheDir(t *testing.T) {
 	base := t.TempDir()
-	got, err := gocachedir.Resolve(gocachedir.ResolveOptions{
+	got, err := gocache.Resolve(gocache.ResolveOptions{
 		UserCacheDir: func() (string, error) { return base, nil },
 	})
 	if err != nil {
@@ -29,7 +29,7 @@ func TestResolvePrivateDefaultsToUserCacheDir(t *testing.T) {
 func goCacheDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "README"), []byte(gocachedir.README), 0o666); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "README"), []byte(gocache.README), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -37,7 +37,7 @@ func goCacheDir(t *testing.T) string {
 
 func TestResolveSharedUsesGoEnvGOCACHE(t *testing.T) {
 	dir := goCacheDir(t)
-	got, err := gocachedir.Resolve(gocachedir.ResolveOptions{
+	got, err := gocache.Resolve(gocache.ResolveOptions{
 		Shared:       true,
 		GoEnvGOCACHE: func() (string, error) { return dir, nil },
 	})
@@ -52,7 +52,7 @@ func TestResolveSharedUsesGoEnvGOCACHE(t *testing.T) {
 func TestResolveSharedFallsBackToGOCACHEEnvWhenGoFails(t *testing.T) {
 	dir := goCacheDir(t)
 	var logged []string
-	got, err := gocachedir.Resolve(gocachedir.ResolveOptions{
+	got, err := gocache.Resolve(gocache.ResolveOptions{
 		Shared:       true,
 		GoEnvGOCACHE: func() (string, error) { return "", errors.New(`exec: "go": executable file not found`) },
 		Getenv: func(k string) string {
@@ -80,11 +80,11 @@ func TestResolveSharedFallsBackToUserGoBuildWithoutGOCACHE(t *testing.T) {
 	if err := os.MkdirAll(want, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(want, "README"), []byte(gocachedir.README), 0o666); err != nil {
+	if err := os.WriteFile(filepath.Join(want, "README"), []byte(gocache.README), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	var logged int
-	got, err := gocachedir.Resolve(gocachedir.ResolveOptions{
+	got, err := gocache.Resolve(gocache.ResolveOptions{
 		Shared:       true,
 		GoEnvGOCACHE: func() (string, error) { return "", errors.New("exit status 1") },
 		Getenv:       func(string) string { return "" },
@@ -101,7 +101,7 @@ func TestResolveSharedFallsBackToUserGoBuildWithoutGOCACHE(t *testing.T) {
 
 func TestResolveSharedDirOverridesGoEnv(t *testing.T) {
 	dir := goCacheDir(t)
-	got, err := gocachedir.Resolve(gocachedir.ResolveOptions{
+	got, err := gocache.Resolve(gocache.ResolveOptions{
 		Dir:          dir,
 		Shared:       true,
 		GoEnvGOCACHE: func() (string, error) { return "off", nil },
@@ -112,19 +112,19 @@ func TestResolveSharedDirOverridesGoEnv(t *testing.T) {
 }
 
 func TestResolveSharedRejectsGOCACHEOff(t *testing.T) {
-	_, err := gocachedir.Resolve(gocachedir.ResolveOptions{
+	_, err := gocache.Resolve(gocache.ResolveOptions{
 		Shared:       true,
 		GoEnvGOCACHE: func() (string, error) { return "off", nil },
 	})
-	if !errors.Is(err, gocachedir.ErrGOCACHEOff) {
+	if !errors.Is(err, gocache.ErrGOCACHEOff) {
 		t.Fatalf("want ErrGOCACHEOff, got %v", err)
 	}
 }
 
 func TestResolveSharedRequiresREADME(t *testing.T) {
 	dir := t.TempDir() // exists, but go never initialized it
-	_, err := gocachedir.Resolve(gocachedir.ResolveOptions{Dir: dir, Shared: true})
-	if !errors.Is(err, gocachedir.ErrNoREADME) {
+	_, err := gocache.Resolve(gocache.ResolveOptions{Dir: dir, Shared: true})
+	if !errors.Is(err, gocache.ErrNoREADME) {
 		t.Fatalf("want ErrNoREADME, got %v", err)
 	}
 	if !strings.Contains(err.Error(), "GOCACHE="+dir) {

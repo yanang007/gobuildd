@@ -16,6 +16,9 @@ What the cache stores for one action ID: the output content plus its output ID, 
 **Kind**:
 What sort of entry an object is, such as a package index or a compiled package, recognized from the first bytes of its content when it is stored. It decides whether an object is worth sharing with other machines.
 
+**Protocol package**:
+A public package under `protocol/` that implements an interface defined by the Go toolchain, not by gocached: the GOCACHEPROG protocol, the `-toolexec` arguments, or the GOCACHE disk format and its entry kinds. Protocol packages import nothing else from gocached, and their API is unstable.
+
 **Backend**:
 One place objects can be stored and looked up, such as the local disk or a remote server.
 

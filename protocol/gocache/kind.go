@@ -1,14 +1,14 @@
-// Package kind recognizes what sort of cache entry an object is from the
-// first bytes of its content, and parses the GOCACHED_SKIP_KINDS list.
+package gocache
+
+// Entry kinds: what sort of cache entry an object is, recognized from the
+// first bytes of its content.
 //
 // Recognition is an exact prefix match on formats cmd/go writes; anything
 // else, including a future version of a known format, is Other. See
 // docs/research/go-cache-entry-kinds.md and ADR 0004.
-package kind
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"strings"
 )
@@ -127,34 +127,13 @@ func (s Set) With(k Kind) Set { return s | k.bit() }
 // Has reports whether k is in s.
 func (s Set) Has(k Kind) bool { return s&k.bit() != 0 }
 
-// Parse reads a comma-separated list of kind names. "none" is the empty set
-// and "all" is every kind, including Other; neither combines with names.
-func Parse(text string) (Set, error) {
-	switch strings.TrimSpace(text) {
-	case "none":
-		return 0, nil
-	case "all":
-		return 1<<len(All) - 1, nil
-	}
+// SetOf returns the set of the given kinds. Unknown kinds are left out.
+func SetOf(kinds ...Kind) Set {
 	var s Set
-	for _, name := range strings.Split(text, ",") {
-		b := Kind(strings.TrimSpace(name)).bit()
-		if b == 0 {
-			return 0, fmt.Errorf("%q: unknown kind %q, want none, all or a list of %s", text, strings.TrimSpace(name), names())
-		}
-		s |= b
+	for _, k := range kinds {
+		s = s.With(k)
 	}
-	return s, nil
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler with Parse.
-func (s *Set) UnmarshalText(text []byte) error {
-	v, err := Parse(string(text))
-	if err != nil {
-		return err
-	}
-	*s = v
-	return nil
+	return s
 }
 
 // String lists the kinds in s, or "none".
@@ -169,12 +148,4 @@ func (s Set) String() string {
 		return "none"
 	}
 	return strings.Join(parts, ",")
-}
-
-func names() string {
-	parts := make([]string, len(All))
-	for i, k := range All {
-		parts[i] = string(k)
-	}
-	return strings.Join(parts, ", ")
 }

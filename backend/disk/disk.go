@@ -1,8 +1,8 @@
-// Package gocache is a backend.Backend over a directory in go's native
+// Package disk is a backend.Backend over a directory in go's native
 // GOCACHE format, so the same directory can be shared with the go command
-// itself. The format lives in internal/gocachedir; this package only adapts
-// it to the Backend interface.
-package gocache
+// itself. The format lives in protocol/gocache; this package only adapts it
+// to the Backend interface.
+package disk
 
 import (
 	"context"
@@ -11,29 +11,29 @@ import (
 	"os"
 
 	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/internal/gocachedir"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
 // Errors from Put that are the caller's fault rather than local I/O
 // failures. Put wraps them, so test with errors.Is.
 var (
 	// ErrInvalidID reports an action or output ID of the wrong length.
-	ErrInvalidID = gocachedir.ErrInvalidID
+	ErrInvalidID = gocache.ErrInvalidID
 	// ErrVerify reports a body whose size or sha256 does not match the
 	// object it claims to be. Nothing is stored.
-	ErrVerify = gocachedir.ErrVerify
+	ErrVerify = gocache.ErrVerify
 )
 
 // Cache is a backend.Backend over a GOCACHE-format directory.
 type Cache struct {
-	dir *gocachedir.Dir
+	dir *gocache.Dir
 }
 
 var _ backend.Backend = (*Cache)(nil)
 
 // New returns a Cache rooted at dir, creating the directory if missing.
 func New(dir string) (*Cache, error) {
-	d, err := gocachedir.Open(dir)
+	d, err := gocache.Open(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +54,7 @@ func (c *Cache) GetFile(ctx context.Context, actionID []byte) (backend.Object, s
 		return backend.Object{}, "", err
 	}
 	e, path, err := c.dir.Lookup(actionID)
-	if errors.Is(err, gocachedir.ErrNotFound) {
+	if errors.Is(err, gocache.ErrNotFound) {
 		return backend.Object{}, "", backend.ErrMiss
 	}
 	if err != nil {

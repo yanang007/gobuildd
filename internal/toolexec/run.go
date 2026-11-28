@@ -1,3 +1,7 @@
+// Package toolexec implements `gocached toolexec`, a transparent -toolexec
+// wrapper (ADR 0006). It parses each tool invocation into a
+// protocol/toolexec Event, calls read-only hooks before and after the tool,
+// and runs the tool unchanged.
 package toolexec
 
 import (
@@ -10,7 +14,12 @@ import (
 
 	"github.com/yanang007/gocached/internal/envx"
 	"github.com/yanang007/gocached/internal/rusage"
+	"github.com/yanang007/gocached/protocol/toolexec"
 )
+
+// Event is one tool invocation by go, parsed from the wrapper's arguments
+// by protocol/toolexec.
+type Event = toolexec.Event
 
 // Hook observes tool invocations. It gets copies of the event and result and
 // cannot change the invocation (ADR 0006). Each wrapper process runs exactly
@@ -62,7 +71,7 @@ func Run(args []string, opts Options) int {
 		_, err := runTool(args, env, opts)
 		return exitCode(err, opts.Stderr)
 	}
-	ev := Parse(args, envx.Get(env, "TOOLEXEC_IMPORTPATH"))
+	ev := toolexec.Parse(args, envx.Get(env, "TOOLEXEC_IMPORTPATH"))
 	for _, h := range opts.Hooks {
 		callHook(opts.Warn, "before", func() error { return h.Before(copyEvent(ev)) })
 	}

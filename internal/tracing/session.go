@@ -15,7 +15,7 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/yanang007/gocached/internal/fsx"
+	"github.com/yanang007/gocached/protocol/gocache/fsx"
 )
 
 // Exporter sends finished spans to a trace backend.

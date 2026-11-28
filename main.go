@@ -112,7 +112,7 @@ import (
 
 	"github.com/yanang007/gocached/backend"
 	"github.com/yanang007/gocached/backend/breaker"
-	"github.com/yanang007/gocached/backend/gocache"
+	"github.com/yanang007/gocached/backend/disk"
 	"github.com/yanang007/gocached/backend/remote"
 	"github.com/yanang007/gocached/chain"
 	"github.com/yanang007/gocached/internal/prog"
@@ -123,6 +123,7 @@ import (
 	"github.com/yanang007/gocached/internal/tracectx"
 	"github.com/yanang007/gocached/internal/tracing"
 	"github.com/yanang007/gocached/internal/wire"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
 func main() {
@@ -182,7 +183,7 @@ func runProg() error {
 	if err != nil {
 		return err
 	}
-	cache, err := gocache.New(cfg.Dir)
+	cache, err := disk.New(cfg.Dir)
 	if err != nil {
 		return err
 	}
@@ -194,7 +195,7 @@ func runProg() error {
 	opts := prog.Options{
 		Chain:         chain.New(cache, rest...),
 		Quiet:         bool(cfg.Quiet),
-		Skip:          cfg.SkipKinds,
+		Skip:          gocache.Set(cfg.SkipKinds),
 		DrainTimeout:  time.Duration(cfg.DrainTimeout),
 		Upload:        cfg.upload(),
 		UploadTimeout: time.Duration(cfg.UploadTimeout),
@@ -233,7 +234,7 @@ func runServe() error {
 	if err != nil {
 		return err
 	}
-	cache, err := gocache.New(cfg.Dir)
+	cache, err := disk.New(cfg.Dir)
 	if err != nil {
 		return err
 	}
@@ -244,7 +245,7 @@ func runServe() error {
 	if cfg.Token == "" {
 		log.Printf("gocached: WARNING: GOCACHED_TOKEN is not set; /cache/* accepts unauthenticated reads and writes")
 	}
-	log.Printf("gocached: serving %s, refusing kinds %s, listening on http://%s", cache.Dir(), cfg.SkipKinds, ln.Addr())
-	return serveWithMetrics(ln, m, server.New(chain.New(cache), server.WithToken(cfg.Token), server.WithSkipKinds(cfg.SkipKinds),
+	log.Printf("gocached: serving %s, refusing kinds %s, listening on http://%s", cache.Dir(), gocache.Set(cfg.SkipKinds), ln.Addr())
+	return serveWithMetrics(ln, m, server.New(chain.New(cache), server.WithToken(cfg.Token), server.WithSkipKinds(gocache.Set(cfg.SkipKinds)),
 		server.WithBatchLimits(int(cfg.BatchItems), int64(cfg.BatchBytes))))
 }

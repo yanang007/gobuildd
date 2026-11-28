@@ -12,7 +12,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/yanang007/gocached/internal/kind"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
 // ErrMiss reports that the backend does not hold the requested action.
@@ -33,7 +33,7 @@ var ErrTooLarge = errors.New("batch exceeds the backend's limits")
 // RejectedError is a per-item Put result when the backend does not accept
 // objects of Kind.
 type RejectedError struct {
-	Kind kind.Kind // as named by the backend; may be unknown to this build
+	Kind gocache.Kind // as named by the backend; may be unknown to this build
 }
 
 func (e *RejectedError) Error() string {
@@ -51,7 +51,7 @@ type Object struct {
 	// Kind is what the content is, when the caller classified it. Put may
 	// pass it on (the remote backend declares it to the server); Get leaves
 	// it empty.
-	Kind kind.Kind
+	Kind gocache.Kind
 }
 
 // PutItem is one object to store.

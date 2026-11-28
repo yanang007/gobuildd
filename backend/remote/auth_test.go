@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/gocache"
+	"github.com/yanang007/gocached/backend/disk"
 	"github.com/yanang007/gocached/backend/remote"
 	"github.com/yanang007/gocached/chain"
 	"github.com/yanang007/gocached/internal/backendtest"
@@ -22,7 +22,7 @@ import (
 // on /cache/*.
 func newTokenServer(t *testing.T, token string) *httptest.Server {
 	t.Helper()
-	cache, err := gocache.New(t.TempDir())
+	cache, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

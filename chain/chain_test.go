@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/backend/gocache"
+	"github.com/yanang007/gocached/backend/disk"
 	"github.com/yanang007/gocached/chain"
 	"github.com/yanang007/gocached/internal/backendtest"
 )
@@ -113,9 +113,9 @@ func seed(t *testing.T, f *fake, id []byte, body string) {
 	f.puts, f.calls = 0, 0
 }
 
-func newLocal(t *testing.T) *gocache.Cache {
+func newLocal(t *testing.T) *disk.Cache {
 	t.Helper()
-	c, err := gocache.New(t.TempDir())
+	c, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,8 +10,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/yanang007/gocached/backend"
-	"github.com/yanang007/gocached/internal/kind"
 	"github.com/yanang007/gocached/internal/tracing"
+	"github.com/yanang007/gocached/protocol/gocache"
 )
 
 // Prog spans (ADR 0007) are named "{action} {target}"; each kind has its
@@ -168,7 +168,7 @@ func (t *tracer) recordUpload(start time.Time, sent []queued, errs []error, drop
 	t.add(s)
 }
 
-func kindAttr(k kind.Kind) tracing.Attr {
+func kindAttr(k gocache.Kind) tracing.Attr {
 	return tracing.Attr{Key: kindAttrKey, Value: tracing.String(string(k))}
 }
 

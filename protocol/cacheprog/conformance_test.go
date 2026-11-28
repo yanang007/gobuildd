@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gocached/internal/cacheprog"
+	"github.com/yanang007/gocached/protocol/cacheprog"
 )
 
 // childDirEnv, when set, makes the test binary act as a GOCACHEPROG child
