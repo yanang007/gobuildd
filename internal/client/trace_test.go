@@ -1,4 +1,4 @@
-package prog_test
+package client_test
 
 import (
 	"context"
@@ -18,7 +18,7 @@ import (
 	"github.com/yanang007/gocached/backend"
 	"github.com/yanang007/gocached/backend/disk"
 	"github.com/yanang007/gocached/internal/bundler"
-	"github.com/yanang007/gocached/internal/prog"
+	"github.com/yanang007/gocached/internal/client"
 	"github.com/yanang007/gocached/internal/tracectx"
 	"github.com/yanang007/gocached/internal/tracing"
 	"github.com/yanang007/gocached/protocol/gocache"
@@ -50,7 +50,7 @@ func parseTP(t *testing.T, tp string) trace.SpanContext {
 
 // traced returns opts set to record prog spans into a fresh session dir
 // under the CI span ciTraceparent, and that dir.
-func traced(t *testing.T, opts prog.Options, skip ...string) (prog.Options, string) {
+func traced(t *testing.T, opts client.Options, skip ...string) (client.Options, string) {
 	t.Helper()
 	dir := t.TempDir()
 	environ := []string{"GOCACHED_TRACE_SESSION_DIR=" + dir, "OTEL_SERVICE_NAME=ci"}
@@ -137,7 +137,7 @@ func (s *session) get(actionID []byte) response {
 }
 
 func TestMissIsASpanUnderTheSessionSpan(t *testing.T) {
-	opts, dir := traced(t, prog.Options{Chain: newChain(t, &kindRemote{})})
+	opts, dir := traced(t, client.Options{Chain: newChain(t, &kindRemote{})})
 	s := start(t, opts)
 	if r := s.get(knownAction); r.Err != "" || r.DiskPath != "" {
 		t.Fatalf("want a miss, got %+v", r)
@@ -176,13 +176,13 @@ func TestHitSpansNameTheBackendThatHit(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Warm the remote through a first, untraced session.
-	warm := start(t, prog.Options{Chain: newChain(t, remote)})
+	warm := start(t, client.Options{Chain: newChain(t, remote)})
 	id := warm.put("!<arch>\nwarm")
 	warm.read()
 	warm.close()
 	action := sha256.Sum256([]byte(fmt.Sprint("action", id))) // as session.put derives it
 
-	opts, dir := traced(t, prog.Options{Chain: newChain(t, remote)})
+	opts, dir := traced(t, client.Options{Chain: newChain(t, remote)})
 	s := start(t, opts)
 	if r := s.get(action[:]); r.DiskPath == "" {
 		t.Fatalf("want a remote hit, got %+v", r)
@@ -207,7 +207,7 @@ func TestHitSpansNameTheBackendThatHit(t *testing.T) {
 }
 
 func TestTraceSkipDropsListedProgSpans(t *testing.T) {
-	opts, dir := traced(t, prog.Options{Chain: newChain(t, &kindRemote{})}, "cache.get.miss,cache.upload")
+	opts, dir := traced(t, client.Options{Chain: newChain(t, &kindRemote{})}, "cache.get.miss,cache.upload")
 	s := start(t, opts)
 	s.get(knownAction)
 	s.put("!<arch>\nuploaded")
@@ -222,7 +222,7 @@ func TestTraceSkipDropsListedProgSpans(t *testing.T) {
 		t.Errorf("spans whose skip keys are not listed should still be recorded, got %v", spans)
 	}
 
-	opts, dir = traced(t, prog.Options{Chain: newChain(t, &kindRemote{})}, "cache.session,cache.get.hit")
+	opts, dir = traced(t, client.Options{Chain: newChain(t, &kindRemote{})}, "cache.session,cache.get.hit")
 	s = start(t, opts)
 	s.get(knownAction)
 	s.close()
@@ -233,7 +233,7 @@ func TestTraceSkipDropsListedProgSpans(t *testing.T) {
 }
 
 func TestTracingFailureKeepsProtocolAndStatsLine(t *testing.T) {
-	opts, _ := traced(t, prog.Options{Chain: newChain(t, &kindRemote{})})
+	opts, _ := traced(t, client.Options{Chain: newChain(t, &kindRemote{})})
 	// A regular file where the session dir should be: spooling must fail.
 	notDir := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(notDir, nil, 0o666); err != nil {
@@ -258,7 +258,7 @@ func TestTracingFailureKeepsProtocolAndStatsLine(t *testing.T) {
 }
 
 func TestWithoutTraceparentNothingIsSpooled(t *testing.T) {
-	opts, dir := traced(t, prog.Options{Chain: newChain(t, &kindRemote{})})
+	opts, dir := traced(t, client.Options{Chain: newChain(t, &kindRemote{})})
 	opts.TraceParent = trace.SpanContext{}
 	s := start(t, opts)
 	s.get(knownAction)
@@ -275,7 +275,7 @@ func TestWithoutTraceparentNothingIsSpooled(t *testing.T) {
 
 func TestPutAndUploadSpansCarryKindSizeAndResult(t *testing.T) {
 	skip := gocache.SetOf(gocache.Index)
-	opts, dir := traced(t, prog.Options{Chain: newChain(t, failingRemote{}), Skip: skip})
+	opts, dir := traced(t, client.Options{Chain: newChain(t, failingRemote{}), Skip: skip})
 	s := start(t, opts)
 	s.put("!<arch>\nfails to upload") // 8 + 15 = 23 bytes
 	s.read()
@@ -325,7 +325,7 @@ func TestPutAndUploadSpansCarryKindSizeAndResult(t *testing.T) {
 }
 
 func TestSkippedPutSpansAreNotLinked(t *testing.T) {
-	opts, dir := traced(t, prog.Options{Chain: newChain(t, &kindRemote{})}, "cache.put")
+	opts, dir := traced(t, client.Options{Chain: newChain(t, &kindRemote{})}, "cache.put")
 	s := start(t, opts)
 	s.put("!<arch>\nobject")
 	s.read()
@@ -342,7 +342,7 @@ func TestSkippedPutSpansAreNotLinked(t *testing.T) {
 
 func TestUploadSpanPerBatchLinksPutSpans(t *testing.T) {
 	refuse := gocache.SetOf(gocache.Index)
-	opts, dir := traced(t, prog.Options{Chain: newChain(t, &kindRemote{refuse: refuse}), Upload: bundler.Options{MaxDelay: time.Hour}})
+	opts, dir := traced(t, client.Options{Chain: newChain(t, &kindRemote{refuse: refuse}), Upload: bundler.Options{MaxDelay: time.Hour}})
 	s := start(t, opts)
 	s.put("!<arch>\none")
 	s.read()
@@ -422,7 +422,7 @@ func (r *gatedRefuser) Put(_ context.Context, items []backend.PutItem) ([]error,
 func TestBatchDroppedWhileQueuedStillRecordsUploadSpan(t *testing.T) {
 	refuse := gocache.SetOf(gocache.Index)
 	remote := &gatedRefuser{refuse: refuse, release: make(chan struct{}), started: make(chan struct{})}
-	opts, dir := traced(t, prog.Options{Chain: newChain(t, remote), Upload: bundler.Options{MaxItems: 1, Concurrency: 1, MaxDelay: time.Hour}})
+	opts, dir := traced(t, client.Options{Chain: newChain(t, remote), Upload: bundler.Options{MaxItems: 1, Concurrency: 1, MaxDelay: time.Hour}})
 	s := start(t, opts)
 	s.put(indexBody) // its upload blocks, then is refused
 	s.read()

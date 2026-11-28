@@ -1,4 +1,4 @@
-package prog
+package client
 
 import (
 	"errors"

@@ -1,38 +1,22 @@
-package main
+package envconf_test
 
 import (
 	"strings"
 	"testing"
 
+	"github.com/yanang007/gocached/internal/envconf"
 	"github.com/yanang007/gocached/protocol/gocache"
 )
 
-// skipKindsFromEnv reads GOCACHED_SKIP_KINDS=value through both configs and
-// checks they agree.
-func skipKindsFromEnv(t *testing.T, value string) (gocache.Set, error) {
+// skipKinds parses GOCACHED_SKIP_KINDS=value as a KindSet.
+func skipKinds(t *testing.T, value string) (gocache.Set, error) {
 	t.Helper()
-	t.Setenv("GOCACHED_DIR", t.TempDir())
-	t.Setenv("GOCACHED_SHARE", "")
 	t.Setenv("GOCACHED_SKIP_KINDS", value)
-	p, perr := progConfigFromEnv()
-	s, serr := serveConfigFromEnv()
-	if (perr == nil) != (serr == nil) {
-		t.Fatalf("SKIP_KINDS=%q: prog error %v, serve error %v", value, perr, serr)
+	var cfg struct {
+		SkipKinds envconf.KindSet `env:"GOCACHED_SKIP_KINDS" envDefault:"index"`
 	}
-	if perr == nil && p.SkipKinds != s.SkipKinds {
-		t.Fatalf("SKIP_KINDS=%q: prog %s, serve %s", value, gocache.Set(p.SkipKinds), gocache.Set(s.SkipKinds))
-	}
-	return gocache.Set(p.SkipKinds), perr
-}
-
-func TestSkipKindsDefaultsToIndex(t *testing.T) {
-	got, err := skipKindsFromEnv(t, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.String() != "index" {
-		t.Errorf("default skip kinds = %s, want index", got)
-	}
+	err := envconf.Parse(&cfg)
+	return gocache.Set(cfg.SkipKinds), err
 }
 
 func TestSkipKindsParsesNames(t *testing.T) {
@@ -44,7 +28,7 @@ func TestSkipKindsParsesNames(t *testing.T) {
 		{"all", "index,archive,testlog,empty,other"},
 		{" all ", "index,archive,testlog,empty,other"},
 	} {
-		got, err := skipKindsFromEnv(t, tc.in)
+		got, err := skipKinds(t, tc.in)
 		if err != nil {
 			t.Errorf("SKIP_KINDS=%q: %v", tc.in, err)
 			continue
@@ -57,7 +41,7 @@ func TestSkipKindsParsesNames(t *testing.T) {
 
 func TestSkipKindsRejectsUnknownNames(t *testing.T) {
 	for _, in := range []string{"indexes", "index,", "none,index", "all,index", "INDEX", " "} {
-		_, err := skipKindsFromEnv(t, in)
+		_, err := skipKinds(t, in)
 		if err == nil {
 			t.Errorf("SKIP_KINDS=%q succeeded, want an error", in)
 			continue

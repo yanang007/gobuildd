@@ -101,6 +101,32 @@ func diffActionIDs(want, got map[string]string) []string {
 	return diff
 }
 
+func TestToolexecPassesFlagLikeToolArgumentsThrough(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"-V=full"},
+		{"--", "-h"},
+		{"-h", "--help", "help", "version", "-o", "x.a", "--", "a.go"},
+	} {
+		cmd := exec.Command(gocachedBin, append([]string{"toolexec", exe}, args...)...)
+		cmd.Env = append(os.Environ(), echoArgsEnv+"=1", "GOCACHED_TRACE=")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("toolexec %q: %v", args, err)
+		}
+		var got []string
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatalf("toolexec %q: tool printed %q: %v", args, out, err)
+		}
+		if strings.Join(got, "\x00") != strings.Join(args, "\x00") || len(got) != len(args) {
+			t.Errorf("toolexec %q: tool got %q", args, got)
+		}
+	}
+}
+
 func TestToolexecKeepsActionIDsAndBinary(t *testing.T) {
 	fixture, err := filepath.Abs(filepath.Join("testdata", "fixture"))
 	if err != nil {

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// startServerLog runs `gocached serve` like startServer, with extra
+// startServerLog runs gocached-server like startServer, with extra
 // environment, and also returns the log lines printed up to and including
 // the "listening on" line.
 func startServerLog(t *testing.T, extraEnv ...string) (url, startupLog string) {

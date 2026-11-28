@@ -41,7 +41,7 @@ Notes:
 - `trace begin` opens the `ci` span, and `trace end --export` closes it and exports the whole session. Both `trace exec` calls run inside it, so they do not export on their own.
 - `trace end --exit-code` gives the `ci` span status error when the build or staticcheck failed.
 - `--go` sets `GOCACHED_SHARE=1`, so both runs use the host `GOCACHE` as their local cache dir. To use a private cache dir instead, set `GOCACHED_DIR` for the whole script.
-- Set `GOCACHED_URL` (and `GOCACHED_TOKEN`) to share the cache across runners through `gocached serve`. The run below had no server, so every hit is local.
+- Set `GOCACHED_URL` (and `GOCACHED_TOKEN`) to share the cache across runners through `gocached-server`. The run below had no server, so every hit is local.
 
 ## A real run
 

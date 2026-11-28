@@ -27,7 +27,7 @@ func TestNodeTagReachesServerMetrics(t *testing.T) {
 }
 
 func TestInvalidNodeTagFailsFast(t *testing.T) {
-	out := runFailing(t, []string{"prog"}, "GOCACHED_DIR="+t.TempDir(), "GOCACHED_NODE_TAG=has space")
+	out := runFailing(t, []string{gocachedBin, "prog"}, "GOCACHED_DIR="+t.TempDir(), "GOCACHED_NODE_TAG=has space")
 	if !strings.Contains(out, "GOCACHED_NODE_TAG") {
 		t.Fatalf("output does not name the variable:\n%s", out)
 	}

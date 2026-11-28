@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -25,25 +26,38 @@ import (
 	"time"
 )
 
-// gocachedBin is the path to the gocached binary built once for all e2e tests.
-var gocachedBin string
+// gocachedBin and serverBin are the paths to the client and server binaries
+// built once for all e2e tests.
+var gocachedBin, serverBin string
+
+// echoArgsEnv, when set, makes the test binary a fake tool that prints its
+// arguments as a JSON array and exits.
+const echoArgsEnv = "GOCACHED_E2E_ECHO_ARGS"
 
 func TestMain(m *testing.M) {
+	if os.Getenv(echoArgsEnv) != "" {
+		json.NewEncoder(os.Stdout).Encode(os.Args[1:])
+		os.Exit(0)
+	}
 	dir, err := os.MkdirTemp("", "gocached-e2e-bin")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	name := "gocached"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	gocachedBin = filepath.Join(dir, name)
-	build := exec.Command("go", "build", "-o", gocachedBin, "github.com/yanang007/gocached")
-	if out, err := build.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "building gocached: %v\n%s", err, out)
-		os.RemoveAll(dir)
-		os.Exit(1)
+	for _, b := range []struct {
+		path *string
+		name string
+	}{{&gocachedBin, "gocached"}, {&serverBin, "gocached-server"}} {
+		*b.path = filepath.Join(dir, b.name)
+		if runtime.GOOS == "windows" {
+			*b.path += ".exe"
+		}
+		build := exec.Command("go", "build", "-o", *b.path, "github.com/yanang007/gocached/cmd/"+b.name)
+		if out, err := build.CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "building %s: %v\n%s", b.name, err, out)
+			os.RemoveAll(dir)
+			os.Exit(1)
+		}
 	}
 	code := m.Run()
 	os.RemoveAll(dir)
@@ -132,27 +146,27 @@ func gocacheDir(t *testing.T) string {
 	return dir
 }
 
-// startServer runs `gocached serve` on a free port backed by a fresh cache
+// startServer runs gocached-server on a free port backed by a fresh cache
 // dir and returns its base URL. The server is killed when the test ends.
 func startServer(t *testing.T) string {
 	t.Helper()
 	return startServerAt(t, gocacheDir(t))
 }
 
-// startServerAt runs `gocached serve` over an existing GOCACHE dir.
+// startServerAt runs gocached-server over an existing GOCACHE dir.
 func startServerAt(t *testing.T, dir string) string {
 	t.Helper()
 	url, _ := runServe(t, dir)
 	return url
 }
 
-// runServe runs `gocached serve` over dir on a free port, without a token
+// runServe runs gocached-server over dir on a free port, without a token
 // unless extraEnv sets one. It returns the base URL and the log lines printed
 // up to and including the "listening on" line. The server is killed when the
 // test ends.
 func runServe(t *testing.T, dir string, extraEnv ...string) (url, startupLog string) {
 	t.Helper()
-	cmd := exec.Command(gocachedBin, "serve")
+	cmd := exec.Command(serverBin)
 	cmd.Env = append(os.Environ(),
 		"GOCACHED_DIR="+dir,
 		"GOCACHED_SHARE=",
@@ -485,10 +499,10 @@ func TestHostGoHitsObjectsUploadedByClient(t *testing.T) {
 }
 
 // runFailing runs gocached with args and env, expecting it to exit with an
-// error within 10s, and returns its combined output.
+// error within 10s, and returns its combined output. args[0] is the binary.
 func runFailing(t *testing.T, args []string, env ...string) string {
 	t.Helper()
-	cmd := exec.Command(gocachedBin, args...)
+	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdin = strings.NewReader("") // prog would otherwise wait on stdin
 	var out []byte
@@ -500,10 +514,10 @@ func runFailing(t *testing.T, args []string, env ...string) string {
 	case <-time.After(10 * time.Second):
 		cmd.Process.Kill()
 		<-done
-		t.Fatalf("gocached %v kept running", args)
+		t.Fatalf("%v kept running", args)
 	}
 	if err == nil {
-		t.Fatalf("gocached %v succeeded, want a startup failure; output:\n%s", args, out)
+		t.Fatalf("%v succeeded, want a startup failure; output:\n%s", args, out)
 	}
 	return string(out)
 }
@@ -514,13 +528,13 @@ func TestInvalidDurationsFailFast(t *testing.T) {
 		env  []string
 		name string
 	}{
-		{[]string{"prog"}, []string{"GOCACHED_DIR=" + t.TempDir(), "GOCACHED_URL=http://127.0.0.1:1", "GOCACHED_TIMEOUT=soon"}, "GOCACHED_TIMEOUT"},
-		{[]string{"prog"}, []string{"GOCACHED_DIR=" + t.TempDir(), "GOCACHED_DRAIN_TIMEOUT=-1s"}, "GOCACHED_DRAIN_TIMEOUT"},
-		{[]string{"serve"}, []string{"GOCACHED_DIR=" + gocacheDir(t), "GOCACHED_ADDR=127.0.0.1:0", "GOCACHED_PUSH_INTERVAL=0"}, "GOCACHED_PUSH_INTERVAL"},
-		{[]string{"prog"}, []string{"GOCACHED_DIR=" + t.TempDir(), "GOCACHED_UPLOAD_BATCH_BYTES=4MiB"}, "GOCACHED_UPLOAD_BATCH_BYTES"},
-		{[]string{"prog"}, []string{"GOCACHED_DIR=" + t.TempDir(), "GOCACHED_UPLOAD_CONCURRENCY=0"}, "GOCACHED_UPLOAD_CONCURRENCY"},
-		{[]string{"prog"}, []string{"GOCACHED_DIR=" + t.TempDir(), "GOCACHED_UPLOAD_BATCH_DELAY=never"}, "GOCACHED_UPLOAD_BATCH_DELAY"},
-		{[]string{"serve"}, []string{"GOCACHED_DIR=" + gocacheDir(t), "GOCACHED_ADDR=127.0.0.1:0", "GOCACHED_UPLOAD_BATCH_ITEMS=-3"}, "GOCACHED_UPLOAD_BATCH_ITEMS"},
+		{[]string{gocachedBin, "prog"}, []string{"GOCACHED_DIR=" + t.TempDir(), "GOCACHED_URL=http://127.0.0.1:1", "GOCACHED_TIMEOUT=soon"}, "GOCACHED_TIMEOUT"},
+		{[]string{gocachedBin, "prog"}, []string{"GOCACHED_DIR=" + t.TempDir(), "GOCACHED_DRAIN_TIMEOUT=-1s"}, "GOCACHED_DRAIN_TIMEOUT"},
+		{[]string{serverBin}, []string{"GOCACHED_DIR=" + gocacheDir(t), "GOCACHED_ADDR=127.0.0.1:0", "GOCACHED_PUSH_INTERVAL=0"}, "GOCACHED_PUSH_INTERVAL"},
+		{[]string{gocachedBin, "prog"}, []string{"GOCACHED_DIR=" + t.TempDir(), "GOCACHED_UPLOAD_BATCH_BYTES=4MiB"}, "GOCACHED_UPLOAD_BATCH_BYTES"},
+		{[]string{gocachedBin, "prog"}, []string{"GOCACHED_DIR=" + t.TempDir(), "GOCACHED_UPLOAD_CONCURRENCY=0"}, "GOCACHED_UPLOAD_CONCURRENCY"},
+		{[]string{gocachedBin, "prog"}, []string{"GOCACHED_DIR=" + t.TempDir(), "GOCACHED_UPLOAD_BATCH_DELAY=never"}, "GOCACHED_UPLOAD_BATCH_DELAY"},
+		{[]string{serverBin}, []string{"GOCACHED_DIR=" + gocacheDir(t), "GOCACHED_ADDR=127.0.0.1:0", "GOCACHED_UPLOAD_BATCH_ITEMS=-3"}, "GOCACHED_UPLOAD_BATCH_ITEMS"},
 	} {
 		if out := runFailing(t, tc.args, tc.env...); !strings.Contains(out, tc.name) {
 			t.Errorf("gocached %v with a bad %s: output does not name it:\n%s", tc.args, tc.name, out)

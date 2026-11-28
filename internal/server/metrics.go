@@ -1,8 +1,9 @@
-// Package metrics wraps the gocached server's cache API with /healthz and
-// optional Prometheus metrics, served on /metrics (pull) and/or pushed to a
-// Pushgateway. Both modes share one dedicated registry; with neither
-// enabled, nothing is collected.
-package metrics
+package server
+
+// This file wraps the cache API with /healthz and optional Prometheus
+// metrics, served on /metrics (pull) and/or pushed to a Pushgateway. Both
+// modes share one dedicated registry; with neither enabled, nothing is
+// collected.
 
 import (
 	"context"
@@ -18,12 +19,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/prometheus/client_golang/prometheus/push"
 
-	"github.com/yanang007/gocached/internal/server"
 	"github.com/yanang007/gocached/internal/wire"
 )
 
-// Config selects which metrics modes are enabled.
-type Config struct {
+// MetricsConfig selects which metrics modes are enabled.
+type MetricsConfig struct {
 	// Pull serves the registry on GET /metrics.
 	Pull bool
 	// Pushgateway, when set, is the Pushgateway base URL to push to.
@@ -34,18 +34,18 @@ type Config struct {
 	Instance string
 }
 
-// DefaultPushInterval is used when Config.PushInterval is zero.
+// DefaultPushInterval is used when MetricsConfig.PushInterval is zero.
 const DefaultPushInterval = 15 * time.Second
 
 // pushTimeout bounds each push so a slow gateway cannot stall shutdown.
 const pushTimeout = 10 * time.Second
 
-func (c Config) enabled() bool { return c.Pull || c.Pushgateway != "" }
+func (c MetricsConfig) enabled() bool { return c.Pull || c.Pushgateway != "" }
 
-// Start returns cache (the /cache/ API handler) wrapped with /healthz and,
+// StartMetrics returns cache (the /cache/ API handler) wrapped with /healthz and,
 // per cfg, instrumentation and /metrics. The returned stop function must be
 // called on shutdown.
-func Start(cfg Config, cache http.Handler) (http.Handler, func()) {
+func StartMetrics(cfg MetricsConfig, cache http.Handler) (http.Handler, func()) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "ok\n")
@@ -71,7 +71,7 @@ func Start(cfg Config, cache http.Handler) (http.Handler, func()) {
 // under job=gocached, instance=cfg.Instance. The returned stop function ends
 // the loop and performs one final push before returning. Push errors are
 // only logged.
-func startPush(cfg Config, reg *prometheus.Registry) func() {
+func startPush(cfg MetricsConfig, reg *prometheus.Registry) func() {
 	interval := cfg.PushInterval
 	if interval <= 0 {
 		interval = DefaultPushInterval
@@ -164,7 +164,7 @@ func (m *collectors) instrument(next http.Handler) http.Handler {
 		start := time.Now()
 		tag := wire.NodeTagOf(r)
 		var items atomic.Int64
-		r = r.WithContext(server.OnItem(r.Context(), func(it server.Item) {
+		r = r.WithContext(OnItem(r.Context(), func(it Item) {
 			items.Add(1)
 			m.requests.WithLabelValues(it.Op, it.Result, string(it.Kind), tag).Inc()
 			if it.Bytes > 0 {

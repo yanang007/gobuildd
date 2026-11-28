@@ -227,7 +227,7 @@ func TestServerRejectsSkippedKindAndClientStopsUploadingIt(t *testing.T) {
 }
 
 func TestInvalidSkipKindsFailFast(t *testing.T) {
-	for _, args := range [][]string{{"prog"}, {"serve"}} {
+	for _, args := range [][]string{{gocachedBin, "prog"}, {serverBin}} {
 		env := []string{"GOCACHED_DIR=" + gocacheDir(t), "GOCACHED_ADDR=127.0.0.1:0", "GOCACHED_SKIP_KINDS=index,bogus"}
 		if out := runFailing(t, args, env...); !strings.Contains(out, "GOCACHED_SKIP_KINDS") || !strings.Contains(out, "bogus") {
 			t.Errorf("gocached %v with a bad kind: output does not name the variable and kind:\n%s", args, out)

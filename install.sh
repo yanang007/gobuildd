@@ -1,9 +1,12 @@
 #!/bin/sh
-# Install the gocached binary from GitHub releases.
+# Install the gocached client (or, with SERVER=1, gocached-server) from
+# GitHub releases.
 #
 #   curl -fsSL https://github.com/yanang007/gocached/releases/latest/download/install.sh | sh
+#   curl -fsSL .../install.sh | SERVER=1 sh
 #
 # Environment:
+#   SERVER       set to 1 to install gocached-server instead of the client
 #   VERSION      release to install, e.g. v1.2.3 or 1.2.3 (default: latest)
 #   INSTALL_DIR  target directory (default: /usr/local/bin)
 #   GITHUB_URL   base URL of the repository or a mirror of its releases
@@ -13,6 +16,11 @@ set -eu
 REPO_URL=${GITHUB_URL:-https://github.com/yanang007/gocached}
 INSTALL_DIR=${INSTALL_DIR:-/usr/local/bin}
 VERSION=${VERSION:-latest}
+case ${SERVER:-} in
+1) bin=gocached-server ;;
+"" | 0) bin=gocached ;;
+*) echo "install.sh: SERVER must be 1 or unset, got $SERVER" >&2; exit 1 ;;
+esac
 
 err() {
 	echo "install.sh: $*" >&2
@@ -75,14 +83,14 @@ else
 fi
 version=${tag#v}
 
-archive="gocached_${version}_${os}_${arch}.tar.gz"
+archive="${bin}_${version}_${os}_${arch}.tar.gz"
 base="$REPO_URL/releases/download/$tag"
 
 tmp=$(mktemp -d 2>/dev/null || mktemp -d -t gocached)
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' INT TERM
 
-echo "install.sh: downloading gocached $tag for $os/$arch"
+echo "install.sh: downloading $bin $tag for $os/$arch"
 download "$base/$archive" "$tmp/$archive"
 download "$base/checksums.txt" "$tmp/checksums.txt"
 
@@ -91,7 +99,7 @@ want=$(awk -v f="$archive" '$2 == f || $2 == "*" f { print $1 }' "$tmp/checksums
 got=$(sha256 "$tmp/$archive")
 [ "$want" = "$got" ] || err "checksum mismatch for $archive: want $want, got $got"
 
-tar -xzf "$tmp/$archive" -C "$tmp" gocached
+tar -xzf "$tmp/$archive" -C "$tmp" "$bin"
 
 sudo=""
 mkdir -p "$INSTALL_DIR" 2>/dev/null || true
@@ -100,8 +108,8 @@ if [ ! -w "$INSTALL_DIR" ]; then
 	sudo=sudo
 fi
 $sudo mkdir -p "$INSTALL_DIR"
-$sudo cp "$tmp/gocached" "$INSTALL_DIR/.gocached.tmp.$$"
-$sudo chmod 0755 "$INSTALL_DIR/.gocached.tmp.$$"
-$sudo mv -f "$INSTALL_DIR/.gocached.tmp.$$" "$INSTALL_DIR/gocached"
+$sudo cp "$tmp/$bin" "$INSTALL_DIR/.$bin.tmp.$$"
+$sudo chmod 0755 "$INSTALL_DIR/.$bin.tmp.$$"
+$sudo mv -f "$INSTALL_DIR/.$bin.tmp.$$" "$INSTALL_DIR/$bin"
 
-echo "install.sh: installed $INSTALL_DIR/gocached ($tag)"
+echo "install.sh: installed $INSTALL_DIR/$bin ($tag)"

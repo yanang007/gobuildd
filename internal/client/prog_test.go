@@ -1,4 +1,4 @@
-package prog_test
+package client_test
 
 import (
 	"bufio"
@@ -20,7 +20,7 @@ import (
 	"github.com/yanang007/gocached/backend/disk"
 	"github.com/yanang007/gocached/chain"
 	"github.com/yanang007/gocached/internal/bundler"
-	"github.com/yanang007/gocached/internal/prog"
+	"github.com/yanang007/gocached/internal/client"
 	"github.com/yanang007/gocached/protocol/gocache"
 )
 
@@ -74,7 +74,7 @@ func (failingRemote) Put(context.Context, []backend.PutItem) ([]error, error) {
 	return nil, errors.New("server unavailable")
 }
 
-// session drives prog.Run over pipes the way go does.
+// session drives client.Run over pipes the way go does.
 type session struct {
 	t      *testing.T
 	in     *io.PipeWriter
@@ -108,13 +108,13 @@ type response struct {
 	DiskPath      string
 }
 
-func start(t *testing.T, opts prog.Options) *session {
+func start(t *testing.T, opts client.Options) *session {
 	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	s := &session{t: t, in: inW, out: json.NewDecoder(bufio.NewReader(outR)), stderr: &syncBuffer{}, done: make(chan error, 1)}
 	go func() {
-		err := prog.Run(context.Background(), inR, outW, s.stderr, opts)
+		err := client.Run(context.Background(), inR, outW, s.stderr, opts)
 		outW.Close()
 		s.done <- err
 	}()
@@ -216,7 +216,7 @@ func chainIn(t *testing.T, dir string, remote backend.Backend) *chain.Chain {
 
 func TestPutRespondsBeforeUploadFinishes(t *testing.T) {
 	remote := &blockingRemote{release: make(chan struct{}), started: make(chan struct{}, 1)}
-	s := start(t, prog.Options{Chain: newChain(t, remote)})
+	s := start(t, client.Options{Chain: newChain(t, remote)})
 
 	id := s.put("object")
 	if r := s.read(); r.ID != id || r.Err != "" || r.DiskPath == "" {
@@ -246,7 +246,7 @@ func TestDrainTimeoutDropsPendingUploads(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 	})
-	s := start(t, prog.Options{Chain: chainIn(t, dir, remote), DrainTimeout: 200 * time.Millisecond})
+	s := start(t, client.Options{Chain: chainIn(t, dir, remote), DrainTimeout: 200 * time.Millisecond})
 
 	s.put("one")
 	s.put("two")
@@ -267,7 +267,7 @@ func TestDrainTimeoutDropsPendingUploads(t *testing.T) {
 }
 
 func TestFailedUploadIsCountedAndPutSucceeds(t *testing.T) {
-	s := start(t, prog.Options{Chain: newChain(t, failingRemote{})})
+	s := start(t, client.Options{Chain: newChain(t, failingRemote{})})
 	id := s.put("object")
 	if r := s.read(); r.ID != id || r.Err != "" || r.DiskPath == "" {
 		t.Fatalf("put should succeed when its upload fails, got %+v", r)
@@ -324,7 +324,7 @@ const indexBody = "go index v2\n\x00\x00\x00\x00"
 func TestSkippedKindIsStoredLocallyButNotUploaded(t *testing.T) {
 	remote := &kindRemote{}
 	skip := gocache.SetOf(gocache.Index)
-	s := start(t, prog.Options{Chain: newChain(t, remote), Skip: skip})
+	s := start(t, client.Options{Chain: newChain(t, remote), Skip: skip})
 
 	id := s.put(indexBody)
 	if r := s.read(); r.ID != id || r.Err != "" || r.DiskPath == "" {
@@ -353,7 +353,7 @@ func TestSkippedKindIsStoredLocallyButNotUploaded(t *testing.T) {
 func TestRejectedKindIsNotUploadedAgain(t *testing.T) {
 	refuse := gocache.SetOf(gocache.Index)
 	remote := &kindRemote{refuse: refuse}
-	s := start(t, prog.Options{Chain: newChain(t, remote)}) // client skips nothing
+	s := start(t, client.Options{Chain: newChain(t, remote)}) // client skips nothing
 
 	s.put(indexBody)
 	s.read()
@@ -383,7 +383,7 @@ func TestWithoutRemoteNothingIsSkipped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := start(t, prog.Options{Chain: chain.New(local), Skip: skip})
+	s := start(t, client.Options{Chain: chain.New(local), Skip: skip})
 	s.put(indexBody)
 	s.read()
 	if stats := s.close(); stats["skip"] != "0" || stats[uploadKinds] != "-" {
@@ -393,7 +393,7 @@ func TestWithoutRemoteNothingIsSkipped(t *testing.T) {
 
 func TestManySmallPutsUploadInFewBatches(t *testing.T) {
 	remote := &kindRemote{}
-	s := start(t, prog.Options{Chain: newChain(t, remote), Upload: bundler.Options{MaxItems: 50, MaxDelay: time.Hour}})
+	s := start(t, client.Options{Chain: newChain(t, remote), Upload: bundler.Options{MaxItems: 50, MaxDelay: time.Hour}})
 	for i := range 120 {
 		s.put(fmt.Sprint("object ", i))
 		s.read()
@@ -412,7 +412,7 @@ func TestManySmallPutsUploadInFewBatches(t *testing.T) {
 const uploadKinds = "upload_kinds(skipped/uploaded)"
 
 func TestFailedUploadsCountInNeitherKindColumn(t *testing.T) {
-	s := start(t, prog.Options{Chain: newChain(t, failingRemote{})})
+	s := start(t, client.Options{Chain: newChain(t, failingRemote{})})
 	s.put("!<arch>\nfails to upload")
 	s.read()
 	if stats := s.close(); stats[uploadKinds] != "-" || stats["upload_fail"] != "1" {
@@ -423,7 +423,7 @@ func TestFailedUploadsCountInNeitherKindColumn(t *testing.T) {
 func TestRejectionsWithinOneBatchAreAllSkips(t *testing.T) {
 	refuse := gocache.SetOf(gocache.Index)
 	remote := &kindRemote{refuse: refuse}
-	s := start(t, prog.Options{Chain: newChain(t, remote), Upload: bundler.Options{MaxDelay: time.Hour}})
+	s := start(t, client.Options{Chain: newChain(t, remote), Upload: bundler.Options{MaxDelay: time.Hour}})
 	s.put(indexBody)
 	s.read()
 	s.put(indexBody + "x")
