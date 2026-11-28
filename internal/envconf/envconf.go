@@ -38,6 +38,13 @@ type BatchLimits struct {
 	BatchBytes Count `env:"GOBUILDD_UPLOAD_BATCH_BYTES"`
 }
 
+// SkipKindsEnv is the environment shared by the client and the server that
+// names the entry kinds a role skips; it defaults to index. Each role's
+// Config documents what skipping means for it.
+type SkipKindsEnv struct {
+	SkipKinds KindSet `env:"GOBUILDD_SKIP_KINDS" envDefault:"index"`
+}
+
 // Parse fills cfg from the environment. An unset or empty variable keeps
 // the field's envDefault or preset value. A value that fails to parse is an
 // error naming the variable.
@@ -73,6 +80,7 @@ func envName(t reflect.Type, name string) string {
 // "500ms") or a plain number of seconds ("1.5").
 type Duration time.Duration
 
+// UnmarshalText parses text as a positive Duration.
 func (d *Duration) UnmarshalText(text []byte) error {
 	v := string(text)
 	p, err := time.ParseDuration(v)
@@ -94,6 +102,7 @@ func (d *Duration) UnmarshalText(text []byte) error {
 // counts are plain integers (4194304, not 4MiB), like strconv parses them.
 type Count int64
 
+// UnmarshalText parses text as a positive Count.
 func (c *Count) UnmarshalText(text []byte) error {
 	v := string(text)
 	n, err := strconv.ParseInt(v, 10, 64)
@@ -112,6 +121,7 @@ func (c *Count) UnmarshalText(text []byte) error {
 // combines with names.
 type KindSet gocache.Set
 
+// UnmarshalText parses text as a KindSet.
 func (s *KindSet) UnmarshalText(text []byte) error {
 	v := string(text)
 	switch strings.TrimSpace(v) {
@@ -146,6 +156,7 @@ func kindNames() string {
 // Flag is a switch that is on only when set to "1".
 type Flag bool
 
+// UnmarshalText sets f to whether text is "1".
 func (f *Flag) UnmarshalText(text []byte) error {
 	*f = string(text) == "1"
 	return nil

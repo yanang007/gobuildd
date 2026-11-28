@@ -53,6 +53,6 @@ func main() {
 		Stdout:  os.Stdout,
 		Stderr:  os.Stderr,
 	}
-	app.Default = func([]string) int { return app.Fail(server.Main()) }
+	app.Default = func() int { return app.Fail(server.Main()) }
 	os.Exit(app.Run(os.Args[1:]))
 }

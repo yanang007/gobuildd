@@ -1,5 +1,7 @@
 // Package remote is a backend that talks to a gobuildd server over HTTP.
 // The wire format is defined in internal/wire.
+//
+// The API is unstable: it may change in any release.
 package remote
 
 import (

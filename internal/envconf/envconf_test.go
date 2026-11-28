@@ -12,11 +12,19 @@ import (
 func skipKinds(t *testing.T, value string) (gocache.Set, error) {
 	t.Helper()
 	t.Setenv("GOBUILDD_SKIP_KINDS", value)
-	var cfg struct {
-		SkipKinds envconf.KindSet `env:"GOBUILDD_SKIP_KINDS" envDefault:"index"`
-	}
+	var cfg struct{ envconf.SkipKindsEnv }
 	err := envconf.Parse(&cfg)
 	return gocache.Set(cfg.SkipKinds), err
+}
+
+func TestSkipKindsDefaultsToIndex(t *testing.T) {
+	got, err := skipKinds(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != "index" {
+		t.Errorf("unset SKIP_KINDS = %s, want index", got)
+	}
 }
 
 func TestSkipKindsParsesNames(t *testing.T) {

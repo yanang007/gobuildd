@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking (Go API):** the Go toolchain protocols are public packages under `protocol/`, documented as unstable: `protocol/cacheprog`, `protocol/toolexec` (`Event` and argument parsing), `protocol/gocache` (the GOCACHE disk format and entry kinds as `gocache.Kind`) and `protocol/gocache/fsx`. `backend/gocache` is now `backend/disk`, and `backend` uses `gocache.Kind`, so other modules can implement a backend. The commands behave as before.
-- **Breaking:** the server is its own binary, `gobuildd-server`, which serves when run with no command; the old `serve` command is gone. `gobuildd` keeps `prog`, `toolexec` and `trace`, and no longer links the server or Prometheus. Both binaries have `help` and `version`. Releases ship one archive per binary (`gobuildd_<version>_<os>_<arch>`, `gobuildd-server_<version>_<os>_<arch>`), the image `ghcr.io/yanang007/gobuildd-server` holds only the server (entrypoint `gobuildd-server`, no `serve` argument), and `install.sh` installs the client unless `SERVER=1`. The binaries are built from `cmd/gobuildd` and `cmd/gobuildd-server`; there is no `package main` at the module root.
+- **Breaking:** the server is its own binary, `gobuildd-server`, which serves when run with no command: `gocached serve` becomes `gobuildd-server` with no subcommand, and `gobuildd-server serve` is a usage error. `gobuildd` keeps `prog`, `toolexec` and `trace`, and no longer links the server or Prometheus. Both binaries have `help` and `version`. Releases ship one archive per binary (`gobuildd_<version>_<os>_<arch>`, `gobuildd-server_<version>_<os>_<arch>`), the image `ghcr.io/yanang007/gobuildd-server` holds only the server (entrypoint `gobuildd-server`, no `serve` argument), and `install.sh` installs the client unless `SERVER=1`. The binaries are built from `cmd/gobuildd` and `cmd/gobuildd-server`; there is no `package main` at the module root.
 - **Breaking:** the project is renamed to **GoBuild.d - Go Build Distributed**, `gobuildd` in every identifier. The repository and module are `github.com/yanang007/gobuildd`. Old names are not read as fallbacks: rename every variable in CI configs, dashboards and alerts. Trace and span IDs derived from `--key` and `GOBUILDD_TRACE_KEY` change, because the derivation hashes a domain string that contains the project name; this matters only when one trace mixes old and new binaries.
 
   | Kind | Old | New |
@@ -33,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | Private cache dir | `<user cache dir>/gocached` | `<user cache dir>/gobuildd` |
   | Trace session base dir | `<temp dir>/gocached-trace` | `<temp dir>/gobuildd-trace` |
   | Trace file of `trace exec --go` without an exporter | `gocached-trace.jsonl` | `gobuildd-trace.jsonl` |
-  | Log and error prefixes | `gocached: `, `gocached prog`, `gocached toolexec: `, `gocached trace: `, `gocached upload: ` | `gobuildd: `, `gobuildd prog`, `gobuildd toolexec: `, `gobuildd trace: `, `gobuildd upload: ` |
+  | Log and error prefixes | `gocached: `, `gocached prog`, `gocached toolexec: `, `gocached trace: `, `gocached upload: ` | `gobuildd: `, `gobuildd prog`, `gobuildd toolexec: `, `gobuildd trace: `, `gobuildd upload: `; server log lines use `gobuildd-server: ` |
 
 ## [0.6.2] - 2026-11-21
 

@@ -16,7 +16,8 @@ type Config struct {
 	MetricsPull  envconf.Flag     `env:"GOBUILDD_METRICS_PULL"`
 	Pushgateway  string           `env:"GOBUILDD_PUSHGATEWAY"`
 	PushInterval envconf.Duration `env:"GOBUILDD_PUSH_INTERVAL"`
-	SkipKinds    envconf.KindSet  `env:"GOBUILDD_SKIP_KINDS" envDefault:"index"` // refused on put
+	// SkipKinds lists the kinds refused on put.
+	envconf.SkipKindsEnv
 	envconf.BatchLimits
 }
 

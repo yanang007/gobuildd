@@ -22,9 +22,15 @@ func (r *recorder) run(args []string) int {
 	return r.code
 }
 
+// def is a default Run that records the call and returns code.
+func (r *recorder) def() int {
+	r.called = true
+	return r.code
+}
+
 // app returns an app named tool with the given commands, writing to the
 // returned buffers.
-func app(def func([]string) int, cmds ...cli.Command) (*cli.App, *bytes.Buffer, *bytes.Buffer) {
+func app(def func() int, cmds ...cli.Command) (*cli.App, *bytes.Buffer, *bytes.Buffer) {
 	var stdout, stderr bytes.Buffer
 	return &cli.App{
 		Name:     "tool",
@@ -93,12 +99,12 @@ func TestVersionPrintsNameAndVersion(t *testing.T) {
 
 func TestDefaultRunsWithoutACommand(t *testing.T) {
 	r := &recorder{code: 3}
-	a, _, _ := app(r.run)
+	a, _, _ := app(r.def)
 	if code := a.Run(nil); code != 3 || !r.called {
 		t.Fatalf("exit %d, called %v; want 3, true", code, r.called)
 	}
 	r = &recorder{}
-	a, _, stderr := app(r.run)
+	a, _, stderr := app(r.def)
 	if code := a.Run([]string{"serve"}); code != 2 || r.called {
 		t.Errorf("unknown command with a default: exit %d, ran default %v; want 2, false", code, r.called)
 	}

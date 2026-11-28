@@ -93,7 +93,7 @@ func logf(r *http.Request, format string, args ...any) {
 	if tag := wire.NodeTagOf(r); tag != "" {
 		msg += " (node_tag=" + tag + ")"
 	}
-	log.Print("gobuildd: " + msg)
+	log.Print("gobuildd-server: " + msg)
 }
 
 type itemHookKey struct{}

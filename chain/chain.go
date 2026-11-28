@@ -11,6 +11,8 @@
 //
 // Index 0 is always a local GOCACHE-format directory, because go needs a disk
 // path for every hit and every put.
+//
+// The API is unstable: it may change in any release.
 package chain
 
 import (
