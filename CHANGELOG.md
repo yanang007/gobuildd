@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-29
+
 ### Added
 
 - `GOBUILDD_SKIP_COMMANDS` skips the remote backend for the whole session when the parent process command line matches a rule, so a plain `go list` no longer sends remote gets for index entries that no other machine can use. The default is `!^go list .*-(export|compiled)(=true)?( |$),^go list( |$)`: it skips a plain `go list` but not `go list -export` or `go list -compiled`, which compile packages. `none` disables it. Local disk stays active either way. See `docs/adr/0009-skip-remote-by-parent-command.md`.
@@ -143,6 +145,7 @@ Configuration changes break compatibility with v0.1.0.
 
 - Initial release: `gocached prog` GOCACHEPROG client and `gocached serve` HTTP cache server.
 
+[0.8.0]: https://github.com/yanang007/gobuildd/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/yanang007/gobuildd/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/yanang007/gobuildd/compare/v0.6.1...v0.6.2
 [0.6.0]: https://github.com/yanang007/gobuildd/compare/v0.5.0...v0.6.0
