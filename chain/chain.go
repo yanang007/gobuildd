@@ -40,6 +40,9 @@ func New(local *disk.Cache, rest ...backend.Backend) *Chain {
 // Len reports the number of backends, including the local one.
 func (c *Chain) Len() int { return len(c.backends) }
 
+// Local returns the local disk backend, which is always backends[0].
+func (c *Chain) Local() *disk.Cache { return c.local }
+
 // Hit is the result of Get for one action ID.
 type Hit struct {
 	Err    error          // backend.ErrMiss when no backend hits

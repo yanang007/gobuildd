@@ -52,6 +52,12 @@
 //	GOBUILDD_SKIP_KINDS     comma-separated entry kinds (index, archive, testlog,
 //	                        empty, other), or none or all; stored locally but
 //	                        not uploaded (default: index)
+//	GOBUILDD_SKIP_COMMANDS  comma-separated RE2 regexes matched against the
+//	                        parent process command line; a match bypasses the
+//	                        remote backend (local disk still active). "!" prefix
+//	                        is a negative rule (un-skip); first match wins.
+//	                        "none" disables. Default skips plain "go list" but
+//	                        passes through "go list -export" / "-compiled".
 //	GOBUILDD_URL            gobuildd server base URL; unset means local disk only
 //	GOBUILDD_TOKEN          shared token sent as "Authorization: Bearer <token>"
 //	GOBUILDD_NODE_TAG       name of this node, sent as Gobuildd-Node-Tag and

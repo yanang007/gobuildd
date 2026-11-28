@@ -33,6 +33,7 @@ const (
 	kindAttrKey     = "gobuildd.kind"
 	sizeAttrKey     = "gobuildd.size"
 	uploadAttrKey   = "gobuildd.upload"
+	localOnlyAttr   = "gobuildd.local_only" // get and put: the session has no remote
 	batchSizeAttr   = "gobuildd.batch_size"
 	uploadedAttr    = "gobuildd.uploaded" // upload: objects stored
 	skippedAttr     = "gobuildd.skipped"  // upload: objects whose kind was refused
@@ -64,6 +65,30 @@ func newTracer(cfg tracing.Config, parent trace.SpanContext) *tracer {
 	}
 	sess := cfg.NewSpan(parent, spanSession.name)
 	return &tracer{cfg: cfg, session: sess, ctx: tracing.Context(sess, parent.TraceFlags())}
+}
+
+// addEvent appends an event to the session span. A nil tracer is a no-op.
+func (t *tracer) addEvent(name string, attrs ...tracing.Attr) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.session.Events = append(t.session.Events, tracing.Event{
+		Time:  time.Now(),
+		Name:  name,
+		Attrs: attrs,
+	})
+}
+
+// setAttr adds an attribute to the session span. A nil tracer is a no-op.
+func (t *tracer) setAttr(a tracing.Attr) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.session.Attrs = append(t.session.Attrs, a)
 }
 
 // now returns the current time, or the zero time when t is nil, so callers
