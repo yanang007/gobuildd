@@ -92,6 +92,7 @@ gobuildd: get=812 hit_local=3 hit_remote=790 miss=19 put=19 upload_ok=12 upload_
 | `GOBUILDD_DRAIN_TIMEOUT` | `60s`                       | go 命令结束时，等待未完成上传的时间。 |
 | `GOBUILDD_QUIET`         | 未设置                      | 设为 `1` 时不输出统计行。 |
 | `GOBUILDD_SKIP_KINDS`    | `index`                     | 只保存在本地、不上传的条目类型（见[缓存条目类型](#缓存条目类型)）。 |
+| `GOBUILDD_SKIP_COMMANDS` | 见下文                      | 逗号分隔的 RE2 正则，与父进程命令行匹配。命中时绕过远端后端（本地磁盘照常工作）。`!` 前缀为负向规则；第一条命中的规则决定结果。`none` 关闭。默认值 `!^go list .*-(export\|compiled)(=true)?( \|$),^go list( \|$)`：跳过普通 `go list`，但放行 `go list -export` 和 `-compiled`。详见 [ADR 0009](docs/adr/0009-skip-remote-by-parent-command.md)。 |
 | `GOBUILDD_UPLOAD_BATCH_ITEMS`  | `256`      | 一次上传请求最多包含的对象数。 |
 | `GOBUILDD_UPLOAD_BATCH_BYTES`  | `4194304`  | 一次上传请求最多包含的内容字节数（4 MiB）。 |
 | `GOBUILDD_UPLOAD_SMALL_MAX`    | `1048576`  | 不小于此字节数（1 MiB）的对象单独上传，不参与批量。 |
@@ -357,6 +358,8 @@ span 名为 `<tool> <package>`，例如 `compile example.com/p`；go 没有给�
 
 `cache upload` span 对其批次中的每个对象，都有一个指向该对象 `cache put` span 的 span link，因此后端可以显示一个请求携带了哪些 put。排队期间类型被服务端拒绝的对象不会发送，但仍计入该批次，算作 skipped；只含这类对象的批次也有 span，只是没有发出请求。跳过 `cache.put` 时它没有 link。每个上传失败的对象是一个 `upload failed` span event，带有其 `gobuildd.action_id`、`gobuildd.kind`、`gobuildd.size` 和 `exception.message`。
 
+session 没有远端后端时（`GOBUILDD_URL` 未设置，或命中了 `GOBUILDD_SKIP_COMMANDS` 规则），每个 `cache get` 和 `cache put` span 还会带有 `gobuildd.local_only`（bool，值为 `true`）。它是单独的标记：`gobuildd.cache.result` 和 `gobuildd.upload` 的含义不变。
+
 除 `gocacheprog` 和 `cache upload` 外，每个 span 都带有 `gobuildd.action_id`，即 go 用作 compile `-buildid` 第一段的 20 字符形式，因此一次未命中与随后的 compile 拥有相同的值。`GOBUILDD_TRACE_SKIP` 接受逗号分隔的跳过键列表，列出的不记录，例如 `GOBUILDD_TRACE_SKIP=cache.get.hit,cache.upload`；默认全部记录。go 不会缓存 prog 的 stderr，因此追踪失败只会在那里打印警告：prog 对 go 的应答和统计行都不会改变。
 
 ## 缓存条目类型
@@ -374,6 +377,25 @@ gobuildd 根据上传对象的开头字节识别它是什么：
 `GOBUILDD_SKIP_KINDS` 取逗号分隔的类型列表、`none` 或 `all`，在两端含义相同：客户端只在本地保存这些类型，服务端拒绝它们。默认值 `index` 让包索引不进入服务端：上传它们占用带宽，其他机器却用不上。它们在本地照常命中。服务端设为 `all` 时停止接受所有上传，但 get 照常提供。类型名无效时，`gobuildd` 启动即报错退出。
 
 只有上传会被分类：get 只带 action ID，查询的统计方式不变。详见 `docs/adr/0004-entry-kinds-recognized-on-put-index-skipped-by-default.md` 和 `docs/research/go-cache-entry-kinds.md`。
+
+### 按父进程命令跳过远端
+
+`GOBUILDD_SKIP_COMMANDS` 解决 index 问题的另一半：get。普通 `go list` 查询的 index 条目其他机器用不上，但 kind 跳过拦不住这些查询，因为 get 只带 action ID。prog 在 session 启动时读取父进程的命令行并与规则匹配。命中时，该 session 的 get 和 put 都绕过远端后端；本地磁盘照常工作，所以同一台机器上反复执行 `go list` 仍然命中本地。
+
+规则是逗号分隔的 RE2 正则，匹配对象是父进程命令拼成的一行：可执行文件的基本名，后跟其参数，用单个空格连接。Windows 上基本名会转为小写并去掉末尾的 `.exe`，所以为 `go` 写的规则也能匹配 `GO.EXE`。以 `!` 开头的规则是负向规则：命中但不跳过。第一条命中的规则决定结果，全部不命中则照常使用远端。`none` 关闭该功能；正则无效时 `gobuildd` 启动即报错退出，并指出出错的规则。
+
+默认值为 `!^go list .*-(export|compiled)(=true)?( |$),^go list( |$)`。它跳过普通 `go list`（其条目不会在其他机器命中），但不跳过 `go list -export` 和 `go list -compiled`：这两种会真正编译包，产出其他机器可用的 archive 条目。`go/packages` 会显式传入 `-export=false` 和 `-compiled=false`，所以 gopls 和 staticcheck 的纯元数据加载仍走跳过路径。
+
+限制：
+
+- Linux、Windows、macOS 以外的平台读不到父进程，因此不会跳过任何命令。这些平台上设置 `GOCACHEPROG=` 即可完全关闭缓存程序。
+- 读取父进程失败（进程已退出或权限不足）时静默降级为不跳过。开启 tracing 时，session span 会记录一条 `parentproc failed` 事件。
+- 默认规则不匹配 `go -C dir list`，因为 `-C` 位于子命令之前。需要时请自行添加规则。
+- 正则中不能写字面逗号（用 `\x2c` 代替），也不支持 `{}` 量词；以 `!` 开头的可执行文件名无法表达。
+- 默认的排除规则覆盖 `-export`、`-export=true` 以及 `-compiled` 的同样写法，不覆盖 Go bool flag 的 `=1` 和 `=t` 写法。
+- 参数本身含空格时，拼接后的行会产生歧义。
+
+命中时，`gocacheprog` session span 上会设置 `gobuildd.skip_command`，值为命中规则的原文。详见 `docs/adr/0009-skip-remote-by-parent-command.md`。
 
 推送使用替换语义，grouping key 为 `job="gobuildd"`、`instance="<hostname>"`。抓取 Pushgateway 时请设置 `honor_labels: true`，以保留这些标签：
 
