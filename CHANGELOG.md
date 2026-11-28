@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-28
+
 ### Changed
 
 - **Breaking (Go API):** the Go toolchain protocols are public packages under `protocol/`, documented as unstable: `protocol/cacheprog`, `protocol/toolexec` (`Event` and argument parsing), `protocol/gocache` (the GOCACHE disk format and entry kinds as `gocache.Kind`) and `protocol/gocache/fsx`. `backend/gocache` is now `backend/disk`, and `backend` uses `gocache.Kind`, so other modules can implement a backend. The commands behave as before.
@@ -137,11 +139,12 @@ Configuration changes break compatibility with v0.1.0.
 
 - Initial release: `gocached prog` GOCACHEPROG client and `gocached serve` HTTP cache server.
 
-[0.6.2]: https://github.com/yanang007/gocached/compare/v0.6.1...v0.6.2
-[0.6.0]: https://github.com/yanang007/gocached/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/yanang007/gocached/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/yanang007/gocached/compare/v0.3.1...v0.4.0
-[0.3.1]: https://github.com/yanang007/gocached/compare/v0.3.0...v0.3.1
-[0.3.0]: https://github.com/yanang007/gocached/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/yanang007/gocached/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/yanang007/gocached/releases/tag/v0.1.0
+[0.7.0]: https://github.com/yanang007/gobuildd/compare/v0.6.2...v0.7.0
+[0.6.2]: https://github.com/yanang007/gobuildd/compare/v0.6.1...v0.6.2
+[0.6.0]: https://github.com/yanang007/gobuildd/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/yanang007/gobuildd/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/yanang007/gobuildd/compare/v0.3.1...v0.4.0
+[0.3.1]: https://github.com/yanang007/gobuildd/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/yanang007/gobuildd/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/yanang007/gobuildd/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/yanang007/gobuildd/releases/tag/v0.1.0
