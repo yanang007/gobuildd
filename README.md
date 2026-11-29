@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-GoBuild.d (`gobuildd`) speeds up Go builds in CI. The `d` stands for distributed: build work is shared across machines, today through a remote build cache, with remote compilation planned next.
+The `d` in GoBuild.d (`gobuildd`) stands for distributed. CI runners share a Go build cache, and when a package needs more memory than a runner has, it can send that compile step to a larger machine. [Remote compile guide](docs/en/remote-compile.md)
 
 A self-hosted Go build cache for intranet CI. Two binaries, released together with the same version:
 
@@ -215,13 +215,13 @@ go build std
 | `GOBUILDD_SHARE`         | unset (`1` in the Docker image)            | Set to `1` for shared mode (see above). |
 | `GOBUILDD_DIR`           | `<user cache dir>/gobuildd`, or `go env GOCACHE` in shared mode (`/cache` in the Docker image) | Cache directory. |
 | `GOBUILDD_ADDR`          | `:8080`                                    | Listen address. |
-| `GOBUILDD_TOKEN`         | unset                                      | If set, `/cache/*` requires `Authorization: Bearer <token>`. If unset, the server logs a warning and accepts anonymous reads and writes. |
+| `GOBUILDD_TOKEN`         | unset                                      | If set, `/cache/*` and enabled `/exec/*` endpoints require `Authorization: Bearer <token>`. Otherwise both accept anonymous requests. |
 | `GOBUILDD_METRICS_PULL`  | unset                                      | Set to `1` to serve Prometheus metrics on `/metrics`. |
 | `GOBUILDD_PUSHGATEWAY`   | unset                                      | Pushgateway URL. If set, metrics are pushed periodically and once more on shutdown. |
 | `GOBUILDD_PUSH_INTERVAL` | `15s`                                      | Push period. |
 | `GOBUILDD_SKIP_KINDS`    | `index`                                    | Entry kinds refused on upload (see [Entry kinds](#entry-kinds)). Gets are not affected. |
 | `GOBUILDD_UPLOAD_BATCH_ITEMS` | `256`                                 | Most objects the server accepts in one upload request; more is refused with `413`. Same variable and default as the client. |
-| `GOBUILDD_EXECUTOR` | off | Set to `1` to enable remote compilation, or pass `-executor`. |
+| `GOBUILDD_EXECUTOR` | off | Set to `1` to enable remote compilation, or pass `-executor`. [Capacity, demand rules and toolchains](docs/en/remote-compile.md#configure-the-executor) |
 | `GOBUILDD_EXEC_DIR` | `<cache dir>/executor` | Private scratch directory for this executor. Startup removes interrupted actions and partial uploads. |
 | `GOBUILDD_EXEC_CAS_BYTES` | `4294967296` | Scratch CAS capacity in bytes (4 GiB), including pending uploads and compiled outputs. The executor evicts the least recently used blobs. |
 | `GOBUILDD_EXEC_GOROOTS` | unset | Additional absolute GOROOT glob patterns separated by the OS path-list separator. The first matching compiler version wins. Discovery searches configured roots, mise, `~/sdk/go*`, GOTOOLCHAIN modules, `/usr/local/go` and the server's build GOROOT in order. |
@@ -247,13 +247,13 @@ The server does not terminate TLS. Put it behind a reverse proxy if traffic need
 | `gobuildd_request_duration_seconds` | One per HTTP request; `op` |
 | `gobuildd_batch_size`               | Objects per HTTP request; `op`. A request refused before its first object counts as 0. |
 
-Every metric also has a `node_tag` label: the client's `GOBUILDD_NODE_TAG`, empty when the client sets none, and `invalid` when the header is malformed. Each distinct tag adds its own series, so pick tags with a bounded set of values, such as runner groups or repositories, not per-job IDs.
+Every cache metric also has a `node_tag` label: the client's `GOBUILDD_NODE_TAG`, empty when the client sets none, and `invalid` when the header is malformed. Each distinct tag adds its own series, so pick tags with a bounded set of values, such as runner groups or repositories, not per-job IDs. [Executor metrics](docs/en/remote-compile.md#executor-metrics)
 
 When neither pull nor push is enabled, no metrics are collected.
 
 ## Toolexec wrapper
 
-`gobuildd toolexec` is a [`-toolexec`](https://pkg.go.dev/cmd/go#hdr-Build_flags) wrapper that build tracing builds on. It runs every tool go starts (compile, link, ...) with the same arguments, environment, input, output and exit code, and forwards each tool's `-V=full` version line unchanged, so builds with and without it compute the same action IDs and share one cache. gobuildd never sets `GOFLAGS` for you, except with `gobuildd trace exec --go` (see [Build tracing](#build-tracing)):
+`gobuildd toolexec` is a [`-toolexec`](https://pkg.go.dev/cmd/go#hdr-Build_flags) wrapper for build tracing and remote compilation. By default it runs each tool locally. It forwards each tool's `-V=full` version line unchanged so builds with and without the wrapper share one cache. gobuildd never sets `GOFLAGS` for you, except with `gobuildd trace exec --go` (see [Build tracing](#build-tracing)):
 
 ```sh
 export GOFLAGS="'-toolexec=gobuildd toolexec'"
@@ -265,7 +265,7 @@ go splits `GOFLAGS` into flags at spaces unless a flag is quoted, so the whole `
 
 **Windows limitation.** With any `-toolexec` wrapper, go stops passing long tool arguments in `@` response files ([golang/go#70046](https://github.com/golang/go/issues/70046)). A package whose compile command line exceeds Windows' 32 KiB limit then fails with `The filename or extension is too long`. That needs a package with many files under a long path, such as a large generated SDK package (about 130 files) in a module cache path of over 100 characters. Keep `GOMODCACHE` and the checkout path short. Each tool run also costs about 55 ms more. See `docs/research/toolexec-windows.md`.
 
-Without `GOBUILDD_TRACE` it only runs the tool and reads nothing else.
+To dispatch selected compiles, start `gobuildd-server -executor`, set `GOBUILDD_EXEC_URL` (defaults to `GOBUILDD_URL`) and `GOBUILDD_DISPATCH_PACKAGES` on the client, and pass both `-trimpath` and `-toolexec` to Go. The guide covers test packages, resource limits, installing toolchains in Docker, and reading fallback counts. [Remote compile guide](docs/en/remote-compile.md)
 
 ## Build tracing
 

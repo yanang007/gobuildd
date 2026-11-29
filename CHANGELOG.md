@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- CI runners can offload selected Go package compiles to a single `gobuildd-server -executor`. The executor matches installed toolchains and admits compiles according to package resource demand. Tool spans, cache-client stats and Prometheus metrics show which compiles ran remotely or fell back to the runner. [Remote compile guide](docs/en/remote-compile.md)
+
 ### Changed
 
 - **Breaking Go API change.** The public cache packages have new import paths under `github.com/yanang007/gobuildd`. Update these imports and use `cache.Backend` for the cache backend interface.
