@@ -24,6 +24,52 @@ jobs:
       - run: go vet ./...
       - run: go build ./cmd/gobuildd ./cmd/gobuildd-server
       - run: go test -count=1 ./...
+        env:
+          GOBUILDD_E2E_RECORD_DIR: ${{ matrix.go == 'stable' && format('{0}/recordings/actions', runner.temp) || '' }}
       - name: vet procx fallback (freebsd)
         shell: bash
         run: GOOS=freebsd go vet ./internal/procx/...
+      - name: Identify recording host and toolchain
+        if: matrix.go == 'stable'
+        id: recording
+        shell: bash
+        run: |
+          echo "os=$(go env GOOS)" >> "$GITHUB_OUTPUT"
+          go env GOVERSION | tr -d '\r' | sed 's/^go//' > "$RUNNER_TEMP/recordings/go-version"
+      - uses: actions/upload-artifact@v4
+        if: matrix.go == 'stable'
+        with:
+          name: recordings-${{ steps.recording.outputs.os }}
+          path: ${{ runner.temp }}/recordings
+          if-no-files-found: error
+          retention-days: 1
+
+  replay:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, first: darwin, second: windows }
+          - { os: windows-latest, first: darwin, second: linux }
+          - { os: macos-latest, first: linux, second: windows }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: recordings-${{ matrix.first }}
+          path: recordings/${{ matrix.first }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: recordings-${{ matrix.second }}
+          path: recordings/${{ matrix.second }}
+      - name: Check both recording hosts used the same Go release
+        shell: bash
+        run: diff -u recordings/${{ matrix.first }}/go-version recordings/${{ matrix.second }}/go-version
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: recordings/${{ matrix.first }}/go-version
+      - run: go test -count=1 -v ./e2e -run '^TestReplayRecordings$'
+        env:
+          GOBUILDD_E2E_REPLAY_ROOT: ${{ github.workspace }}/recordings

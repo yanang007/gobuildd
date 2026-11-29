@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"go/scanner"
 	"go/token"
+	goversion "go/version"
 	"io"
 	"maps"
 	"os"
@@ -68,10 +69,9 @@ func (p *prepared) add(name string, b blob) error {
 
 var lineFilename = regexp.MustCompile(`^(.*?):[0-9]+(:[0-9]+)?$`)
 
-// The compiler applies its host's slash normalization after -trimpath, even
-// to names in line directives. Cover and cgo can emit Windows paths there.
-// Give those names exact rewrites so a Unix compiler produces identical bytes.
-func (p *prepared) addSource(name, file string, rules []toolexec.TrimpathRule, directives map[string]string) error {
+// Preserve the recording compiler's interpretation of //line filenames in
+// both export data and debug information. The source bytes stay unchanged.
+func (p *prepared) addSource(name, file string, rules []toolexec.TrimpathRule) error {
 	b := blob{file: file}
 	r, err := b.open()
 	if err != nil {
@@ -87,22 +87,25 @@ func (p *prepared) addSource(name, file string, rules []toolexec.TrimpathRule, d
 		return err
 	}
 	p.action.Inputs[name], p.blobs[d] = d, b
-	if !bytes.ContainsRune(data, '\\') || (!bytes.Contains(data, []byte("//line ")) && !bytes.Contains(data, []byte("/*line "))) {
+	if !bytes.Contains(data, []byte("//line ")) && !bytes.Contains(data, []byte("/*line ")) {
 		return nil
 	}
 	var lex scanner.Scanner
-	lex.Init(token.NewFileSet().AddFile(file, -1, len(data)), data, nil, scanner.ScanComments)
+	positions := token.NewFileSet().AddFile(file, -1, len(data))
+	lex.Init(positions, data, nil, scanner.ScanComments)
+	resolve := goversion.Compare(executor.GoVersion(p.action.Platform[executor.Version]), "go1.27") >= 0
+	directives := map[string]string{}
 	for {
-		_, tok, literal := lex.Scan()
+		pos, tok, literal := lex.Scan()
 		if tok == token.EOF {
-			return nil
+			break
 		}
 		if tok != token.COMMENT {
 			continue
 		}
 		var directive string
 		switch {
-		case strings.HasPrefix(literal, "//line "):
+		case strings.HasPrefix(literal, "//line ") && positions.PositionFor(pos, false).Column == 1:
 			directive = literal[len("//line "):]
 		case strings.HasPrefix(literal, "/*line "):
 			directive = strings.TrimSuffix(literal[len("/*line "):], "*/")
@@ -110,19 +113,33 @@ func (p *prepared) addSource(name, file string, rules []toolexec.TrimpathRule, d
 			continue
 		}
 		m := lineFilename.FindStringSubmatch(directive)
-		if m == nil || !strings.ContainsRune(m[1], '\\') {
+		if m == nil || m[1] == "" {
 			continue
 		}
-		path := m[1]
-		logical, ok := sourcePath(path, rules)
+		raw := m[1]
+		original := raw
+		if !resolve && !strings.ContainsRune(raw, '\\') {
+			continue
+		}
+		if resolve {
+			original = executor.LineFilename(file, raw)
+		}
+		logical, ok := sourcePath(original, rules)
 		if !ok {
-			logical = filepath.ToSlash(path)
+			logical = filepath.ToSlash(original)
 		}
-		if strings.Contains(path, ";") || strings.Contains(logical, "=>") || strings.ContainsAny(logical, ";\\") {
-			return fmt.Errorf("unrepresentable line directive %q", path)
+		if strings.Contains(raw, ";") || strings.Contains(logical, "=>") || strings.ContainsAny(logical, ";\\") {
+			return fmt.Errorf("unrepresentable line directive %q", raw)
 		}
-		directives[path] = logical
+		directives[raw] = logical
 	}
+	if len(directives) > 0 {
+		if p.action.LineDirectives == nil {
+			p.action.LineDirectives = map[string]map[string]string{}
+		}
+		p.action.LineDirectives[name] = directives
+	}
+	return nil
 }
 
 func (p *prepared) config(flag, local, staged string) error {
@@ -215,7 +232,6 @@ func prepare(ctx context.Context, ev toolexec.Event, env []string) (*prepared, e
 		return nil, err
 	}
 	var rewrites []string
-	directives := map[string]string{}
 	var trim *toolexec.CompileArg
 	for i := range inv.Args {
 		arg := &inv.Args[i]
@@ -259,7 +275,7 @@ func prepare(ctx context.Context, ev toolexec.Event, env []string) (*prepared, e
 			if strings.ContainsAny(name, ";") || strings.Contains(logical, "=>") || strings.Contains(logical, ";") {
 				return nil, fmt.Errorf("unrepresentable trimpath")
 			}
-			if err := p.addSource(name, abs, inv.Trimpath, directives); err != nil {
+			if err := p.addSource(name, arg.Value, inv.Trimpath); err != nil {
 				return nil, err
 			}
 			rewrites = append(rewrites, "${INPUT_ROOT}/"+name+"=>"+logical)
@@ -269,12 +285,6 @@ func prepare(ctx context.Context, ev toolexec.Event, env []string) (*prepared, e
 			}
 			arg.Value = name
 		}
-	}
-	// More specific literal filenames must precede any directory prefix.
-	paths := slices.Sorted(maps.Keys(directives))
-	slices.Reverse(paths)
-	for _, path := range paths {
-		rewrites = append(rewrites, path+"=>"+directives[path])
 	}
 	// Keep the original rules for other //line directives.
 	trim.Value = strings.Join(rewrites, ";") + ";" + trim.Value

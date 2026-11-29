@@ -116,9 +116,17 @@ func TestDispatchCompileShapes(t *testing.T) {
 	run := func(t *testing.T, args []string, selection string, want map[string][]string, localDecision string, env ...string) {
 		t.Helper()
 		records := t.TempDir()
-		debugDir := os.Getenv("GOBUILDD_EXEC_DEBUG_RECORD")
+		// Only the compile-shape wrappers should write to the CI artifact.
+		debugDir := os.Getenv("GOBUILDD_E2E_RECORD_DIR")
+		if debugDir == "" {
+			debugDir = os.Getenv("GOBUILDD_EXEC_DEBUG_RECORD")
+		}
 		if debugDir == "" {
 			debugDir = t.TempDir()
+		}
+		before, err := recordedActions(debugDir)
+		if err != nil {
+			t.Fatal(err)
 		}
 		traceEnv, finish := dispatchTrace(t)
 		env = append(env, traceEnv...)
@@ -152,7 +160,14 @@ func TestDispatchCompileShapes(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Native separators exercise Windows line directives in cross-host replay.
-		variant := fmt.Sprintf("package big\n//line %s:1\nfunc FixtureRun() string { return %q }\n", filepath.Join(dir, "generated", "variant.go"), t.Name())
+		variant := fmt.Sprintf(`package big
+//line %s:1
+func FixtureRun() string { return %q }
+//line generated/relative.go:2
+func RelativeLine() int { return 2 }
+//line /generated/../../other.go:3
+func RootedLine() int { return 3 }
+`, filepath.Join(dir, "generated", "variant.go"), t.Name())
 		err = os.WriteFile(filepath.Join(dir, "variant.go"), []byte(variant), 0600)
 		if err != nil {
 			t.Fatal(err)
@@ -172,6 +187,7 @@ func TestDispatchCompileShapes(t *testing.T) {
 			t.Fatalf("no fixture compiles recorded (%v)", err)
 		}
 		seen := map[string]bool{}
+		dispatched := 0
 		for _, path := range local {
 			var sample compileSample
 			readJSON(t, path, &sample)
@@ -202,10 +218,17 @@ func TestDispatchCompileShapes(t *testing.T) {
 				}
 			}
 			seen[sample.Package] = true
+			dispatched++
 		}
 		for pkg := range want {
 			if !seen[pkg] {
 				t.Errorf("no successful remote compile of %q", pkg)
+			}
+		}
+		if os.Getenv("GOBUILDD_E2E_RECORD_DIR") != "" && dispatched > 0 {
+			after, err := recordedActions(debugDir)
+			if err != nil || len(after)-len(before) != dispatched {
+				t.Errorf("expected %d new recordings in %s, got %d (%v)", dispatched, debugDir, len(after)-len(before), err)
 			}
 		}
 	}
