@@ -1,0 +1,108 @@
+// Package executor describes one content-addressed remote tool invocation.
+package executor
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"strings"
+)
+
+// Digest identifies the SHA-256 and byte length of one blob.
+type Digest struct {
+	Hash string `json:"hash"`
+	Size int64  `json:"sizeBytes"`
+}
+
+// Copy hashes the exact bytes copied to w.
+func Copy(w io.Writer, r io.Reader) (Digest, error) {
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(w, h), r)
+	return Digest{hex.EncodeToString(h.Sum(nil)), n}, err
+}
+
+func (d Digest) Valid() bool {
+	if len(d.Hash) != 2*sha256.Size || d.Size < 0 || strings.ToLower(d.Hash) != d.Hash {
+		return false
+	}
+	_, err := hex.DecodeString(d.Hash)
+	return err == nil
+}
+
+// Verify copies a blob and checks its declared length and digest.
+func (d Digest) Verify(w io.Writer, r io.Reader) error {
+	if !d.Valid() {
+		return fmt.Errorf("invalid digest")
+	}
+	limited := &io.LimitedReader{R: r, N: d.Size}
+	got, err := Copy(w, limited)
+	if err != nil {
+		return err
+	}
+	var trailing [1]byte
+	if _, err := io.ReadFull(r, trailing[:]); got != d || err != io.EOF {
+		return fmt.Errorf("blob does not match digest %s", d.Hash)
+	}
+	return nil
+}
+
+type Command struct {
+	Arguments   []string          `json:"arguments"`
+	Environment map[string]string `json:"environment"`
+}
+
+// Action declares a compiler command and its complete input and output manifest.
+type Action struct {
+	Command  Command           `json:"command"`
+	Platform map[string]string `json:"platform"`
+	Inputs   map[string]Digest `json:"inputs"`
+	Outputs  []string          `json:"outputs"`
+}
+
+const (
+	Tool    = "gobuildd.tool"
+	Version = "gobuildd.version"
+	Target  = "gobuildd.target"
+)
+
+// Result carries tool diagnostics and content addresses for completed outputs.
+type Result struct {
+	Status   string            `json:"status"`
+	Fallback bool              `json:"fallback"`
+	Message  string            `json:"message,omitempty"`
+	ExitCode int               `json:"exitCode"`
+	Stdout   []byte            `json:"stdout,omitempty"`
+	Stderr   []byte            `json:"stderr,omitempty"`
+	Outputs  map[string]Digest `json:"outputs,omitempty"`
+	Missing  []Digest          `json:"missing,omitempty"`
+}
+
+const (
+	OK                 = "ok"
+	CompileError       = "compile_error"
+	MissingInputs      = "missing_inputs"
+	NoToolchain        = "no_toolchain"
+	ExecFailed         = "exec_failed"
+	InternalError      = "internal_error"
+	MaxDiagnosticBytes = 1 << 20
+	MaxMessageBytes    = 16 << 20
+)
+
+// Executor runs actions whose input blobs are already available.
+type Executor interface {
+	Execute(context.Context, Action) (Result, error)
+}
+
+type ExecuteRequest struct {
+	Action Action `json:"action"`
+}
+
+type FindMissingRequest struct {
+	Digests []Digest `json:"digests"`
+}
+
+type FindMissingResponse struct {
+	Missing []Digest `json:"missing"`
+}

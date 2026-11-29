@@ -30,14 +30,14 @@ func tracingOn() bool { return os.Getenv(traceEnv) != "" }
 
 // RunToolexec runs one tool for go's -toolexec with the process's stdio and
 // returns its exit code. args are the tool and its arguments, untouched.
-// Without GOBUILDD_TRACE it reads no other config and only runs the tool
-// (ADR 0006).
+// With tracing and dispatch disabled the wrapper takes its direct tool path.
 func RunToolexec(args []string) int {
 	opts := toolexec.Options{
-		Trace:  tracingOn(),
-		Stdin:  os.Stdin,
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
+		Trace:            tracingOn(),
+		DispatchPackages: os.Getenv("GOBUILDD_DISPATCH_PACKAGES"),
+		Stdin:            os.Stdin,
+		Stdout:           os.Stdout,
+		Stderr:           os.Stderr,
 	}
 	if opts.Trace {
 		env := os.Environ()

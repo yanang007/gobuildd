@@ -2,6 +2,7 @@
 // GOCACHE-format directory. It runs the server when given no command.
 //
 //	gobuildd-server          serve the cache
+//	gobuildd-server -executor  also serve remote compile actions
 //	gobuildd-server version  print the version
 //	gobuildd-server help     list the commands
 //
@@ -22,7 +23,10 @@
 //	GOBUILDD_UPLOAD_BATCH_BYTES  most content bytes per upload batch (default:
 //	                        4194304); a batch of one object may exceed it
 //	GOBUILDD_ADDR           listen address (default: :8080)
-//	GOBUILDD_TOKEN          if set, /cache/* requires "Authorization: Bearer <token>"
+//	GOBUILDD_EXECUTOR       set to 1 to enable the executor, as with -executor
+//	GOBUILDD_EXEC_GOROOTS   list of installed GOROOTs (OS path-list separator)
+//	GOBUILDD_EXEC_DIR       scratch CAS and action directory (default <cache>/executor)
+//	GOBUILDD_TOKEN          if set, /cache/* and /exec/* require "Authorization: Bearer <token>"
 //	GOBUILDD_METRICS_PULL   set to 1 to serve Prometheus metrics on /metrics
 //	GOBUILDD_PUSHGATEWAY    Pushgateway URL; set to push metrics periodically
 //	GOBUILDD_PUSH_INTERVAL  push period (default: 15s)
@@ -36,6 +40,7 @@
 package main
 
 import (
+	"flag"
 	"os"
 
 	"github.com/yanang007/gobuildd/internal/cli"
@@ -53,6 +58,8 @@ func main() {
 		Stdout:  os.Stdout,
 		Stderr:  os.Stderr,
 	}
-	app.Default = func() int { return app.Fail(server.Main()) }
+	var executor bool
+	app.Flags = func(fs *flag.FlagSet) { fs.BoolVar(&executor, "executor", false, "serve the compiler executor") }
+	app.Default = func() int { return app.Fail(server.Main(executor)) }
 	os.Exit(app.Run(os.Args[1:]))
 }

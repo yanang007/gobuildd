@@ -13,6 +13,9 @@ type Config struct {
 	envconf.CacheDirEnv
 	Addr         string           `env:"GOBUILDD_ADDR" envDefault:":8080"`
 	Token        string           `env:"GOBUILDD_TOKEN"` // empty means no authentication
+	Executor     envconf.Flag     `env:"GOBUILDD_EXECUTOR"`
+	ExecGOROOTs  string           `env:"GOBUILDD_EXEC_GOROOTS"`
+	ExecDir      string           `env:"GOBUILDD_EXEC_DIR"`
 	MetricsPull  envconf.Flag     `env:"GOBUILDD_METRICS_PULL"`
 	Pushgateway  string           `env:"GOBUILDD_PUSHGATEWAY"`
 	PushInterval envconf.Duration `env:"GOBUILDD_PUSH_INTERVAL"`

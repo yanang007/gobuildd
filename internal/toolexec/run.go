@@ -1,10 +1,10 @@
 // Package toolexec implements `gobuildd toolexec`, a transparent -toolexec
-// wrapper (ADR 0006). It parses each tool invocation into a
-// protocol/toolexec Event, calls read-only hooks before and after the tool,
-// and runs the tool unchanged.
+// wrapper. It runs tools locally by default, dispatches selected compiles
+// (ADR 0010), and calls read-only tracing hooks around the invocation.
 package toolexec
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,7 +12,9 @@ import (
 	"os/exec"
 	"time"
 
+	"github.com/yanang007/gobuildd/internal/dispatch"
 	"github.com/yanang007/gobuildd/internal/envx"
+	"github.com/yanang007/gobuildd/internal/rules"
 	"github.com/yanang007/gobuildd/internal/rusage"
 	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
@@ -40,9 +42,10 @@ type Result struct {
 
 // Options configures Run.
 type Options struct {
-	// Trace turns on parsing and hooks. Off, Run only runs the tool.
-	Trace bool
-	Hooks []Hook
+	// Trace enables tool observation. DispatchPackages selects remote compiles.
+	Trace            bool
+	DispatchPackages string
+	Hooks            []Hook
 
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
@@ -67,7 +70,7 @@ func Run(args []string, opts Options) int {
 	if env == nil {
 		env = os.Environ()
 	}
-	if !opts.Trace {
+	if !opts.Trace && opts.DispatchPackages == "" {
 		_, err := runTool(args, env, opts)
 		return exitCode(err, opts.Stderr)
 	}
@@ -76,18 +79,39 @@ func Run(args []string, opts Options) int {
 		callHook(opts.Warn, "before", func() error { return h.Before(copyEvent(ev)) })
 	}
 	res := Result{Start: time.Now()}
-	usage, err := runTool(args, env, opts)
-	res.End = time.Now()
-	res.ExitCode = exitCode(err, opts.Stderr)
-	res.Usage = usage
-	var exitErr *exec.ExitError
-	if err != nil && !errors.As(err, &exitErr) {
-		res.Err = err
+	code, remote := tryDispatch(ev, env, opts)
+	if remote {
+		res.ExitCode = code
+	} else {
+		usage, err := runTool(args, env, opts)
+		res.Usage = usage
+		res.ExitCode = exitCode(err, opts.Stderr)
+		var exitErr *exec.ExitError
+		if err != nil && !errors.As(err, &exitErr) {
+			res.Err = err
+		}
 	}
+	res.End = time.Now()
 	for _, h := range opts.Hooks {
 		callHook(opts.Warn, "after", func() error { return h.After(copyEvent(ev), res) })
 	}
 	return res.ExitCode
+}
+
+func tryDispatch(ev Event, env []string, opts Options) (int, bool) {
+	if opts.DispatchPackages == "" || ev.Tool != "compile" || ev.VersionProbe || ev.ImportPath == "" {
+		return 0, false
+	}
+	set, err := rules.Parse(opts.DispatchPackages)
+	if err != nil {
+		return 0, false
+	}
+	i := set.FirstMatch(toolexec.MatchImportPath(ev.ImportPath))
+	if i < 0 || set[i].Negative {
+		return 0, false
+	}
+	code, err := dispatch.Try(context.Background(), ev, env, opts.Stdout, opts.Stderr)
+	return code, err == nil
 }
 
 func runTool(args, env []string, opts Options) (rusage.Usage, error) {

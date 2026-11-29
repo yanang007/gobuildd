@@ -7,17 +7,21 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/cache/disk"
+	"github.com/yanang007/gobuildd/internal/native"
+	"github.com/yanang007/gobuildd/internal/wire"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 // Main reads Config from the environment and serves the cache until
 // SIGINT or SIGTERM.
-func Main() error {
+func Main(enableExecutor bool) error {
 	cfg, err := ConfigFromEnv()
 	if err != nil {
 		return err
@@ -30,6 +34,25 @@ func Main() error {
 	if err != nil {
 		return err
 	}
+	handler := New(chain.New(cache), WithToken(cfg.Token), WithSkipKinds(gocache.Set(cfg.SkipKinds)), WithBatchLimits(int(cfg.BatchItems), int64(cfg.BatchBytes)))
+	if enableExecutor || bool(cfg.Executor) {
+		scratch := cfg.ExecDir
+		if scratch == "" {
+			scratch = filepath.Join(cache.Dir(), "executor")
+		}
+		roots := filepath.SplitList(cfg.ExecGOROOTs)
+		if len(roots) == 0 {
+			roots = []string{runtime.GOROOT()}
+		}
+		execHandler, err := native.New(cache.Dir(), scratch, roots)
+		if err != nil {
+			return err
+		}
+		mux := http.NewServeMux()
+		mux.Handle("/exec/", wire.RequireToken(cfg.Token, execHandler))
+		mux.Handle("/", handler)
+		handler = mux
+	}
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return err
@@ -38,8 +61,7 @@ func Main() error {
 		log.Printf("gobuildd-server: WARNING: GOBUILDD_TOKEN is not set; /cache/* accepts unauthenticated reads and writes")
 	}
 	log.Printf("gobuildd-server: serving %s, refusing kinds %s, listening on http://%s", cache.Dir(), gocache.Set(cfg.SkipKinds), ln.Addr())
-	return serveWithMetrics(ln, m, New(chain.New(cache), WithToken(cfg.Token), WithSkipKinds(gocache.Set(cfg.SkipKinds)),
-		WithBatchLimits(int(cfg.BatchItems), int64(cfg.BatchBytes))))
+	return serveWithMetrics(ln, m, handler)
 }
 
 // serveWithMetrics serves cache on ln wrapped with /healthz and metrics per
