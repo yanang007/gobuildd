@@ -14,6 +14,7 @@ import (
 
 	"github.com/yanang007/gobuildd/internal/dispatch"
 	"github.com/yanang007/gobuildd/internal/envx"
+	"github.com/yanang007/gobuildd/internal/procx"
 	"github.com/yanang007/gobuildd/internal/rules"
 	"github.com/yanang007/gobuildd/internal/rusage"
 	"github.com/yanang007/gobuildd/protocol/toolexec"
@@ -110,7 +111,12 @@ func tryDispatch(ev Event, env []string, opts Options) (int, bool) {
 	if i < 0 || set[i].Negative {
 		return 0, false
 	}
-	code, err := dispatch.Try(context.Background(), ev, env, opts.Stdout, opts.Stderr)
+	ctx, stop := procx.ParentContext(context.Background())
+	defer stop()
+	code, err := dispatch.Try(ctx, ev, env, opts.Stdout, opts.Stderr)
+	if ctx.Err() != nil {
+		return 1, true
+	}
 	return code, err == nil
 }
 

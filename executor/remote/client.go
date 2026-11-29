@@ -73,7 +73,11 @@ func (c *Client) post(ctx context.Context, path string, in, out any) error {
 
 func (c *Client) Execute(ctx context.Context, a executor.Action) (executor.Result, error) {
 	var res executor.Result
-	err := c.post(ctx, "/exec/execute", executor.ExecuteRequest{Action: a}, &res)
+	req := executor.ExecuteRequest{Action: a}
+	if deadline, ok := ctx.Deadline(); ok {
+		req.Deadline = &deadline
+	}
+	err := c.post(ctx, "/exec/execute", req, &res)
 	return res, err
 }
 

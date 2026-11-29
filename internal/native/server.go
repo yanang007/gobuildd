@@ -22,13 +22,40 @@ import (
 )
 
 type server struct {
+	admission *admission
 	host      *gocache.Dir
 	scratch   string
 	compilers map[string]string // exact -V=full -> trusted native executable
 }
 
+type options struct{ capacity, defaultDemand, demandRules string }
+type Option func(*options)
+
+// WithAdmission configures capacity and demand with comma-separated name=units
+// assignments. Rules are a JSON array of {match,demand} objects in priority order.
+func WithAdmission(capacity, defaultDemand, demandRules string) Option {
+	return func(o *options) { o.capacity, o.defaultDemand, o.demandRules = capacity, defaultDemand, demandRules }
+}
+
+// Handler serves executor requests and exposes their current resource usage.
+type Handler struct {
+	http.Handler
+	admission *admission
+}
+
+// Resources returns a consistent snapshot of all admission dimensions.
+func (h *Handler) Resources() ResourceSnapshot { return h.admission.snapshot() }
+
 // New opens the host cache, scratch CAS and configured compiler registry.
-func New(host, scratch string, roots []string) (http.Handler, error) {
+func New(host, scratch string, roots []string, opts ...Option) (*Handler, error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	admission, err := newAdmission(o.capacity, o.defaultDemand, o.demandRules)
+	if err != nil {
+		return nil, err
+	}
 	cache, err := gocache.Open(host)
 	if err != nil {
 		return nil, err
@@ -46,7 +73,7 @@ func New(host, scratch string, roots []string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &server{host: cache, scratch: scratch, compilers: make(map[string]string)}
+	s := &server{admission: admission, host: cache, scratch: scratch, compilers: make(map[string]string)}
 	for _, root := range roots {
 		if !filepath.IsAbs(root) {
 			return nil, fmt.Errorf("executor GOROOT must be absolute: %q", root)
@@ -70,7 +97,7 @@ func New(host, scratch string, roots []string) (http.Handler, error) {
 	mux.HandleFunc("GET /exec/blobs/{hash}/{size}", s.blob)
 	mux.HandleFunc("PUT /exec/blobs/{hash}/{size}", s.blob)
 	mux.HandleFunc("POST /exec/execute", s.execute)
-	return mux, nil
+	return &Handler{mux, admission}, nil
 }
 
 func probe(ctx context.Context, binary string, env []string) (string, error) {
@@ -210,7 +237,13 @@ func (s *server) execute(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	res := s.run(r.Context(), req.Action)
+	ctx := r.Context()
+	if req.Deadline != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, *req.Deadline)
+		defer cancel()
+	}
+	res := s.run(ctx, req.Action)
 	if res.Fallback {
 		log.Printf("executor: %s: %s (node_tag=%s)", res.Status, res.Message, wire.NodeTagOf(r))
 	}

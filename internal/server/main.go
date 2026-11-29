@@ -44,7 +44,7 @@ func Main(enableExecutor bool) error {
 		if len(roots) == 0 {
 			roots = []string{runtime.GOROOT()}
 		}
-		execHandler, err := native.New(cache.Dir(), scratch, roots)
+		execHandler, err := native.New(cache.Dir(), scratch, roots, native.WithAdmission(cfg.ExecCapacity, cfg.ExecDefaultDemand, cfg.ExecDemandRules))
 		if err != nil {
 			return err
 		}
