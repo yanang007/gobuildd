@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gobuildd/backend"
-	"github.com/yanang007/gobuildd/backend/disk"
-	"github.com/yanang007/gobuildd/backend/remote"
-	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
+	"github.com/yanang007/gobuildd/cache/remote"
 	"github.com/yanang007/gobuildd/internal/backendtest"
 	"github.com/yanang007/gobuildd/internal/server"
 	"github.com/yanang007/gobuildd/protocol/gocache"
@@ -30,27 +30,27 @@ func actionID(seed string) []byte {
 	return h[:]
 }
 
-func object(body string) backend.Object {
+func object(body string) cache.Object {
 	sum := sha256.Sum256([]byte(body))
-	return backend.Object{OutputID: sum[:], Size: int64(len(body))}
+	return cache.Object{OutputID: sum[:], Size: int64(len(body))}
 }
 
 // newPair starts a server over a fresh cache dir and returns a remote client
 // for it plus the server-side cache.
 func newPair(t *testing.T) (*remote.Remote, *disk.Cache) {
 	t.Helper()
-	cache, err := disk.New(t.TempDir())
+	local, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(server.New(chain.New(cache)))
+	srv := httptest.NewServer(server.New(chain.New(local)))
 	t.Cleanup(srv.Close)
-	return remote.New(srv.URL, srv.Client()), cache
+	return remote.New(srv.URL, srv.Client()), local
 }
 
 func TestRemoteGetUnknownIsMiss(t *testing.T) {
 	r, _ := newPair(t)
-	if _, _, err := backendtest.Get(context.Background(), r, actionID("unknown")); !errors.Is(err, backend.ErrMiss) {
+	if _, _, err := backendtest.Get(context.Background(), r, actionID("unknown")); !errors.Is(err, cache.ErrMiss) {
 		t.Fatalf("want ErrMiss, got %v", err)
 	}
 }
@@ -80,23 +80,23 @@ func TestRemotePutThenGetRoundTrips(t *testing.T) {
 }
 
 func TestRemotePutLandsInServerGocache(t *testing.T) {
-	r, cache := newPair(t)
+	r, local := newPair(t)
 	id := actionID("server-disk")
 	if err := backendtest.Put(context.Background(), r, id, object("on the server"), "on the server"); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if _, b, err := backendtest.GetString(context.Background(), cache, id); err != nil || b != "on the server" {
+	if _, b, err := backendtest.GetString(context.Background(), local, id); err != nil || b != "on the server" {
 		t.Fatalf("server content = %q, %v", b, err)
 	}
 }
 
 func TestServerRejectsPutWithMismatchedSHA256AndLeavesNoResidue(t *testing.T) {
 	dir := t.TempDir()
-	cache, err := disk.New(dir)
+	local, err := disk.New(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(server.New(chain.New(cache)))
+	srv := httptest.NewServer(server.New(chain.New(local)))
 	defer srv.Close()
 	r := remote.New(srv.URL, srv.Client())
 
@@ -116,14 +116,14 @@ func TestServerRejectsPutWithMismatchedSHA256AndLeavesNoResidue(t *testing.T) {
 	if len(files) != 0 {
 		t.Fatalf("rejected PUT left files on the server: %v", files)
 	}
-	if _, _, err := backendtest.Get(context.Background(), r, actionID("tampered")); !errors.Is(err, backend.ErrMiss) {
+	if _, _, err := backendtest.Get(context.Background(), r, actionID("tampered")); !errors.Is(err, cache.ErrMiss) {
 		t.Fatalf("rejected object should be a miss, got %v", err)
 	}
 }
 
 func TestServerRejectsMalformedActionID(t *testing.T) {
-	cache, _ := disk.New(t.TempDir())
-	srv := httptest.NewServer(server.New(chain.New(cache)))
+	local, _ := disk.New(t.TempDir())
+	srv := httptest.NewServer(server.New(chain.New(local)))
 	defer srv.Close()
 
 	resp, err := srv.Client().Post(srv.URL+"/cache/batch-get", "application/json", strings.NewReader(`["not-hex"]`))
@@ -157,12 +157,12 @@ func pattern(n int) []byte {
 }
 
 func TestMixedBatchRoundTripsInOneRequestEach(t *testing.T) {
-	cache, err := disk.New(t.TempDir())
+	local, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	var requests atomic.Int64
-	h := server.New(chain.New(cache), server.WithSkipKinds(gocache.SetOf(gocache.Index)), server.WithBatchLimits(16, 8<<20))
+	h := server.New(chain.New(local), server.WithSkipKinds(gocache.SetOf(gocache.Index)), server.WithBatchLimits(16, 8<<20))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		h.ServeHTTP(w, r)
@@ -175,21 +175,21 @@ func TestMixedBatchRoundTripsInOneRequestEach(t *testing.T) {
 	// whose content cannot be opened, among small ones.
 	bodies := []string{"small one", "", string(pattern(3 << 20)), "go index v2\n\x00\x00\x00\x00 an index", "small two"}
 	ids := make([][]byte, len(bodies)+1)
-	items := make([]backend.PutItem, len(bodies)+1)
+	items := make([]cache.PutItem, len(bodies)+1)
 	for i, b := range bodies {
 		ids[i] = actionID(fmt.Sprint("mixed", i))
 		items[i] = backendtest.Item(ids[i], object(b), b)
 	}
 	last := len(bodies)
 	ids[last] = actionID("unopenable")
-	items[last] = backend.PutItem{ActionID: ids[last], Object: object("x"),
+	items[last] = cache.PutItem{ActionID: ids[last], Object: object("x"),
 		Open: func() (io.ReadCloser, error) { return nil, errors.New("gone") }}
 
 	errs, err := r.Put(ctx, items)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rej *backend.RejectedError
+	var rej *cache.RejectedError
 	if errs[0] != nil || errs[1] != nil || errs[2] != nil || errs[4] != nil {
 		t.Fatalf("per-item errors = %v", errs)
 	}
@@ -206,7 +206,7 @@ func TestMixedBatchRoundTripsInOneRequestEach(t *testing.T) {
 	}
 	for i, want := range bodies {
 		if i == 3 {
-			if !errors.Is(res[i].Err, backend.ErrMiss) {
+			if !errors.Is(res[i].Err, cache.ErrMiss) {
 				t.Fatalf("skipped item should miss, got %v", res[i].Err)
 			}
 			continue
@@ -220,7 +220,7 @@ func TestMixedBatchRoundTripsInOneRequestEach(t *testing.T) {
 			t.Fatalf("item %d: %d bytes, %v; want %d", i, len(got), err, len(want))
 		}
 	}
-	if !errors.Is(res[last].Err, backend.ErrMiss) {
+	if !errors.Is(res[last].Err, cache.ErrMiss) {
 		t.Fatalf("unsent item should miss, got %v", res[last].Err)
 	}
 	if n := requests.Load(); n != 2 {
@@ -253,17 +253,17 @@ func TestBatchGetBodiesMustBeReadInOrder(t *testing.T) {
 }
 
 func TestServerLimitsBatchSize(t *testing.T) {
-	cache, _ := disk.New(t.TempDir())
-	srv := httptest.NewServer(server.New(chain.New(cache), server.WithBatchLimits(2, 10)))
+	local, _ := disk.New(t.TempDir())
+	srv := httptest.NewServer(server.New(chain.New(local), server.WithBatchLimits(2, 10)))
 	t.Cleanup(srv.Close)
 	r := remote.New(srv.URL, srv.Client())
 	ctx := context.Background()
-	item := func(s string) backend.PutItem { return backendtest.Item(actionID(s), object(s), s) }
+	item := func(s string) cache.PutItem { return backendtest.Item(actionID(s), object(s), s) }
 
-	if _, err := r.Put(ctx, []backend.PutItem{item("a"), item("b"), item("c")}); err == nil || !strings.Contains(err.Error(), "413") {
+	if _, err := r.Put(ctx, []cache.PutItem{item("a"), item("b"), item("c")}); err == nil || !strings.Contains(err.Error(), "413") {
 		t.Fatalf("3 items over a limit of 2: want 413, got %v", err)
 	}
-	if _, err := r.Put(ctx, []backend.PutItem{item("123456"), item("abcdef")}); err == nil || !strings.Contains(err.Error(), "413") {
+	if _, err := r.Put(ctx, []cache.PutItem{item("123456"), item("abcdef")}); err == nil || !strings.Contains(err.Error(), "413") {
 		t.Fatalf("12 bytes over a limit of 10: want 413, got %v", err)
 	}
 	if err := backendtest.Put(ctx, r, actionID("big"), object("a single big item"), "a single big item"); err != nil {

@@ -16,8 +16,8 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/yanang007/gobuildd/backend"
-	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/internal/bundler"
 	"github.com/yanang007/gobuildd/internal/procx"
 	"github.com/yanang007/gobuildd/internal/tracing"
@@ -236,7 +236,7 @@ func (s *session) Put(ctx context.Context, actionID, outputID []byte, size int64
 	s.stats.put.Add(1)
 	start := s.tr.now()
 	putSpan := s.tr.newPutSpanID()
-	obj := backend.Object{OutputID: outputID, Size: size}
+	obj := cache.Object{OutputID: outputID, Size: size}
 	head := gocache.NewHead(size)
 	path, err := s.opts.Chain.PutLocal(ctx, actionID, obj, io.TeeReader(body, head))
 	if err != nil {
@@ -359,7 +359,7 @@ func (s *session) finishUpload(actionID []byte, k gocache.Kind, err error) {
 		s.stats.kindUpload[k.Index()].Add(1)
 		return
 	}
-	var rej *backend.RejectedError
+	var rej *cache.RejectedError
 	if errors.As(err, &rej) {
 		// A policy answer: skip the kind the backend named from now on.
 		s.stats.skip.Add(1)

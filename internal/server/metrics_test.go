@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gobuildd/backend"
-	"github.com/yanang007/gobuildd/backend/disk"
-	"github.com/yanang007/gobuildd/backend/remote"
-	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
+	"github.com/yanang007/gobuildd/cache/remote"
 	"github.com/yanang007/gobuildd/internal/backendtest"
 
 	"github.com/yanang007/gobuildd/internal/server"
@@ -32,16 +32,16 @@ import (
 // startServer serves a fresh cache dir through server.StartMetrics(cfg).
 func startServer(t *testing.T, cfg server.MetricsConfig, opts ...server.Option) *httptest.Server {
 	t.Helper()
-	cache, err := disk.New(t.TempDir())
+	local, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return startOver(t, cfg, cache, opts...)
+	return startOver(t, cfg, local, opts...)
 }
 
-func startOver(t *testing.T, cfg server.MetricsConfig, cache *disk.Cache, opts ...server.Option) *httptest.Server {
+func startOver(t *testing.T, cfg server.MetricsConfig, local *disk.Cache, opts ...server.Option) *httptest.Server {
 	t.Helper()
-	h, stop := server.StartMetrics(cfg, server.New(chain.New(cache), opts...))
+	h, stop := server.StartMetrics(cfg, server.New(chain.New(local), opts...))
 	srv := httptest.NewServer(h)
 	t.Cleanup(func() { srv.Close(); stop() })
 	return srv
@@ -57,9 +57,9 @@ func sumHex(body string) string {
 	return hex.EncodeToString(s[:])
 }
 
-func plainObject(body string) backend.Object {
+func plainObject(body string) cache.Object {
 	s := sha256.Sum256([]byte(body))
-	return backend.Object{OutputID: s[:], Size: int64(len(body))}
+	return cache.Object{OutputID: s[:], Size: int64(len(body))}
 }
 
 func do(t *testing.T, method, url string, hdr map[string]string, body string) (*http.Response, string) {
@@ -93,7 +93,7 @@ func exercise(t *testing.T, srv *httptest.Server) {
 	t.Helper()
 	r := remote.New(srv.URL, nil)
 	ctx := context.Background()
-	errs, err := r.Put(ctx, []backend.PutItem{
+	errs, err := r.Put(ctx, []cache.PutItem{
 		backendtest.Item(actionID("a"), plainObject("hello metric"), "hello metric"),
 		backendtest.Item(actionID("b"), plainObject("original"), "tampered"),
 	})
@@ -149,11 +149,11 @@ func TestPullServesMetrics(t *testing.T) {
 
 func TestLocalWriteFailureIsErrorAndNotAVerifyFailure(t *testing.T) {
 	dir := t.TempDir()
-	cache, err := disk.New(dir)
+	local, err := disk.New(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := startOver(t, server.MetricsConfig{Pull: true}, cache)
+	srv := startOver(t, server.MetricsConfig{Pull: true}, local)
 
 	// A regular file where the output's shard directory belongs makes the
 	// write fail on the server side, like a full disk or a permission error.
@@ -162,8 +162,8 @@ func TestLocalWriteFailureIsErrorAndNotAVerifyFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A malformed output ID is a client error, but not a verification failure.
-	bad := backend.Object{OutputID: []byte("short"), Size: 4}
-	errs, err := remote.New(srv.URL, nil).Put(context.Background(), []backend.PutItem{
+	bad := cache.Object{OutputID: []byte("short"), Size: 4}
+	errs, err := remote.New(srv.URL, nil).Put(context.Background(), []cache.PutItem{
 		backendtest.Item(actionID("io"), plainObject("valid body"), "valid body"),
 		backendtest.Item(actionID("bad"), bad, "body"),
 	})
@@ -277,11 +277,11 @@ func drain(t *testing.T, ch <-chan pushRecord) pushRecord {
 
 func startWithStop(t *testing.T, cfg server.MetricsConfig) (*httptest.Server, func()) {
 	t.Helper()
-	cache, err := disk.New(t.TempDir())
+	local, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, stop := server.StartMetrics(cfg, server.New(chain.New(cache)))
+	h, stop := server.StartMetrics(cfg, server.New(chain.New(local)))
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return srv, stop

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking Go API change.** The public cache packages have new import paths under `github.com/yanang007/gobuildd`. Update these imports and use `cache.Backend` for the cache backend interface.
+
+  | Previous path | New path |
+  | --- | --- |
+  | `backend` | `cache` |
+  | `backend/disk` | `cache/disk` |
+  | `backend/remote` | `cache/remote` |
+  | `backend/breaker` | `cache/breaker` |
+  | `chain` | `cache/chain` |
+
 ## [0.8.0] - 2026-11-29
 
 ### Added

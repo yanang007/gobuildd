@@ -22,19 +22,19 @@ import (
 	"os"
 	"sync"
 
-	"github.com/yanang007/gobuildd/backend"
-	"github.com/yanang007/gobuildd/backend/disk"
+	"github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/disk"
 )
 
 // Chain is an ordered list of backends whose first element is local disk.
 type Chain struct {
 	local    *disk.Cache
-	backends []backend.Backend // backends[0] == local
+	backends []cache.Backend // backends[0] == local
 }
 
 // New returns a chain that looks in local first, then in rest, in order.
-func New(local *disk.Cache, rest ...backend.Backend) *Chain {
-	return &Chain{local: local, backends: append([]backend.Backend{local}, rest...)}
+func New(local *disk.Cache, rest ...cache.Backend) *Chain {
+	return &Chain{local: local, backends: append([]cache.Backend{local}, rest...)}
 }
 
 // Len reports the number of backends, including the local one.
@@ -45,9 +45,9 @@ func (c *Chain) Local() *disk.Cache { return c.local }
 
 // Hit is the result of Get for one action ID.
 type Hit struct {
-	Err    error          // backend.ErrMiss when no backend hits
-	Index  int            // index of the backend that hit; 0 is local
-	Object backend.Object // object as recorded by that backend
+	Err    error        // cache.ErrMiss when no backend hits
+	Index  int          // index of the backend that hit; 0 is local
+	Object cache.Object // object as recorded by that backend
 
 	path string        // local path, set when Index == 0
 	body io.ReadCloser // content, set when Index > 0; consumed by Fill
@@ -71,7 +71,7 @@ func (c *Chain) Get(ctx context.Context, actionIDs [][]byte) []Hit {
 	for i, id := range actionIDs {
 		obj, path, err := c.local.GetFile(ctx, id)
 		if err != nil {
-			hits[i].Err = backend.ErrMiss
+			hits[i].Err = cache.ErrMiss
 			missing = append(missing, i)
 			continue
 		}
@@ -151,7 +151,7 @@ func (c *Chain) Fill(ctx context.Context, actionIDs [][]byte, hits []Hit) []Fill
 // PutLocal stores body as the output of actionID in the local backend only
 // and returns its path. go hands over one object at a time as a stream, so
 // local puts are not batched.
-func (c *Chain) PutLocal(ctx context.Context, actionID []byte, obj backend.Object, body io.Reader) (string, error) {
+func (c *Chain) PutLocal(ctx context.Context, actionID []byte, obj cache.Object, body io.Reader) (string, error) {
 	if err := c.local.PutReader(ctx, actionID, obj, body); err != nil {
 		return "", err
 	}
@@ -161,7 +161,7 @@ func (c *Chain) PutLocal(ctx context.Context, actionID []byte, obj backend.Objec
 // Stored is an object already on local disk, as PutLocal or Fill left it.
 type Stored struct {
 	ActionID []byte
-	Object   backend.Object
+	Object   cache.Object
 	Path     string
 
 	index int // position in the caller's batch, for Fill
@@ -170,7 +170,7 @@ type Stored struct {
 // Upload stores items, already on local disk, in every non-local backend
 // concurrently, one batch per backend. It returns one error per item,
 // joining what each backend answered for it; a backend whose whole call
-// failed contributes that error to every item. A *backend.RejectedError
+// failed contributes that error to every item. A *cache.RejectedError
 // in the join means a backend refused the item's kind.
 func (c *Chain) Upload(ctx context.Context, items []Stored) []error {
 	out := make([]error, len(items))
@@ -212,11 +212,11 @@ func (c *Chain) propagate(ctx context.Context, batches [][]Stored) [][]error {
 	return out
 }
 
-func putStored(ctx context.Context, b backend.Backend, items []Stored) []error {
-	put := make([]backend.PutItem, len(items))
+func putStored(ctx context.Context, b cache.Backend, items []Stored) []error {
+	put := make([]cache.PutItem, len(items))
 	for i, it := range items {
 		path := it.Path
-		put[i] = backend.PutItem{
+		put[i] = cache.PutItem{
 			ActionID: it.ActionID,
 			Object:   it.Object,
 			Open:     func() (io.ReadCloser, error) { return os.Open(path) },

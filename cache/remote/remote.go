@@ -8,17 +8,17 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/internal/wire"
 )
 
-// Remote is a backend.Backend over a gobuildd server.
+// Remote is a cache.Backend over a gobuildd server.
 type Remote struct {
 	base   string
 	client *http.Client
 }
 
-var _ backend.Backend = (*Remote)(nil)
+var _ cache.Backend = (*Remote)(nil)
 
 // New returns a Remote for the server at baseURL (e.g. "http://host:8080").
 // A nil client means http.DefaultClient. Per-request deadlines come from the
@@ -30,11 +30,11 @@ func New(baseURL string, client *http.Client) *Remote {
 	return &Remote{base: baseURL, client: client}
 }
 
-// Get implements backend.Backend with one batch-get request. A transport
+// Get implements cache.Backend with one batch-get request. A transport
 // error or a bad response fails the whole call. The returned objects are
 // what the server claims; callers that write them to disk must verify the
 // content. The bodies share the response stream: read them in order.
-func (r *Remote) Get(ctx context.Context, actionIDs [][]byte) ([]backend.GetResult, error) {
+func (r *Remote) Get(ctx context.Context, actionIDs [][]byte) ([]cache.GetResult, error) {
 	req, err := wire.NewGetRequest(ctx, r.base, actionIDs)
 	if err != nil {
 		return nil, err
@@ -46,8 +46,8 @@ func (r *Remote) Get(ctx context.Context, actionIDs [][]byte) ([]backend.GetResu
 	return wire.ReadGetResponse(resp, actionIDs)
 }
 
-// Put implements backend.Backend with one batch PUT request.
-func (r *Remote) Put(ctx context.Context, items []backend.PutItem) ([]error, error) {
+// Put implements cache.Backend with one batch PUT request.
+func (r *Remote) Put(ctx context.Context, items []cache.PutItem) ([]error, error) {
 	req, pb, err := wire.NewPutRequest(ctx, r.base, items)
 	if err != nil {
 		return nil, err

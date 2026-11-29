@@ -9,7 +9,7 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/internal/tracing"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
@@ -147,7 +147,7 @@ func actionIDAttr(actionID []byte) tracing.Attr {
 
 // recordUpload adds the span of one upload batch that started at start.
 // It sent sent, whose items ended with errs: nil when uploaded, a
-// *backend.RejectedError when skipped (the backend refused the kind), else
+// *cache.RejectedError when skipped (the backend refused the kind), else
 // failed. Items of dropped were not sent because their kind was refused
 // while they were queued; they count as skipped. The span links to the put
 // span of every item and has an event per failed item.
@@ -168,7 +168,7 @@ func (t *tracer) recordUpload(start time.Time, sent []queued, errs []error, drop
 		if q.putSpan.IsValid() {
 			s.Links = append(s.Links, tracing.Link{TraceID: s.TraceID, SpanID: q.putSpan})
 		}
-		var rej *backend.RejectedError
+		var rej *cache.RejectedError
 		switch err := errs[i]; {
 		case err == nil:
 			uploaded++

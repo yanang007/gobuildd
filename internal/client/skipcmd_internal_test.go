@@ -5,24 +5,24 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/yanang007/gobuildd/backend"
-	"github.com/yanang007/gobuildd/backend/disk"
-	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/internal/procx"
 )
 
-// stubBackend is a minimal backend.Backend for tests that only check
+// stubBackend is a minimal cache.Backend for tests that only check
 // whether the chain was replaced.
 type stubBackend struct{}
 
-func (stubBackend) Get(_ context.Context, ids [][]byte) ([]backend.GetResult, error) {
-	r := make([]backend.GetResult, len(ids))
+func (stubBackend) Get(_ context.Context, ids [][]byte) ([]cache.GetResult, error) {
+	r := make([]cache.GetResult, len(ids))
 	for i := range r {
-		r[i].Err = backend.ErrMiss
+		r[i].Err = cache.ErrMiss
 	}
 	return r, nil
 }
-func (stubBackend) Put(_ context.Context, items []backend.PutItem) ([]error, error) {
+func (stubBackend) Put(_ context.Context, items []cache.PutItem) ([]error, error) {
 	return make([]error, len(items)), nil
 }
 

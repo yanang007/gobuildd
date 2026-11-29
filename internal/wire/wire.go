@@ -1,5 +1,5 @@
 // Package wire defines the gobuildd HTTP cache protocol once, for both the
-// server (internal/server) and the client (backend/remote). Every request
+// server (internal/server) and the client (cache/remote). Every request
 // carries a batch of objects (ADR 0005).
 //
 //	PUT  /cache/batch      multipart/mixed body, one part per object;
@@ -39,7 +39,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
@@ -128,7 +128,7 @@ func multipartBoundary(contentType string) (string, error) {
 // NewPutRequest builds a batch PUT of items. The body is written as the
 // request is sent, opening each item's content in turn. An item whose Open
 // fails is left out of the request and reported by ReadPutResponse.
-func NewPutRequest(ctx context.Context, baseURL string, items []backend.PutItem) (*http.Request, *PutBody, error) {
+func NewPutRequest(ctx context.Context, baseURL string, items []cache.PutItem) (*http.Request, *PutBody, error) {
 	pr, pw := io.Pipe()
 	mw := multipart.NewWriter(pw)
 	pb := &PutBody{n: len(items), openErrs: make([]error, len(items)), done: make(chan struct{}), pr: pr}
@@ -152,7 +152,7 @@ type PutBody struct {
 	pr       *io.PipeReader
 }
 
-func (pb *PutBody) write(mw *multipart.Writer, items []backend.PutItem) error {
+func (pb *PutBody) write(mw *multipart.Writer, items []cache.PutItem) error {
 	for i, it := range items {
 		body, err := it.Open()
 		if err != nil {
@@ -190,13 +190,13 @@ type PutResult struct {
 	Msg    string       `json:"msg,omitempty"`
 }
 
-// Err converts r to a per-item error as backend.Backend.Put returns it.
+// Err converts r to a per-item error as cache.Backend.Put returns it.
 func (r PutResult) Err() error {
 	switch r.Result {
 	case ResultStored:
 		return nil
 	case ResultSkipped:
-		return &backend.RejectedError{Kind: r.Kind}
+		return &cache.RejectedError{Kind: r.Kind}
 	}
 	if r.Msg != "" {
 		return fmt.Errorf("wire: put %s: %s", r.Result, r.Msg)
@@ -205,7 +205,7 @@ func (r PutResult) Err() error {
 }
 
 // ReadPutResponse reads the response to a request from NewPutRequest and
-// returns one error per item, as backend.Backend.Put does. Any status but
+// returns one error per item, as cache.Backend.Put does. Any status but
 // 200, or a malformed result list, fails the whole call. It closes
 // resp.Body.
 func ReadPutResponse(resp *http.Response, pb *PutBody) ([]error, error) {
@@ -214,7 +214,7 @@ func ReadPutResponse(resp *http.Response, pb *PutBody) ([]error, error) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		err := fmt.Errorf("wire: PUT status %s", resp.Status)
 		if resp.StatusCode == http.StatusRequestEntityTooLarge {
-			err = fmt.Errorf("%w (server limit; check GOBUILDD_UPLOAD_BATCH_ITEMS and GOBUILDD_UPLOAD_BATCH_BYTES on both sides): %v", backend.ErrTooLarge, err)
+			err = fmt.Errorf("%w (server limit; check GOBUILDD_UPLOAD_BATCH_ITEMS and GOBUILDD_UPLOAD_BATCH_BYTES on both sides): %v", cache.ErrTooLarge, err)
 		}
 		pb.abort(err)
 		return nil, err
@@ -263,7 +263,7 @@ type PutReader struct {
 // PutPart is one item of a batch PUT.
 type PutPart struct {
 	ActionID []byte
-	Object   backend.Object // Kind is the declared kind, or empty; Time is zero
+	Object   cache.Object // Kind is the declared kind, or empty; Time is zero
 
 	// Body is the content. It yields at most Object.Size+1 bytes, so that
 	// a part longer than it claims fails verification instead of being
@@ -345,20 +345,20 @@ func (p *PutReader) BodyErr(err error) (*RequestError, bool) {
 	return re, true
 }
 
-func parsePutHeader(h textproto.MIMEHeader) ([]byte, backend.Object, error) {
+func parsePutHeader(h textproto.MIMEHeader) ([]byte, cache.Object, error) {
 	actionID, ok := parseID(h.Get(HeaderActionID))
 	if !ok {
-		return nil, backend.Object{}, errors.New("missing or malformed " + HeaderActionID)
+		return nil, cache.Object{}, errors.New("missing or malformed " + HeaderActionID)
 	}
 	outputID, ok := parseID(h.Get(HeaderOutputID))
 	if !ok {
-		return nil, backend.Object{}, errors.New("missing or malformed " + HeaderOutputID)
+		return nil, cache.Object{}, errors.New("missing or malformed " + HeaderOutputID)
 	}
 	k := gocache.Kind(h.Get(HeaderKind))
 	if !k.Known() {
 		k = ""
 	}
-	return actionID, backend.Object{OutputID: outputID, Kind: k}, nil
+	return actionID, cache.Object{OutputID: outputID, Kind: k}, nil
 }
 
 // partBody marks read errors of the request body itself, so that the
@@ -451,14 +451,14 @@ type manifestEntry struct {
 }
 
 // ReadGetResponse reads the response to a batch-get of actionIDs and
-// returns one result per ID, as backend.Backend.Get does: misses carry
-// backend.ErrMiss, and the bodies of the hits share the response stream
+// returns one result per ID, as cache.Backend.Get does: misses carry
+// cache.ErrMiss, and the bodies of the hits share the response stream
 // and must be read in order. Any status but 200, or bad metadata, fails
 // the whole call. The objects are what the server claims; callers that
 // write them to disk must verify the content. resp.Body is closed once
 // every body is closed, or before returning when there is none.
-func ReadGetResponse(resp *http.Response, actionIDs [][]byte) ([]backend.GetResult, error) {
-	fail := func(err error) ([]backend.GetResult, error) {
+func ReadGetResponse(resp *http.Response, actionIDs [][]byte) ([]cache.GetResult, error) {
+	fail := func(err error) ([]cache.GetResult, error) {
 		resp.Body.Close()
 		return nil, err
 	}
@@ -478,9 +478,9 @@ func ReadGetResponse(resp *http.Response, actionIDs [][]byte) ([]backend.GetResu
 	if err := json.NewDecoder(part).Decode(&manifest); err != nil {
 		return fail(fmt.Errorf("wire: batch-get manifest: %w", err))
 	}
-	res := make([]backend.GetResult, len(actionIDs))
+	res := make([]cache.GetResult, len(actionIDs))
 	for i := range res {
-		res[i].Err = backend.ErrMiss
+		res[i].Err = cache.ErrMiss
 	}
 	s := &getStream{mr: mr, body: resp.Body, cur: -1, ids: make([][]byte, len(manifest)), sizes: make([]int64, len(manifest))}
 	prev := -1
@@ -491,8 +491,8 @@ func ReadGetResponse(resp *http.Response, actionIDs [][]byte) ([]backend.GetResu
 		}
 		prev = e.Index
 		s.ids[j], s.sizes[j] = actionIDs[e.Index], e.Size
-		res[e.Index] = backend.GetResult{
-			Object: backend.Object{OutputID: out, Size: e.Size, Time: time.Unix(0, e.Time)},
+		res[e.Index] = cache.GetResult{
+			Object: cache.Object{OutputID: out, Size: e.Size, Time: time.Unix(0, e.Time)},
 			Body:   &getBody{s: s, i: j},
 		}
 	}
@@ -587,7 +587,7 @@ func ParseGet(r *http.Request) ([][]byte, error) {
 // GetHit is one hit a batch-get answers with.
 type GetHit struct {
 	Index  int // into the requested IDs; hits must be in increasing order
-	Object backend.Object
+	Object cache.Object
 	Open   func() (io.ReadCloser, error) // the content, Object.Size bytes
 }
 

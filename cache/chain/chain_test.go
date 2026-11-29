@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gobuildd/backend"
-	"github.com/yanang007/gobuildd/backend/disk"
-	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/internal/backendtest"
 )
 
@@ -29,32 +29,32 @@ type fake struct {
 }
 
 type stored struct {
-	obj  backend.Object
+	obj  cache.Object
 	body []byte
 }
 
 func newFake() *fake { return &fake{objects: map[string]stored{}} }
 
-func (f *fake) Get(_ context.Context, actionIDs [][]byte) ([]backend.GetResult, error) {
+func (f *fake) Get(_ context.Context, actionIDs [][]byte) ([]cache.GetResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.gets++
 	if f.fail {
 		return nil, errors.New("backend down")
 	}
-	res := make([]backend.GetResult, len(actionIDs))
+	res := make([]cache.GetResult, len(actionIDs))
 	for i, id := range actionIDs {
 		s, ok := f.objects[string(id)]
 		if !ok {
-			res[i].Err = backend.ErrMiss
+			res[i].Err = cache.ErrMiss
 			continue
 		}
-		res[i] = backend.GetResult{Object: s.obj, Body: io.NopCloser(bytes.NewReader(s.body))}
+		res[i] = cache.GetResult{Object: s.obj, Body: io.NopCloser(bytes.NewReader(s.body))}
 	}
 	return res, nil
 }
 
-func (f *fake) Put(_ context.Context, items []backend.PutItem) ([]error, error) {
+func (f *fake) Put(_ context.Context, items []cache.PutItem) ([]error, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -95,9 +95,9 @@ func (f *fake) has(actionID []byte) bool {
 	return ok
 }
 
-func object(body string) backend.Object {
+func object(body string) cache.Object {
 	sum := sha256.Sum256([]byte(body))
-	return backend.Object{OutputID: sum[:], Size: int64(len(body))}
+	return cache.Object{OutputID: sum[:], Size: int64(len(body))}
 }
 
 func actionID(seed string) []byte {
@@ -151,7 +151,7 @@ func put1(t *testing.T, c *chain.Chain, id []byte, body string) (string, error) 
 
 func TestGetMissesWhenNoBackendHas(t *testing.T) {
 	c := chain.New(newLocal(t), newFake(), newFake())
-	if hit, f := get1(t, c, actionID("nowhere")); !errors.Is(hit.Err, backend.ErrMiss) || f.Path != "" {
+	if hit, f := get1(t, c, actionID("nowhere")); !errors.Is(hit.Err, cache.ErrMiss) || f.Path != "" {
 		t.Fatalf("want ErrMiss, got %v, %+v", hit.Err, f)
 	}
 }
@@ -280,7 +280,7 @@ func TestBatchGetAsksEachBackendOnceForWhatIsStillMissing(t *testing.T) {
 			t.Fatalf("hit %d = index %d, %v; want %d", i, hits[i].Index, hits[i].Err, want)
 		}
 	}
-	if !errors.Is(hits[3].Err, backend.ErrMiss) || filled[3].Path != "" {
+	if !errors.Is(hits[3].Err, cache.ErrMiss) || filled[3].Path != "" {
 		t.Fatalf("last ID should miss, got %+v %+v", hits[3], filled[3])
 	}
 	if readFile(t, filled[2].Path) != "on far" || !mid.has(ids[2]) {

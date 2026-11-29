@@ -15,9 +15,9 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/yanang007/gobuildd/backend"
-	"github.com/yanang007/gobuildd/backend/disk"
-	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/internal/bundler"
 	"github.com/yanang007/gobuildd/internal/client"
 	"github.com/yanang007/gobuildd/internal/tracectx"
@@ -394,15 +394,15 @@ type gatedRefuser struct {
 	once    sync.Once
 }
 
-func (r *gatedRefuser) Get(_ context.Context, ids [][]byte) ([]backend.GetResult, error) {
-	res := make([]backend.GetResult, len(ids))
+func (r *gatedRefuser) Get(_ context.Context, ids [][]byte) ([]cache.GetResult, error) {
+	res := make([]cache.GetResult, len(ids))
 	for i := range res {
-		res[i].Err = backend.ErrMiss
+		res[i].Err = cache.ErrMiss
 	}
 	return res, nil
 }
 
-func (r *gatedRefuser) Put(_ context.Context, items []backend.PutItem) ([]error, error) {
+func (r *gatedRefuser) Put(_ context.Context, items []cache.PutItem) ([]error, error) {
 	r.once.Do(func() {
 		close(r.started)
 		<-r.release
@@ -414,7 +414,7 @@ func (r *gatedRefuser) Put(_ context.Context, items []backend.PutItem) ([]error,
 			body.Close()
 		}
 		if r.refuse.Has(it.Object.Kind) {
-			errs[i] = &backend.RejectedError{Kind: it.Object.Kind}
+			errs[i] = &cache.RejectedError{Kind: it.Object.Kind}
 		}
 	}
 	return errs, nil

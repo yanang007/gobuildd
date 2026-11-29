@@ -1,4 +1,4 @@
-// Package disk is a backend.Backend over a directory in go's native
+// Package disk is a cache.Backend over a directory in go's native
 // GOCACHE format, so the same directory can be shared with the go command
 // itself. The format lives in protocol/gocache; this package only adapts it
 // to the Backend interface.
@@ -12,7 +12,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
@@ -26,12 +26,12 @@ var (
 	ErrVerify = gocache.ErrVerify
 )
 
-// Cache is a backend.Backend over a GOCACHE-format directory.
+// Cache is a cache.Backend over a GOCACHE-format directory.
 type Cache struct {
 	dir *gocache.Dir
 }
 
-var _ backend.Backend = (*Cache)(nil)
+var _ cache.Backend = (*Cache)(nil)
 
 // New returns a Cache rooted at dir, creating the directory if missing.
 func New(dir string) (*Cache, error) {
@@ -49,33 +49,33 @@ func (c *Cache) Dir() string { return c.dir.Path() }
 func (c *Cache) OutputFile(outputID []byte) string { return c.dir.OutputFile(outputID) }
 
 // GetFile looks up actionID and returns its object and the absolute path of
-// the output file. It returns backend.ErrMiss if the dir holds no usable
+// the output file. It returns cache.ErrMiss if the dir holds no usable
 // entry for it.
-func (c *Cache) GetFile(ctx context.Context, actionID []byte) (backend.Object, string, error) {
+func (c *Cache) GetFile(ctx context.Context, actionID []byte) (cache.Object, string, error) {
 	if err := ctx.Err(); err != nil {
-		return backend.Object{}, "", err
+		return cache.Object{}, "", err
 	}
 	e, path, err := c.dir.Lookup(actionID)
 	if errors.Is(err, gocache.ErrNotFound) {
-		return backend.Object{}, "", backend.ErrMiss
+		return cache.Object{}, "", cache.ErrMiss
 	}
 	if err != nil {
-		return backend.Object{}, "", err
+		return cache.Object{}, "", err
 	}
-	return backend.Object{OutputID: e.OutputID, Size: e.Size, Time: e.Time}, path, nil
+	return cache.Object{OutputID: e.OutputID, Size: e.Size, Time: e.Time}, path, nil
 }
 
-// Get implements backend.Backend. Each body is its own open file.
-func (c *Cache) Get(ctx context.Context, actionIDs [][]byte) ([]backend.GetResult, error) {
-	res := make([]backend.GetResult, len(actionIDs))
+// Get implements cache.Backend. Each body is its own open file.
+func (c *Cache) Get(ctx context.Context, actionIDs [][]byte) ([]cache.GetResult, error) {
+	res := make([]cache.GetResult, len(actionIDs))
 	for i, id := range actionIDs {
 		obj, path, err := c.GetFile(ctx, id)
 		if err == nil {
 			var f *os.File
 			if f, err = os.Open(path); err != nil {
-				err = backend.ErrMiss
+				err = cache.ErrMiss
 			} else {
-				res[i] = backend.GetResult{Object: obj, Body: f}
+				res[i] = cache.GetResult{Object: obj, Body: f}
 				continue
 			}
 		}
@@ -90,10 +90,10 @@ func (c *Cache) Get(ctx context.Context, actionIDs [][]byte) ([]backend.GetResul
 	return res, nil
 }
 
-// Put implements backend.Backend. Each body must hash to its
+// Put implements cache.Backend. Each body must hash to its
 // Object.OutputID and be Object.Size bytes long. Existing targets are kept
 // as they are.
-func (c *Cache) Put(ctx context.Context, items []backend.PutItem) ([]error, error) {
+func (c *Cache) Put(ctx context.Context, items []cache.PutItem) ([]error, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -104,7 +104,7 @@ func (c *Cache) Put(ctx context.Context, items []backend.PutItem) ([]error, erro
 	return errs, nil
 }
 
-func (c *Cache) putOpened(ctx context.Context, it backend.PutItem) error {
+func (c *Cache) putOpened(ctx context.Context, it cache.PutItem) error {
 	body, err := it.Open()
 	if err != nil {
 		return err
@@ -115,7 +115,7 @@ func (c *Cache) putOpened(ctx context.Context, it backend.PutItem) error {
 
 // PutReader stores one object streamed from body, which must hash to
 // obj.OutputID and be obj.Size bytes long.
-func (c *Cache) PutReader(ctx context.Context, actionID []byte, obj backend.Object, body io.Reader) error {
+func (c *Cache) PutReader(ctx context.Context, actionID []byte, obj cache.Object, body io.Reader) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

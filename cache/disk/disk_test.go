@@ -11,8 +11,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/yanang007/gobuildd/backend"
-	"github.com/yanang007/gobuildd/backend/disk"
+	"github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/internal/backendtest"
 )
 
@@ -33,7 +33,7 @@ func newCache(t *testing.T) *disk.Cache {
 
 func TestGetUnknownActionIsMiss(t *testing.T) {
 	c := newCache(t)
-	if _, _, err := backendtest.Get(context.Background(), c, actionID("unknown")); !errors.Is(err, backend.ErrMiss) {
+	if _, _, err := backendtest.Get(context.Background(), c, actionID("unknown")); !errors.Is(err, cache.ErrMiss) {
 		t.Fatalf("want ErrMiss, got %v", err)
 	}
 }
@@ -42,7 +42,7 @@ func TestPutThenGetReturnsObjectAndContent(t *testing.T) {
 	c := newCache(t)
 	action := actionID("roundtrip")
 	out := sha256.Sum256([]byte("compiled object"))
-	obj := backend.Object{OutputID: out[:], Size: int64(len("compiled object"))}
+	obj := cache.Object{OutputID: out[:], Size: int64(len("compiled object"))}
 	if err := backendtest.Put(context.Background(), c, action, obj, "compiled object"); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestPutThenGetReturnsObjectAndContent(t *testing.T) {
 func TestPutRejectsTamperedBodyWithErrVerify(t *testing.T) {
 	c := newCache(t)
 	out := sha256.Sum256([]byte("genuine"))
-	obj := backend.Object{OutputID: out[:], Size: 7}
+	obj := cache.Object{OutputID: out[:], Size: 7}
 	err := backendtest.Put(context.Background(), c, actionID("tampered"), obj, "forgery")
 	if !errors.Is(err, disk.ErrVerify) {
 		t.Fatalf("want ErrVerify, got %v", err)
@@ -82,7 +82,7 @@ func TestCanceledContextFailsBeforeTouchingDisk(t *testing.T) {
 		t.Fatalf("Get: want context.Canceled, got %v", err)
 	}
 	out := sha256.Sum256([]byte("x"))
-	obj := backend.Object{OutputID: out[:], Size: 1}
+	obj := cache.Object{OutputID: out[:], Size: 1}
 	if err := backendtest.Put(ctx, c, actionID("x"), obj, "x"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Put: want context.Canceled, got %v", err)
 	}
@@ -92,9 +92,9 @@ func TestBatchReportsEachItem(t *testing.T) {
 	c := newCache(t)
 	ctx := context.Background()
 	good, other := sha256.Sum256([]byte("good")), sha256.Sum256([]byte("else"))
-	errs, err := c.Put(ctx, []backend.PutItem{
-		backendtest.Item(actionID("a"), backend.Object{OutputID: good[:], Size: 4}, "good"),
-		backendtest.Item(actionID("b"), backend.Object{OutputID: other[:], Size: 4}, "evil"),
+	errs, err := c.Put(ctx, []cache.PutItem{
+		backendtest.Item(actionID("a"), cache.Object{OutputID: good[:], Size: 4}, "good"),
+		backendtest.Item(actionID("b"), cache.Object{OutputID: other[:], Size: 4}, "evil"),
 	})
 	if err != nil || errs[0] != nil || !errors.Is(errs[1], disk.ErrVerify) {
 		t.Fatalf("Put = %v, %v; want nil and ErrVerify", errs, err)
@@ -104,7 +104,7 @@ func TestBatchReportsEachItem(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer res[1].Close()
-	if !errors.Is(res[0].Err, backend.ErrMiss) || res[1].Err != nil {
+	if !errors.Is(res[0].Err, cache.ErrMiss) || res[1].Err != nil {
 		t.Fatalf("Get = %+v", res)
 	}
 	if b, _ := io.ReadAll(res[1].Body); string(b) != "good" {
