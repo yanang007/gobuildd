@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"syscall"
 	"time"
 
@@ -41,10 +40,11 @@ func Main(enableExecutor bool) error {
 			scratch = filepath.Join(cache.Dir(), "executor")
 		}
 		roots := filepath.SplitList(cfg.ExecGOROOTs)
-		if len(roots) == 0 {
-			roots = []string{runtime.GOROOT()}
-		}
-		execHandler, err := native.New(cache.Dir(), scratch, roots, native.WithAdmission(cfg.ExecCapacity, cfg.ExecDefaultDemand, cfg.ExecDemandRules))
+		roots = append(roots, native.DefaultGOROOTPatterns()...)
+		execHandler, err := native.New(cache.Dir(), scratch, roots,
+			native.WithScratchLimit(int64(cfg.ExecCASBytes)),
+			native.WithAdmission(cfg.ExecCapacity, cfg.ExecDefaultDemand, cfg.ExecDemandRules),
+		)
 		if err != nil {
 			return err
 		}

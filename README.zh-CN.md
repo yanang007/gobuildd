@@ -221,6 +221,10 @@ go build std
 | `GOBUILDD_PUSH_INTERVAL` | `15s`                                     | 推送间隔。 |
 | `GOBUILDD_SKIP_KINDS`    | `index`                                   | 上传时拒绝的条目类型（见[缓存条目类型](#缓存条目类型)）。不影响 get。 |
 | `GOBUILDD_UPLOAD_BATCH_ITEMS` | `256`                                | 一次上传请求最多接受的对象数，超过时返回 `413`。变量名和默认值与客户端相同。 |
+| `GOBUILDD_EXECUTOR` | 关闭 | 设为 `1` 或传入 `-executor` 开启远程编译。 |
+| `GOBUILDD_EXEC_DIR` | `<缓存目录>/executor` | 此执行器专用的工作目录。启动时清理中断的编译任务和未完成的上传。 |
+| `GOBUILDD_EXEC_CAS_BYTES` | `4294967296` | 临时 CAS 的容量（字节，默认 4 GiB），包括上传中的文件和编译产物。执行器优先淘汰最久未访问的数据。 |
+| `GOBUILDD_EXEC_GOROOTS` | 未设置 | 额外的 GOROOT 绝对路径通配模式，以系统路径列表分隔符分隔。相同编译器版本取首次匹配，依次查找配置的路径、mise、`~/sdk/go*`、GOTOOLCHAIN 模块、`/usr/local/go` 和构建服务端时使用的 GOROOT。 |
 | `GOBUILDD_UPLOAD_BATCH_BYTES` | `4194304`                            | 一次上传请求最多接受的内容字节数，超过时返回 `413`。只含一个对象的请求可以超过此值。 |
 
 服务端不处理 TLS。需要加密传输时，请在前面加反向代理。

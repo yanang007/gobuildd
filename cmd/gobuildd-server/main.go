@@ -24,7 +24,8 @@
 //	                        4194304); a batch of one object may exceed it
 //	GOBUILDD_ADDR           listen address (default: :8080)
 //	GOBUILDD_EXECUTOR       set to 1 to enable the executor, as with -executor
-//	GOBUILDD_EXEC_GOROOTS   list of installed GOROOTs (OS path-list separator)
+//	GOBUILDD_EXEC_GOROOTS   additional GOROOT glob patterns (OS path-list separator)
+//	GOBUILDD_EXEC_CAS_BYTES  scratch blob capacity in bytes (default: 4294967296)
 //	GOBUILDD_EXEC_DIR       scratch CAS and action directory (default <cache>/executor)
 //	GOBUILDD_TOKEN          if set, /cache/* and /exec/* require "Authorization: Bearer <token>"
 //	GOBUILDD_METRICS_PULL   set to 1 to serve Prometheus metrics on /metrics

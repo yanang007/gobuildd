@@ -221,6 +221,10 @@ go build std
 | `GOBUILDD_PUSH_INTERVAL` | `15s`                                      | Push period. |
 | `GOBUILDD_SKIP_KINDS`    | `index`                                    | Entry kinds refused on upload (see [Entry kinds](#entry-kinds)). Gets are not affected. |
 | `GOBUILDD_UPLOAD_BATCH_ITEMS` | `256`                                 | Most objects the server accepts in one upload request; more is refused with `413`. Same variable and default as the client. |
+| `GOBUILDD_EXECUTOR` | off | Set to `1` to enable remote compilation, or pass `-executor`. |
+| `GOBUILDD_EXEC_DIR` | `<cache dir>/executor` | Private scratch directory for this executor. Startup removes interrupted actions and partial uploads. |
+| `GOBUILDD_EXEC_CAS_BYTES` | `4294967296` | Scratch CAS capacity in bytes (4 GiB), including pending uploads and compiled outputs. The executor evicts the least recently used blobs. |
+| `GOBUILDD_EXEC_GOROOTS` | unset | Additional absolute GOROOT glob patterns separated by the OS path-list separator. The first matching compiler version wins. Discovery searches configured roots, mise, `~/sdk/go*`, GOTOOLCHAIN modules, `/usr/local/go` and the server's build GOROOT in order. |
 | `GOBUILDD_UPLOAD_BATCH_BYTES` | `4194304`                             | Most content bytes the server accepts in one upload request, `413` beyond. A request holding a single object may be larger. |
 
 The server does not terminate TLS. Put it behind a reverse proxy if traffic needs encryption.
