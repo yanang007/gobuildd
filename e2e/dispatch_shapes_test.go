@@ -254,6 +254,16 @@ func RootedLine() int { return 3 }
 	t.Run("testmain", func(t *testing.T) {
 		run(t, []string{"test", "-trimpath", "."}, "^example[.]com/big[.]test$", map[string][]string{pkg + ".test": nil}, "local")
 	})
+	t.Run("race", func(t *testing.T) {
+		cc, err := exec.Command("go", "env", "CC").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := exec.LookPath(strings.TrimSpace(string(cc))); err != nil {
+			t.Skipf("C compiler unavailable: %v", err)
+		}
+		run(t, []string{"test", "-race", "-trimpath", "."}, exact, map[string][]string{internal: {"-race", "-installsuffix"}}, "local", "CGO_ENABLED=1")
+	})
 	t.Run("coverage", func(t *testing.T) {
 		run(t, []string{"test", "-cover", "-trimpath", "."}, exact, map[string][]string{internal: {"-coveragecfg"}}, "local")
 	})

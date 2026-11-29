@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -44,7 +45,7 @@ func (p *prepared) writeRecord(dir string, result executor.Result) error {
 		return err
 	}
 	for digest, input := range p.blobs {
-		if err := copyRecorded(filepath.Join(tmp, "blobs", digest.Hash), input, digest); err != nil {
+		if err := copyRecorded(p.ctx, filepath.Join(tmp, "blobs", digest.Hash), input, digest); err != nil {
 			return err
 		}
 	}
@@ -70,7 +71,7 @@ func (p *prepared) writeRecord(dir string, result executor.Result) error {
 	return nil
 }
 
-func copyRecorded(name string, input blob, digest executor.Digest) error {
+func copyRecorded(ctx context.Context, name string, input blob, digest executor.Digest) error {
 	r, err := input.open()
 	if err != nil {
 		return err
@@ -80,7 +81,7 @@ func copyRecorded(name string, input blob, digest executor.Digest) error {
 	if err != nil {
 		return err
 	}
-	err = digest.Verify(f, r)
+	err = digest.Verify(f, executor.WithContext(ctx, r))
 	closeErr := f.Close()
 	if err != nil {
 		return err

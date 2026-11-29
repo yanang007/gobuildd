@@ -13,7 +13,7 @@ export GOCACHEPROG='gobuildd prog'
 go test -trimpath -toolexec='gobuildd toolexec' example.com/big
 ```
 
-Both `-trimpath` and `-toolexec` are required. The first removes machine-specific paths from outputs, and the second lets Go invoke the wrapper. To apply the flags to multiple commands, set `GOFLAGS="-trimpath '-toolexec=gobuildd toolexec'"`. `GOCACHEPROG` enables the cache client and its per-command stats line. Dispatch also works on its own.
+Both `-trimpath` and `-toolexec` are required. The first removes machine-specific paths from outputs, and the second lets Go invoke the wrapper. To apply the flags to multiple commands, set `GOFLAGS="-trimpath '-toolexec=gobuildd toolexec'"`. `GOCACHEPROG` enables the cache client and its per-command stats line. On memory-constrained runners, unset `GOCACHEPROG` to use Go's disk cache with remote dispatch and avoid buffering whole archives in the cache client during transfer.
 
 | Client variable | Default | Purpose |
 | --- | --- | --- |
@@ -125,7 +125,7 @@ On a tool span, `gobuildd.dispatch=local` means the wrapper ran the tool locally
 | `exec_failed`, `internal_error` | The compiler could not be run, was killed (e.g. OOM), or write confinement failed. `internal_error` covers staging and storage failures, including a full disk. |
 | `network_error`, `timeout`, `invalid_response` | An HTTP or transport error, the client deadline, or an unusable response/output prevented completion. |
 
-An ordinary nonzero compiler exit, including an internal compiler error, is `compile_error`. Go receives the compiler's exit code and diagnostics once. With `GOCACHEPROG='gobuildd prog'` and a nonempty package setting, the usual stats line includes a suffix like one of these (unless `GOBUILDD_QUIET=1`).
+An ordinary nonzero compiler exit, including an internal compiler error, is `compile_error`. Go receives the compiler's exit code and diagnostics once. Each diagnostic stream up to 1 MiB travels inline. Larger streams travel as digest-verified blobs. Upgrade both ends for complete large diagnostics. A server with this extension permits local fallback when an older client cannot receive a large stream. With `GOCACHEPROG='gobuildd prog'` and a nonempty package setting, the usual stats line includes a suffix like one of these (unless `GOBUILDD_QUIET=1`).
 
 ```text
 dispatch=1 fallback=0

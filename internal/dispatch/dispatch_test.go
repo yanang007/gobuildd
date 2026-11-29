@@ -52,7 +52,7 @@ func TestCompileErrorAfterMissingInputRetry(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{"status": "missing_inputs", "fallback": true, "missing": []json.RawMessage{req.Action.Inputs["src/0/x.go"]}})
 				return
 			}
-			json.NewEncoder(w).Encode(map[string]any{"status": "compile_error", "exitCode": 2, "fallback": false, "stdout": []byte("src/0/x.go:1: syntax error\n"), "stderr": []byte("detail\n")})
+			json.NewEncoder(w).Encode(map[string]any{"status": "compile_error", "exitCode": 2, "fallback": false, "stdout": []byte("src/0/x.go:1: syntax error\n"), "stderr": []byte("detail\n\tsrc\\0\\x.go:7: previous declaration\n")})
 		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/exec/blobs/"):
 			uploads.Add(1)
 			data, _ := io.ReadAll(r.Body)
@@ -68,7 +68,7 @@ func TestCompileErrorAfterMissingInputRetry(t *testing.T) {
 	ev := toolexec.Parse([]string{binary, "-importcfg", cfg, "-o", filepath.Join(root, "x.a"), "-trimpath", root + "=>example.org/x", src}, "example.org/x")
 	var stdout, stderr bytes.Buffer
 	code, err := dispatch.Try(context.Background(), ev, []string{"GOBUILDD_URL=" + srv.URL}, &stdout, &stderr)
-	if err != nil || code != 2 || execs.Load() != 2 || uploads.Load() != 1 || stdout.String() != src+":1: syntax error\n" || stderr.String() != "detail\n" {
+	if err != nil || code != 2 || execs.Load() != 2 || uploads.Load() != 1 || stdout.String() != src+":1: syntax error\n" || stderr.String() != "detail\n\t"+src+":7: previous declaration\n" {
 		t.Fatalf("code %d error %v, requests %d/%d, output %q %q", code, err, execs.Load(), uploads.Load(), stdout.String(), stderr.String())
 	}
 }

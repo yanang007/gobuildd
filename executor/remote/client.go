@@ -40,6 +40,9 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 	if err != nil {
 		return nil, err
 	}
+	if path == "/exec/execute" {
+		req.Header.Set(executor.DiagnosticBlobsHeader, "1")
+	}
 	req.ContentLength = size
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)

@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"testing"
 
@@ -111,7 +112,7 @@ func replayRecording(ctx context.Context, client *remote.Client, dir string) err
 	if got.Status != want.Status || got.ExitCode != want.ExitCode || !maps.Equal(got.Outputs, want.Outputs) {
 		return fmt.Errorf("%s target %s: expected %s exit %d outputs %v, got %s exit %d outputs %v (%s %s)", action.ImportPath, action.Platform[executor.Target], want.Status, want.ExitCode, want.Outputs, got.Status, got.ExitCode, got.Outputs, got.Message, got.Stderr)
 	}
-	if want.Status == executor.CompileError && (!bytes.Equal(got.Stdout, want.Stdout) || !bytes.Equal(got.Stderr, want.Stderr)) {
+	if want.Status == executor.CompileError && (!bytes.Equal(got.Stdout, want.Stdout) || !bytes.Equal(got.Stderr, want.Stderr) || !reflect.DeepEqual(got.StdoutDigest, want.StdoutDigest) || !reflect.DeepEqual(got.StderrDigest, want.StderrDigest)) {
 		return fmt.Errorf("%s: replay diagnostics differ", action.ImportPath)
 	}
 	return nil

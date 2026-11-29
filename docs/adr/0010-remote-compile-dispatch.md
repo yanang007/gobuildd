@@ -22,7 +22,7 @@ The executor first looks up each digest among the SHA-256-named output files in 
 
 The wire uses HTTP and JSON shaped like the Remote Execution API (REAPI). Messages carry digests, input files, a Command, a Platform, FindMissingBlobs and an ExecuteResponse. Custom platform properties start with `gobuildd.`. Separate endpoints stream raw blobs. Go already caches by action ID, so the executor has no ActionCache. On go1.25.12, linking gRPC and remote-apis grew the client from 7.1 MB to 13.7 MB and added about 35 ms per process start on Windows. Go starts the wrapper once per tool invocation. A server gRPC adapter, a build-tagged gRPC client and moving the cache protocol to REAPI remain future evaluations.
 
-The response carries the compiler's stdout and stderr inline. The client streams output files such as `-o` and `-asmhdr` back to their local destinations and checks their digests. The local Go command still rewrites the build ID and performs the cache put. As a consequence, `gobuildd prog` uploads the rewritten archive again in v1.
+The response carries each compiler diagnostic stream inline up to 1 MiB. Clients advertise support for larger streams with the `X-Gobuildd-Diagnostic-Blobs: 1` HTTP header. The executor then returns a CAS digest (`stdoutDigest` or `stderrDigest`) for a larger stream. When the client lacks this capability, the executor permits a local retry so Go receives complete diagnostics. The client streams output files such as `-o` and `-asmhdr` back to their local destinations and checks their digests. The local Go command still rewrites the build ID and performs the cache put. As a consequence, `gobuildd prog` uploads the rewritten archive again in v1.
 
 ## Toolchains, isolation and admission
 

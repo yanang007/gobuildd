@@ -3,10 +3,9 @@ package e2e_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,9 +14,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/yanang007/gobuildd/executor"
-	"github.com/yanang007/gobuildd/internal/native"
 )
 
 func TestDispatchProcessTermination(t *testing.T) {
@@ -47,35 +43,16 @@ func TestDispatchProcessTermination(t *testing.T) {
 		}
 	}
 	scratch := t.TempDir()
-	h, err := native.New(t.TempDir(), scratch, []string{root}, native.WithAdmission("slots=1", "slots=1", ""))
-	if err != nil {
-		t.Fatal(err)
-	}
-	results := make(chan executor.Result, 2)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/exec/execute" {
-			h.ServeHTTP(w, r)
-			return
-		}
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, r)
-		var result executor.Result
-		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
-			t.Error(err)
-		}
-		results <- result
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(rec.Code)
-		w.Write(rec.Body.Bytes())
-	}))
-	defer srv.Close()
-	for _, killGo := range []bool{true, false} {
+	base, _ := runServe(t, freshGOCACHE(t), "GOBUILDD_EXECUTOR=1", "GOBUILDD_METRICS_PULL=1", "GOBUILDD_EXEC_DIR="+scratch,
+		"GOBUILDD_EXEC_GOROOTS="+root, "GOBUILDD_EXEC_CAPACITY=slots=1", "GOBUILDD_EXEC_DEFAULT_DEMAND=slots=1")
+	for i, killGo := range []bool{true, false} {
+		wantFailures := i + 1
 		t.Run(fmt.Sprintf("kill_go_%t", killGo), func(t *testing.T) {
 			ctx, stop := context.WithTimeout(t.Context(), 40*time.Second)
 			defer stop()
 			cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", ".")
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "GOCACHE="+t.TempDir(), "GOCACHEPROG=", "GOWORK=off", "GOFLAGS="+toolexecFlags(), "GOBUILDD_EXEC_URL="+srv.URL, "GOBUILDD_DISPATCH_PACKAGES=^example[.]com/hold$")
+			cmd.Env = append(os.Environ(), "GOCACHE="+t.TempDir(), "GOCACHEPROG=", "GOWORK=off", "GOFLAGS="+toolexecFlags(), "GOBUILDD_EXEC_URL="+base, "GOBUILDD_DISPATCH_PACKAGES=^example[.]com/hold$", "GOBUILDD_NODE_TAG=")
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
 			if err := cmd.Start(); err != nil {
@@ -86,14 +63,11 @@ func TestDispatchProcessTermination(t *testing.T) {
 			var marker string
 			var pid int
 			for pid == 0 {
-				// #72 places action directories under scratch/actions.
-				for _, parent := range []string{scratch, filepath.Join(scratch, "actions")} {
-					paths, _ := filepath.Glob(filepath.Join(parent, "action-*", "out", "started"))
-					if len(paths) == 1 {
-						data, _ := os.ReadFile(paths[0])
-						pid, _ = strconv.Atoi(string(data))
-						marker = paths[0]
-					}
+				paths, _ := filepath.Glob(filepath.Join(scratch, "actions", "action-*", "out", "started"))
+				if len(paths) == 1 {
+					data, _ := os.ReadFile(paths[0])
+					pid, _ = strconv.Atoi(string(data))
+					marker = paths[0]
 				}
 				select {
 				case err := <-done:
@@ -103,8 +77,8 @@ func TestDispatchProcessTermination(t *testing.T) {
 				case <-time.After(10 * time.Millisecond):
 				}
 			}
-			if s := h.Resources(); s.InUse["slots"] != 1 {
-				t.Fatal(s)
+			if !strings.Contains(executorMetrics(t, base), `gobuildd_exec_resource_in_use{dimension="slots",node_tag=""} 1`) {
+				t.Fatal("running compiler did not hold one slot")
 			}
 			if killGo {
 				err = cmd.Process.Kill()
@@ -114,17 +88,20 @@ func TestDispatchProcessTermination(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var result executor.Result
-			select {
-			case result = <-results:
-			case <-ctx.Done():
-				t.Fatal("remote action did not release after kill")
-			}
-			if result.Status != executor.ExecFailed || !result.Fallback {
-				t.Fatalf("termination result %+v", result)
-			}
-			if s := h.Resources(); s.InUse["slots"] != 0 || s.Queued != 0 {
-				t.Fatal(s)
+			// Cancellation closes the execute connection. The server's public
+			// metrics still expose the outcome and released admission slot.
+			for {
+				metrics := executorMetrics(t, base)
+				if strings.Contains(metrics, fmt.Sprintf("result=\"exec_failed\",tool=\"compile\"} %d", wantFailures)) &&
+					strings.Contains(metrics, `gobuildd_exec_resource_in_use{dimension="slots",node_tag=""} 0`) &&
+					strings.Contains(metrics, `gobuildd_exec_queue_length{node_tag=""} 0`) {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal("executor did not report exec_failed and release its slot")
+				case <-time.After(10 * time.Millisecond):
+				}
 			}
 			action := filepath.Dir(filepath.Dir(marker))
 			if _, err := os.Stat(action); !os.IsNotExist(err) {
@@ -136,4 +113,18 @@ func TestDispatchProcessTermination(t *testing.T) {
 			}
 		})
 	}
+}
+
+func executorMetrics(t *testing.T, base string) string {
+	t.Helper()
+	resp, err := http.Get(base + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("metrics: HTTP %d, %v", resp.StatusCode, err)
+	}
+	return string(data)
 }

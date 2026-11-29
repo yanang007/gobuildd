@@ -4,9 +4,9 @@ package dispatch
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
-	"go/scanner"
-	"go/token"
 	goversion "go/version"
 	"io"
 	"maps"
@@ -46,10 +46,12 @@ func (b blob) open() (io.ReadCloser, error) {
 }
 
 type prepared struct {
+	ctx         context.Context
+	goroot      string
 	action      executor.Action
 	blobs       map[executor.Digest]blob
 	outputs     map[string]string
-	diagnostics []string // staged name, original spelling pairs
+	diagnostics map[string]string // staged name to original spelling
 }
 
 func (p *prepared) add(name string, b blob) error {
@@ -58,7 +60,7 @@ func (p *prepared) add(name string, b blob) error {
 		return err
 	}
 	defer r.Close()
-	d, err := executor.Copy(io.Discard, r)
+	d, err := executor.Copy(io.Discard, executor.WithContext(p.ctx, r))
 	if err != nil {
 		return err
 	}
@@ -78,61 +80,43 @@ func (p *prepared) addSource(name, file string, rules []toolexec.TrimpathRule) e
 		return err
 	}
 	defer r.Close()
-	data, err := io.ReadAll(r)
-	if err != nil {
-		return err
-	}
-	d, err := executor.Copy(io.Discard, bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	p.action.Inputs[name], p.blobs[d] = d, b
-	if !bytes.Contains(data, []byte("//line ")) && !bytes.Contains(data, []byte("/*line ")) {
-		return nil
-	}
-	var lex scanner.Scanner
-	positions := token.NewFileSet().AddFile(file, -1, len(data))
-	lex.Init(positions, data, nil, scanner.ScanComments)
 	resolve := goversion.Compare(executor.GoVersion(p.action.Platform[executor.Version]), "go1.27") >= 0
 	directives := map[string]string{}
-	for {
-		pos, tok, literal := lex.Scan()
-		if tok == token.EOF {
-			break
-		}
-		if tok != token.COMMENT {
-			continue
-		}
-		var directive string
-		switch {
-		case strings.HasPrefix(literal, "//line ") && positions.PositionFor(pos, false).Column == 1:
-			directive = literal[len("//line "):]
-		case strings.HasPrefix(literal, "/*line "):
-			directive = strings.TrimSuffix(literal[len("/*line "):], "*/")
-		default:
-			continue
-		}
+	hash := sha256.New()
+	src := io.TeeReader(executor.WithContext(p.ctx, r), hash)
+	size, err := scanDirectives(src, func(directive string) error {
 		m := lineFilename.FindStringSubmatch(directive)
 		if m == nil || m[1] == "" {
-			continue
+			return nil
 		}
 		raw := m[1]
 		original := raw
-		if !resolve && !strings.ContainsRune(raw, '\\') {
-			continue
-		}
 		if resolve {
 			original = executor.LineFilename(file, raw)
 		}
 		logical, ok := sourcePath(original, rules)
+		if !ok && p.goroot != "" {
+			// objabi.AbsFile applies this implicit substitution only when no
+			// explicit trimpath rule matched.
+			logical, ok = sourcePath(original, []toolexec.TrimpathRule{{Prefix: p.goroot, Replacement: "$GOROOT"}})
+		}
 		if !ok {
+			if !resolve && !strings.ContainsRune(raw, '\\') {
+				return nil
+			}
 			logical = filepath.ToSlash(original)
 		}
 		if strings.Contains(raw, ";") || strings.Contains(logical, "=>") || strings.ContainsAny(logical, ";\\") {
 			return fmt.Errorf("unrepresentable line directive %q", raw)
 		}
 		directives[raw] = logical
+		return nil
+	})
+	if err != nil {
+		return err
 	}
+	d := executor.Digest{Hash: hex.EncodeToString(hash.Sum(nil)), Size: size}
+	p.action.Inputs[name], p.blobs[d] = d, b
 	if len(directives) > 0 {
 		if p.action.LineDirectives == nil {
 			p.action.LineDirectives = map[string]map[string]string{}
@@ -193,10 +177,14 @@ func (p *prepared) config(flag, local, staged string) error {
 
 func prepare(ctx context.Context, ev toolexec.Event, env []string) (*prepared, error) {
 	e := envx.Map(env)
-	for _, k := range []string{"GOCOMPILEDEBUG", "GOSSAFUNC", "GOSSADIR", "GOCLOBBERDEADHASH", "GODEBUG"} {
+	for _, k := range []string{"GOCOMPILEDEBUG", "GOSSAFUNC", "GOSSADIR", "GOCLOBBERDEADHASH"} {
 		if e[k] != "" {
 			return nil, fmt.Errorf("unsupported %s", k)
 		}
+	}
+	// goindex only controls the Go driver's package index cache.
+	if debug := e["GODEBUG"]; debug != "" && debug != "goindex=0" {
+		return nil, fmt.Errorf("unsupported GODEBUG")
 	}
 	cmd := exec.CommandContext(ctx, ev.Path, "-V=full")
 	cmd.Env = env
@@ -223,11 +211,11 @@ func prepare(ctx context.Context, ev toolexec.Event, env []string) (*prepared, e
 			settings[k] = e[k]
 		}
 	}
-	p := &prepared{action: executor.Action{
+	p := &prepared{ctx: ctx, goroot: e["GOROOT"], action: executor.Action{
 		ImportPath: toolexec.MatchImportPath(ev.ImportPath),
 		Platform:   map[string]string{executor.Tool: "compile", executor.Version: version, executor.Target: settings["GOOS"] + "/" + settings["GOARCH"]},
 		Command:    executor.Command{Environment: settings}, Inputs: map[string]executor.Digest{},
-	}, blobs: map[executor.Digest]blob{}, outputs: map[string]string{}}
+	}, blobs: map[executor.Digest]blob{}, diagnostics: map[string]string{}, outputs: map[string]string{}}
 	if _, err := p.action.Environment(); err != nil {
 		return nil, err
 	}
@@ -255,9 +243,9 @@ func prepare(ctx context.Context, ev toolexec.Event, env []string) (*prepared, e
 			}
 			arg.Value = staged
 		case toolexec.OutputFile:
-			name := "out/pkg.a"
-			if arg.Flag == "-asmhdr" {
-				name = "out/asm.h"
+			name, ok := executor.CompileOutput(arg.Flag)
+			if !ok {
+				return nil, fmt.Errorf("unsupported output %s", arg.Flag)
 			}
 			p.outputs[name] = arg.Value
 			p.action.Outputs = append(p.action.Outputs, name)
@@ -279,10 +267,8 @@ func prepare(ctx context.Context, ev toolexec.Event, env []string) (*prepared, e
 				return nil, err
 			}
 			rewrites = append(rewrites, "${INPUT_ROOT}/"+name+"=>"+logical)
-			p.diagnostics = append(p.diagnostics, name+":", arg.Value+":")
-			if native := filepath.FromSlash(name); native != name {
-				p.diagnostics = append(p.diagnostics, native+":", arg.Value+":")
-			}
+			p.diagnostics[name] = arg.Value
+			p.diagnostics[strings.ReplaceAll(name, "/", "\\")] = arg.Value
 			arg.Value = name
 		}
 	}

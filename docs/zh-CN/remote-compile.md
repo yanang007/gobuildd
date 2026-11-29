@@ -13,7 +13,7 @@ export GOCACHEPROG='gobuildd prog'
 go test -trimpath -toolexec='gobuildd toolexec' example.com/big
 ```
 
-`-trimpath` 和 `-toolexec` 都是必需的。前者从输出中去掉机器特有的路径，后者让 Go 调用包装器。要让多个命令都使用这两个参数，可设置 `GOFLAGS="-trimpath '-toolexec=gobuildd toolexec'"`。`GOCACHEPROG` 启用缓存客户端，并在每条 Go 命令结束时输出统计。远程编译也可独立使用。
+`-trimpath` 和 `-toolexec` 都是必需的。前者从输出中去掉机器特有的路径，后者让 Go 调用包装器。要让多个命令都使用这两个参数，可设置 `GOFLAGS="-trimpath '-toolexec=gobuildd toolexec'"`。`GOCACHEPROG` 启用缓存客户端，并在每条 Go 命令结束时输出统计。运行器内存紧张时可取消设置 `GOCACHEPROG`，继续使用 Go 的磁盘缓存和远程编译，避免缓存客户端在传输时将完整归档载入内存。
 
 | 客户端变量 | 默认值 | 用途 |
 | --- | --- | --- |
@@ -125,7 +125,7 @@ docker run -d --name gobuildd-image-example -p 127.0.0.1::8080 gobuildd-executor
 | `exec_failed`、`internal_error` | 编译器无法运行、被终止（例如 OOM）或写入限制无法实施。`internal_error` 包括磁盘已满等暂存和存储错误。 |
 | `network_error`、`timeout`、`invalid_response` | HTTP 或传输错误、客户端超时，或响应及输出无法使用，导致远程执行未能完成。 |
 
-编译器正常退出但返回非零状态时（包括编译器内部错误），结果为 `compile_error`。Go 只收到一次编译器的退出码和诊断信息。设置 `GOCACHEPROG='gobuildd prog'` 且包选择变量非空时，通常的统计行会带以下形式的后缀（设置 `GOBUILDD_QUIET=1` 时静默）。
+编译器正常退出但返回非零状态时（包括编译器内部错误），结果为 `compile_error`。Go 只收到一次编译器的退出码和诊断信息。每个不超过 1 MiB 的诊断输出流都随响应返回。更大的输出流通过经过摘要校验的 blob 传输。客户端和服务端均需支持此扩展才能完整保留大型诊断；新版服务端遇到不支持扩展的客户端时会允许本地重试。设置 `GOCACHEPROG='gobuildd prog'` 且包选择变量非空时，通常的统计行会带以下形式的后缀（设置 `GOBUILDD_QUIET=1` 时静默）。
 
 ```text
 dispatch=1 fallback=0

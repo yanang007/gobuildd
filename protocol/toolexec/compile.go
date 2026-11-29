@@ -87,6 +87,7 @@ var compileFlags = map[string]flagSpec{
 	"-o":           {kind: OutputFile},
 	"-asmhdr":      {kind: OutputFile},
 
+	"-installsuffix": {}, "-race": {boolean: true},
 	"-trimpath": {}, "-p": {}, "-lang": {}, "-buildid": {}, "-goversion": {}, "-c": {},
 	"-std":            {boolean: true},
 	"-dwarf":          {boolean: true},

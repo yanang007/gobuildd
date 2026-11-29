@@ -18,6 +18,23 @@ type Digest struct {
 	Size int64  `json:"sizeBytes"`
 }
 
+// WithContext checks cancellation between reads of a potentially large local file.
+func WithContext(ctx context.Context, r io.Reader) io.Reader {
+	return contextReader{ctx, r}
+}
+
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
+}
+
 // Copy hashes the exact bytes copied to w.
 func Copy(w io.Writer, r io.Reader) (Digest, error) {
 	h := sha256.New()
@@ -48,6 +65,18 @@ func (d Digest) Verify(w io.Writer, r io.Reader) error {
 		return fmt.Errorf("blob does not match digest %s", d.Hash)
 	}
 	return nil
+}
+
+// CompileOutput returns the staged path for a supported compiler output flag.
+func CompileOutput(flag string) (string, bool) {
+	switch flag {
+	case "-o":
+		return "out/pkg.a", true
+	case "-asmhdr":
+		return "out/asm.h", true
+	default:
+		return "", false
+	}
 }
 
 type Command struct {
@@ -88,27 +117,30 @@ func GoVersion(probe string) string {
 
 // Result carries tool diagnostics and content addresses for completed outputs.
 type Result struct {
-	Status   string            `json:"status"`
-	Fallback bool              `json:"fallback"`
-	Message  string            `json:"message,omitempty"`
-	ExitCode int               `json:"exitCode"`
-	Stdout   []byte            `json:"stdout,omitempty"`
-	Stderr   []byte            `json:"stderr,omitempty"`
-	Outputs  map[string]Digest `json:"outputs,omitempty"`
-	Missing  []Digest          `json:"missing,omitempty"`
+	Status       string            `json:"status"`
+	Fallback     bool              `json:"fallback"`
+	Message      string            `json:"message,omitempty"`
+	ExitCode     int               `json:"exitCode"`
+	Stdout       []byte            `json:"stdout,omitempty"`
+	Stderr       []byte            `json:"stderr,omitempty"`
+	StdoutDigest *Digest           `json:"stdoutDigest,omitempty"`
+	StderrDigest *Digest           `json:"stderrDigest,omitempty"`
+	Outputs      map[string]Digest `json:"outputs,omitempty"`
+	Missing      []Digest          `json:"missing,omitempty"`
 }
 
 const (
-	OK                 = "ok"
-	CompileError       = "compile_error"
-	MissingInputs      = "missing_inputs"
-	NoToolchain        = "no_toolchain"
-	ExecFailed         = "exec_failed"
-	InternalError      = "internal_error"
-	RejectedResources  = "rejected_resources"
-	QueueTimeout       = "queue_timeout"
-	MaxDiagnosticBytes = 1 << 20
-	MaxMessageBytes    = 16 << 20
+	OK                    = "ok"
+	CompileError          = "compile_error"
+	MissingInputs         = "missing_inputs"
+	NoToolchain           = "no_toolchain"
+	ExecFailed            = "exec_failed"
+	InternalError         = "internal_error"
+	RejectedResources     = "rejected_resources"
+	QueueTimeout          = "queue_timeout"
+	DiagnosticBlobsHeader = "X-Gobuildd-Diagnostic-Blobs"
+	MaxDiagnosticBytes    = 1 << 20
+	MaxMessageBytes       = 16 << 20
 )
 
 // Executor runs actions whose input blobs are already available.
