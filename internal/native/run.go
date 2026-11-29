@@ -105,6 +105,9 @@ func (s *server) run(ctx context.Context, a executor.Action, tag string) executo
 	if err == nil {
 		err = validate(a, inv)
 	}
+	if err == nil {
+		err = a.ResolveLineDirectives(&inv)
+	}
 	if err != nil {
 		return fail(executor.ExecFailed, err)
 	}

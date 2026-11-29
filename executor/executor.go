@@ -62,6 +62,9 @@ type Action struct {
 	Platform   map[string]string `json:"platform"`
 	Inputs     map[string]Digest `json:"inputs"`
 	Outputs    []string          `json:"outputs"`
+	// LineDirectives maps each staged source's //line filenames
+	// to the logical names produced by the recording compiler.
+	LineDirectives map[string]map[string]string `json:"lineDirectives,omitempty"`
 }
 
 const (
