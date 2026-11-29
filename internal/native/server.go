@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,14 +22,26 @@ import (
 )
 
 type server struct {
-	admission *admission
-	host      *gocache.Dir
-	scratch   string
-	compilers map[string]string // exact -V=full -> trusted native executable
+	admission  *admission
+	host       *gocache.Dir
+	actions    string
+	cas        *scratchCAS
+	candidates []string
+	compilers  map[string]string // exact -V=full -> trusted native executable
 }
 
-type options struct{ capacity, defaultDemand, demandRules string }
+type options struct {
+	scratchLimit                         int64
+	capacity, defaultDemand, demandRules string
+}
+
+// Option configures a native executor.
 type Option func(*options)
+
+// WithScratchLimit sets the total bytes available to the scratch CAS.
+func WithScratchLimit(bytes int64) Option {
+	return func(o *options) { o.scratchLimit = bytes }
+}
 
 // WithAdmission configures capacity and demand with comma-separated name=units
 // assignments. Rules are a JSON array of {match,demand} objects in priority order.
@@ -48,7 +60,7 @@ func (h *Handler) Resources() ResourceSnapshot { return h.admission.snapshot() }
 
 // New opens the host cache, scratch CAS and configured compiler registry.
 func New(host, scratch string, roots []string, opts ...Option) (*Handler, error) {
-	var o options
+	o := options{scratchLimit: DefaultScratchLimit}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -64,7 +76,7 @@ func New(host, scratch string, roots []string, opts ...Option) (*Handler, error)
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Join(scratch, "blobs"), 0700); err != nil {
+	if err := os.MkdirAll(scratch, 0700); err != nil {
 		return nil, err
 	}
 	// The compiler resolves relative sources from its physical working directory.
@@ -73,24 +85,38 @@ func New(host, scratch string, roots []string, opts ...Option) (*Handler, error)
 	if err != nil {
 		return nil, err
 	}
-	s := &server{admission: admission, host: cache, scratch: scratch, compilers: make(map[string]string)}
-	for _, root := range roots {
-		if !filepath.IsAbs(root) {
-			return nil, fmt.Errorf("executor GOROOT must be absolute: %q", root)
-		}
-		name := "compile"
-		if runtime.GOOS == "windows" {
-			name += ".exe"
-		}
-		binary := filepath.Join(root, "pkg", "tool", runtime.GOOS+"_"+runtime.GOARCH, name)
-		version, err := probe(context.Background(), binary, []string{})
-		if err != nil {
-			return nil, fmt.Errorf("probe %s: %w", binary, err)
-		}
-		s.compilers[version] = binary
+	blobs, err := scratchDir(scratch, "blobs")
+	if err != nil {
+		return nil, err
 	}
-	if len(s.compilers) == 0 {
-		return nil, fmt.Errorf("executor needs a configured GOROOT")
+	actions, err := scratchDir(scratch, "actions")
+	if err != nil {
+		return nil, err
+	}
+	dirs, err := os.ReadDir(actions)
+	if err != nil {
+		return nil, err
+	}
+	for _, dir := range dirs {
+		if dir.IsDir() && strings.HasPrefix(dir.Name(), "action-") {
+			if err := os.RemoveAll(filepath.Join(actions, dir.Name())); err != nil {
+				return nil, err
+			}
+		}
+	}
+	cas, err := openScratch(blobs, o.scratchLimit)
+	if err != nil {
+		return nil, err
+	}
+	registry, err := discover(roots)
+	if err != nil {
+		return nil, err
+	}
+	s := &server{admission: admission, host: cache, cas: cas, actions: actions, compilers: registry}
+	log.Printf("executor: registered %d toolchains", len(registry))
+	for _, version := range slices.Sorted(maps.Keys(registry)) {
+		log.Printf("executor: %s at %s", version, registry[version])
+		s.candidates = append(s.candidates, registry[version])
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /exec/find-missing", s.findMissing)
@@ -100,11 +126,20 @@ func New(host, scratch string, roots []string, opts ...Option) (*Handler, error)
 	return &Handler{mux, admission}, nil
 }
 
-func probe(ctx context.Context, binary string, env []string) (string, error) {
-	cmd := exec.CommandContext(ctx, binary, "-V=full")
-	cmd.Env = env
-	v, err := cmd.Output()
-	return strings.TrimSpace(string(v)), err
+// scratchDir rejects symlinked subdirectories before cleanup or eviction.
+func scratchDir(root, name string) (string, error) {
+	dir := filepath.Join(root, name)
+	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+		return "", err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("executor scratch directory %s must be a directory", dir)
+	}
+	return dir, nil
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -123,29 +158,25 @@ func reply(w http.ResponseWriter, value any) {
 }
 
 // open pins a regular file until the caller finishes streaming it.
-func (s *server) open(d executor.Digest) (*os.File, error) {
+func (s *server) open(d executor.Digest) (io.ReadCloser, error) {
 	if !d.Valid() {
 		return nil, fmt.Errorf("invalid blob digest")
 	}
 	id, _ := hex.DecodeString(d.Hash)
-	for _, name := range []string{s.host.OutputFile(id), filepath.Join(s.scratch, "blobs", d.Hash)} {
-		f, err := os.Open(name)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return nil, err
-		}
-		fi, err := f.Stat()
-		if err == nil && fi.Mode().IsRegular() && fi.Size() == d.Size {
+	f, err := os.Open(s.host.OutputFile(id))
+	if err == nil {
+		info, err := f.Stat()
+		if err == nil && info.Mode().IsRegular() && info.Size() == d.Size {
 			return f, nil
 		}
 		f.Close()
 		if err != nil {
 			return nil, err
 		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
 	}
-	return nil, os.ErrNotExist
+	return s.cas.open(d)
 }
 
 func (s *server) findMissing(w http.ResponseWriter, r *http.Request) {
@@ -185,7 +216,7 @@ func (s *server) blob(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "incorrect length", 400)
 			return
 		}
-		_, err = s.store(r.Body, &d)
+		err = s.cas.upload(d, r.Body)
 		if err != nil {
 			http.Error(w, "blob upload failed", 400)
 			return
@@ -202,30 +233,6 @@ func (s *server) blob(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.FormatInt(d.Size, 10))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	io.Copy(w, f)
-}
-
-func (s *server) store(r io.Reader, want *executor.Digest) (executor.Digest, error) {
-	dir := filepath.Join(s.scratch, "blobs")
-	f, err := os.CreateTemp(dir, "upload-")
-	if err != nil {
-		return executor.Digest{}, err
-	}
-	defer os.Remove(f.Name())
-	var d executor.Digest
-	if want != nil {
-		d = *want
-		err = d.Verify(f, r)
-	} else {
-		d, err = executor.Copy(f, r)
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return d, err
-	}
-	if closeErr != nil {
-		return d, closeErr
-	}
-	return d, os.Rename(f.Name(), filepath.Join(dir, d.Hash))
 }
 
 func fail(status string, err error) executor.Result {
@@ -245,7 +252,7 @@ func (s *server) execute(w http.ResponseWriter, r *http.Request) {
 	}
 	res := s.run(ctx, req.Action)
 	if res.Fallback {
-		log.Printf("executor: %s: %s (node_tag=%s)", res.Status, res.Message, wire.NodeTagOf(r))
+		log.Printf("executor: WARNING: %s: %s (node_tag=%s)", res.Status, res.Message, wire.NodeTagOf(r))
 	}
 	reply(w, res)
 }

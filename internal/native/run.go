@@ -87,7 +87,7 @@ func (s *server) run(ctx context.Context, a executor.Action) executor.Result {
 	binary := s.compilers[version]
 	if a.Command.Environment["GOEXPERIMENT"] != "" {
 		binary = ""
-		for _, candidate := range s.compilers {
+		for _, candidate := range s.candidates {
 			v, err := probe(ctx, candidate, env)
 			if err == nil && version == v {
 				binary = candidate
@@ -96,7 +96,7 @@ func (s *server) run(ctx context.Context, a executor.Action) executor.Result {
 		}
 	}
 	if binary == "" {
-		return fail(executor.NoToolchain, fmt.Errorf("unregistered compiler %q", version))
+		return fail(executor.NoToolchain, fmt.Errorf("install a Go toolchain reporting %q", version))
 	}
 	inv, err := toolexec.ParseCompile(version, a.Command.Arguments)
 	if err == nil {
@@ -117,7 +117,7 @@ func (s *server) run(ctx context.Context, a executor.Action) executor.Result {
 		}
 	}
 	defer release()
-	dir, err := os.MkdirTemp(s.scratch, "action-")
+	dir, err := os.MkdirTemp(s.actions, "action-")
 	if err != nil {
 		return fail(executor.InternalError, err)
 	}
@@ -163,7 +163,7 @@ func (s *server) run(ctx context.Context, a executor.Action) executor.Result {
 		return fail(executor.InternalError, err)
 	}
 	defer f.Close()
-	d, err := s.store(f, nil)
+	d, err := s.cas.storeOutput(f)
 	if err != nil {
 		return fail(executor.InternalError, err)
 	}

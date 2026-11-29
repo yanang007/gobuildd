@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/yanang007/gobuildd/internal/envconf"
+	"github.com/yanang007/gobuildd/internal/native"
 )
 
 // Config is the environment of `gobuildd-server`.
@@ -15,6 +16,7 @@ type Config struct {
 	Token             string           `env:"GOBUILDD_TOKEN"` // empty means no authentication
 	Executor          envconf.Flag     `env:"GOBUILDD_EXECUTOR"`
 	ExecGOROOTs       string           `env:"GOBUILDD_EXEC_GOROOTS"`
+	ExecCASBytes      envconf.Count    `env:"GOBUILDD_EXEC_CAS_BYTES"`
 	ExecDir           string           `env:"GOBUILDD_EXEC_DIR"`
 	ExecCapacity      string           `env:"GOBUILDD_EXEC_CAPACITY"`
 	ExecDefaultDemand string           `env:"GOBUILDD_EXEC_DEFAULT_DEMAND"`
@@ -31,6 +33,7 @@ type Config struct {
 // dir.
 func ConfigFromEnv() (Config, error) {
 	cfg := Config{
+		ExecCASBytes: envconf.Count(native.DefaultScratchLimit),
 		PushInterval: envconf.Duration(DefaultPushInterval),
 		BatchLimits:  envconf.BatchLimits{BatchItems: DefaultMaxBatchItems, BatchBytes: DefaultMaxBatchBytes},
 	}
