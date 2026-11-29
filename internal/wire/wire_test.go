@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/internal/wire"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
@@ -27,9 +27,9 @@ func actionID(seed string) []byte {
 	return h[:]
 }
 
-func object(body string) backend.Object {
+func object(body string) cache.Object {
 	sum := sha256.Sum256([]byte(body))
-	return backend.Object{OutputID: sum[:], Size: int64(len(body))}
+	return cache.Object{OutputID: sum[:], Size: int64(len(body))}
 }
 
 // stamp is the time the in-memory server records for every object.
@@ -40,13 +40,13 @@ var stamp = time.Unix(0, 1234567890123456789)
 type memServer struct {
 	mu      sync.Mutex
 	objects map[string][]byte
-	meta    map[string]backend.Object
+	meta    map[string]cache.Object
 	skip    gocache.Set
 }
 
 func newMemServer(t *testing.T) (*httptest.Server, *memServer) {
 	t.Helper()
-	m := &memServer{objects: map[string][]byte{}, meta: map[string]backend.Object{}}
+	m := &memServer{objects: map[string][]byte{}, meta: map[string]cache.Object{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc(wire.RouteGet, m.get)
 	mux.HandleFunc(wire.RoutePut, m.put)
@@ -119,11 +119,11 @@ func (m *memServer) put(w http.ResponseWriter, r *http.Request) {
 	wire.WritePutResults(w, results)
 }
 
-func item(id []byte, obj backend.Object, body io.Reader) backend.PutItem {
-	return backend.PutItem{ActionID: id, Object: obj, Open: func() (io.ReadCloser, error) { return io.NopCloser(body), nil }}
+func item(id []byte, obj cache.Object, body io.Reader) cache.PutItem {
+	return cache.PutItem{ActionID: id, Object: obj, Open: func() (io.ReadCloser, error) { return io.NopCloser(body), nil }}
 }
 
-func put(t *testing.T, c *http.Client, base string, items ...backend.PutItem) ([]error, error) {
+func put(t *testing.T, c *http.Client, base string, items ...cache.PutItem) ([]error, error) {
 	t.Helper()
 	req, pb, err := wire.NewPutRequest(context.Background(), base, items)
 	if err != nil {
@@ -136,7 +136,7 @@ func put(t *testing.T, c *http.Client, base string, items ...backend.PutItem) ([
 	return wire.ReadPutResponse(resp, pb)
 }
 
-func put1(t *testing.T, c *http.Client, base string, id []byte, obj backend.Object, body io.Reader) error {
+func put1(t *testing.T, c *http.Client, base string, id []byte, obj cache.Object, body io.Reader) error {
 	t.Helper()
 	errs, err := put(t, c, base, item(id, obj, body))
 	if err != nil {
@@ -145,7 +145,7 @@ func put1(t *testing.T, c *http.Client, base string, id []byte, obj backend.Obje
 	return errs[0]
 }
 
-func get(t *testing.T, c *http.Client, base string, ids ...[]byte) ([]backend.GetResult, error) {
+func get(t *testing.T, c *http.Client, base string, ids ...[]byte) ([]cache.GetResult, error) {
 	t.Helper()
 	req, err := wire.NewGetRequest(context.Background(), base, ids)
 	if err != nil {
@@ -171,7 +171,7 @@ func TestPutThenGetRoundTripsObjects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
-	if !errors.Is(res[0].Err, backend.ErrMiss) {
+	if !errors.Is(res[0].Err, cache.ErrMiss) {
 		t.Fatalf("unknown ID: %v, want a miss", res[0].Err)
 	}
 	for i, want := range []string{"", "hello wire", ""} {
@@ -193,7 +193,7 @@ func TestPutThenGetRoundTripsObjects(t *testing.T) {
 func TestGetOfOnlyMissesNeedsNoReads(t *testing.T) {
 	srv, _ := newMemServer(t)
 	res, err := get(t, srv.Client(), srv.URL, actionID("x"), actionID("y"))
-	if err != nil || len(res) != 2 || !errors.Is(res[0].Err, backend.ErrMiss) || !errors.Is(res[1].Err, backend.ErrMiss) {
+	if err != nil || len(res) != 2 || !errors.Is(res[0].Err, cache.ErrMiss) || !errors.Is(res[1].Err, cache.ErrMiss) {
 		t.Fatalf("get = %+v, %v", res, err)
 	}
 }
@@ -219,7 +219,7 @@ func sumOf(r io.Reader) ([]byte, int64, error) {
 func TestLargeBodiesStreamBothWays(t *testing.T) {
 	const size = 64 << 20
 	sum, _, _ := sumOf(io.LimitReader(&pattern{}, size))
-	want := backend.Object{OutputID: sum, Size: size, Time: stamp}
+	want := cache.Object{OutputID: sum, Size: size, Time: stamp}
 
 	var putSum []byte
 	mux := http.NewServeMux()
@@ -269,8 +269,8 @@ func TestKindIsDeclaredAndSkipsAreTyped(t *testing.T) {
 	obj := object("go index v2\n")
 	obj.Kind = gocache.Index
 	err := put1(t, srv.Client(), srv.URL, actionID("k"), obj, strings.NewReader("go index v2\n"))
-	var rej *backend.RejectedError
-	if !errors.As(err, &rej) || rej.Kind != gocache.Index || !errors.Is(err, backend.ErrRejected) {
+	var rej *cache.RejectedError
+	if !errors.As(err, &rej) || rej.Kind != gocache.Index || !errors.Is(err, cache.ErrRejected) {
 		t.Fatalf("err = %v, want a RejectedError for index", err)
 	}
 }

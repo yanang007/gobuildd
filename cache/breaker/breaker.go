@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/yanang007/gobuildd/backend"
+	"github.com/yanang007/gobuildd/cache"
 )
 
 // BodyTimeout bounds a whole Get, including reading its body, once the
@@ -27,9 +27,9 @@ const BodyTimeout = 30 * time.Second
 // ErrOpen is returned by Get and Put once the breaker has tripped.
 var ErrOpen = errors.New("breaker: backend disabled after repeated failures")
 
-// Breaker is a backend.Backend guarding another backend.
+// Breaker is a cache.Backend guarding another backend.
 type Breaker struct {
-	next    backend.Backend
+	next    cache.Backend
 	limit   int64
 	timeout time.Duration
 
@@ -39,14 +39,14 @@ type Breaker struct {
 	trip     context.CancelFunc
 }
 
-var _ backend.Backend = (*Breaker)(nil)
+var _ cache.Backend = (*Breaker)(nil)
 
 // New wraps next. Each Get must receive its response headers within timeout
 // (an unreachable or unresponsive server); reading the body is then bounded
 // by BodyTimeout instead. Put keeps the caller's deadline. After limit consecutive failures
-// (any error but backend.ErrMiss or backend.ErrRejected, from Get or Put) the
+// (any error but cache.ErrMiss or cache.ErrRejected, from Get or Put) the
 // breaker opens for good.
-func New(next backend.Backend, limit int, timeout time.Duration) *Breaker {
+func New(next cache.Backend, limit int, timeout time.Duration) *Breaker {
 	tripped, trip := context.WithCancel(context.Background())
 	return &Breaker{next: next, limit: int64(limit), timeout: timeout, tripped: tripped, trip: trip}
 }
@@ -55,7 +55,7 @@ func New(next backend.Backend, limit int, timeout time.Duration) *Breaker {
 func (b *Breaker) record(err error) {
 	// Misses, refused kinds and oversized batches are answers from a
 	// working backend.
-	if err == nil || errors.Is(err, backend.ErrMiss) || errors.Is(err, backend.ErrRejected) || errors.Is(err, backend.ErrTooLarge) {
+	if err == nil || errors.Is(err, cache.ErrMiss) || errors.Is(err, cache.ErrRejected) || errors.Is(err, cache.ErrTooLarge) {
 		b.failures.Store(0)
 		return
 	}
@@ -73,10 +73,10 @@ func (b *Breaker) guard(ctx context.Context) (context.Context, func()) {
 	return ctx, func() { stop(); cancel() }
 }
 
-// Get implements backend.Backend. One call counts as one outcome: a failed
+// Get implements cache.Backend. One call counts as one outcome: a failed
 // call is a failure; a successful one is recorded when its bodies are
 // read, a clean end as a success and any other read error as a failure.
-func (b *Breaker) Get(ctx context.Context, actionIDs [][]byte) ([]backend.GetResult, error) {
+func (b *Breaker) Get(ctx context.Context, actionIDs [][]byte) ([]cache.GetResult, error) {
 	if b.open.Load() {
 		return nil, ErrOpen
 	}
@@ -170,9 +170,9 @@ func (gb *guardedBody) Close() error {
 	return err
 }
 
-// Put implements backend.Backend. Only a failure of the whole call counts;
+// Put implements cache.Backend. Only a failure of the whole call counts;
 // per-item results are answers from a reachable backend.
-func (b *Breaker) Put(ctx context.Context, items []backend.PutItem) ([]error, error) {
+func (b *Breaker) Put(ctx context.Context, items []cache.PutItem) ([]error, error) {
 	if b.open.Load() {
 		return nil, ErrOpen
 	}

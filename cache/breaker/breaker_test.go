@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gobuildd/backend"
-	"github.com/yanang007/gobuildd/backend/breaker"
-	"github.com/yanang007/gobuildd/backend/remote"
+	"github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/breaker"
+	"github.com/yanang007/gobuildd/cache/remote"
 	"github.com/yanang007/gobuildd/internal/backendtest"
 	"github.com/yanang007/gobuildd/internal/wire"
 )
@@ -62,7 +62,7 @@ func TestGetFromHangingServerFailsAfterTimeout(t *testing.T) {
 
 	start := time.Now()
 	_, _, err := backendtest.Get(context.Background(), b, actionID("hang"))
-	if err == nil || errors.Is(err, backend.ErrMiss) {
+	if err == nil || errors.Is(err, cache.ErrMiss) {
 		t.Fatalf("want a non-miss failure, got %v", err)
 	}
 	if d := time.Since(start); d > 2*time.Second {
@@ -90,7 +90,7 @@ func TestThreeConsecutiveFailuresDisableBackendForGetAndPut(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		backendtest.Get(ctx, b, actionID("fail"))
 	}
-	if err := backendtest.Put(ctx, b, actionID("fail"), backend.Object{OutputID: actionID("out"), Size: 1}, "x"); err == nil {
+	if err := backendtest.Put(ctx, b, actionID("fail"), cache.Object{OutputID: actionID("out"), Size: 1}, "x"); err == nil {
 		t.Fatal("Put after the breaker opened should fail")
 	}
 	if got := hits.Load(); got != 3 {
@@ -105,7 +105,7 @@ func TestTrippingCancelsInFlightPut(t *testing.T) {
 	putDone := make(chan error, 1)
 	go func() {
 		// No deadline of its own: only the breaker can end it.
-		putDone <- backendtest.Put(ctx, b, actionID("put"), backend.Object{OutputID: actionID("out"), Size: 1}, "x")
+		putDone <- backendtest.Put(ctx, b, actionID("put"), cache.Object{OutputID: actionID("out"), Size: 1}, "x")
 	}()
 	for i := 0; i < 3; i++ {
 		backendtest.Get(ctx, b, actionID("get"))
@@ -138,7 +138,7 @@ func TestMissesDoNotTripBreaker(t *testing.T) {
 	b := breaker.New(remote.New(url, nil), 3, time.Second)
 
 	for i := 0; i < 5; i++ {
-		if _, _, err := backendtest.Get(context.Background(), b, actionID("miss")); !errors.Is(err, backend.ErrMiss) {
+		if _, _, err := backendtest.Get(context.Background(), b, actionID("miss")); !errors.Is(err, cache.ErrMiss) {
 			t.Fatalf("Get %d: want ErrMiss, got %v", i, err)
 		}
 	}
@@ -206,7 +206,7 @@ func serveOne(t *testing.T, size int64, open func() io.Reader, after func(http.R
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n.Add(1)
 		ids, _ := wire.ParseGet(r)
-		hit := wire.GetHit{Index: 0, Object: backend.Object{OutputID: sum[:], Size: size},
+		hit := wire.GetHit{Index: 0, Object: cache.Object{OutputID: sum[:], Size: size},
 			Open: func() (io.ReadCloser, error) { return io.NopCloser(open()), nil }}
 		wire.WriteGetResponse(flushWriter{w}, ids, []wire.GetHit{hit})
 		if after != nil {
@@ -280,15 +280,15 @@ func TestBodyReadFailuresTripBreaker(t *testing.T) {
 // rejectingBackend refuses every put by kind.
 type rejectingBackend struct{ puts atomic.Int64 }
 
-func (r *rejectingBackend) Get(context.Context, [][]byte) ([]backend.GetResult, error) {
-	return []backend.GetResult{{Err: backend.ErrMiss}}, nil
+func (r *rejectingBackend) Get(context.Context, [][]byte) ([]cache.GetResult, error) {
+	return []cache.GetResult{{Err: cache.ErrMiss}}, nil
 }
 
-func (r *rejectingBackend) Put(_ context.Context, items []backend.PutItem) ([]error, error) {
+func (r *rejectingBackend) Put(_ context.Context, items []cache.PutItem) ([]error, error) {
 	r.puts.Add(1)
 	errs := make([]error, len(items))
 	for i := range errs {
-		errs[i] = &backend.RejectedError{Kind: "index"}
+		errs[i] = &cache.RejectedError{Kind: "index"}
 	}
 	return errs, nil
 }
@@ -297,8 +297,8 @@ func TestOversizedBatchesDoNotTripBreaker(t *testing.T) {
 	url, hits := countingServer(t, http.StatusRequestEntityTooLarge)
 	b := breaker.New(remote.New(url, nil), 3, time.Second)
 	for i := 0; i < 5; i++ {
-		err := backendtest.Put(context.Background(), b, actionID("big"), backend.Object{OutputID: actionID("out"), Size: 1}, "x")
-		if !errors.Is(err, backend.ErrTooLarge) {
+		err := backendtest.Put(context.Background(), b, actionID("big"), cache.Object{OutputID: actionID("out"), Size: 1}, "x")
+		if !errors.Is(err, cache.ErrTooLarge) {
 			t.Fatalf("put %d: %v, want ErrTooLarge", i, err)
 		}
 	}
@@ -311,7 +311,7 @@ func TestRejectionsDoNotTripBreaker(t *testing.T) {
 	next := &rejectingBackend{}
 	b := breaker.New(next, 3, time.Second)
 	for i := 0; i < 5; i++ {
-		if err := backendtest.Put(context.Background(), b, actionID("r"), backend.Object{}, ""); !errors.Is(err, backend.ErrRejected) {
+		if err := backendtest.Put(context.Background(), b, actionID("r"), cache.Object{}, ""); !errors.Is(err, cache.ErrRejected) {
 			t.Fatalf("put %d: %v, want the rejection passed through", i, err)
 		}
 	}

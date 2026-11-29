@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gobuildd/backend"
-	"github.com/yanang007/gobuildd/backend/disk"
-	"github.com/yanang007/gobuildd/backend/remote"
-	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
+	"github.com/yanang007/gobuildd/cache/remote"
 	"github.com/yanang007/gobuildd/internal/backendtest"
 	"github.com/yanang007/gobuildd/internal/server"
 	"github.com/yanang007/gobuildd/internal/wire"
@@ -84,7 +84,7 @@ func TestWrongOrMissingTokenFailsRemoteBackend(t *testing.T) {
 			if err := backendtest.Put(context.Background(), r, id, object("x"), "x"); err == nil {
 				t.Fatal("Put should fail without the right token")
 			}
-			if _, _, err := backendtest.Get(context.Background(), r, id); err == nil || errors.Is(err, backend.ErrMiss) {
+			if _, _, err := backendtest.Get(context.Background(), r, id); err == nil || errors.Is(err, cache.ErrMiss) {
 				t.Fatalf("Get should be a failure, not a miss, got %v", err)
 			}
 		})

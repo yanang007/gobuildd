@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gobuildd/backend"
-	"github.com/yanang007/gobuildd/backend/disk"
-	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/internal/bundler"
 	"github.com/yanang007/gobuildd/internal/client"
 	"github.com/yanang007/gobuildd/protocol/gocache"
@@ -32,11 +32,11 @@ type blockingRemote struct {
 	active  sync.WaitGroup
 }
 
-func (b *blockingRemote) Get(_ context.Context, ids [][]byte) ([]backend.GetResult, error) {
+func (b *blockingRemote) Get(_ context.Context, ids [][]byte) ([]cache.GetResult, error) {
 	return misses(ids), nil
 }
 
-func (b *blockingRemote) Put(_ context.Context, items []backend.PutItem) ([]error, error) {
+func (b *blockingRemote) Put(_ context.Context, items []cache.PutItem) ([]error, error) {
 	b.active.Add(1)
 	defer b.active.Done()
 	readAll(items)
@@ -45,16 +45,16 @@ func (b *blockingRemote) Put(_ context.Context, items []backend.PutItem) ([]erro
 	return make([]error, len(items)), nil
 }
 
-func misses(ids [][]byte) []backend.GetResult {
-	res := make([]backend.GetResult, len(ids))
+func misses(ids [][]byte) []cache.GetResult {
+	res := make([]cache.GetResult, len(ids))
 	for i := range res {
-		res[i].Err = backend.ErrMiss
+		res[i].Err = cache.ErrMiss
 	}
 	return res
 }
 
 // readAll reads and closes every item's content, like a remote sending it.
-func readAll(items []backend.PutItem) {
+func readAll(items []cache.PutItem) {
 	for _, it := range items {
 		if body, err := it.Open(); err == nil {
 			io.Copy(io.Discard, body)
@@ -66,11 +66,11 @@ func readAll(items []backend.PutItem) {
 // failingRemote rejects every put.
 type failingRemote struct{}
 
-func (failingRemote) Get(_ context.Context, ids [][]byte) ([]backend.GetResult, error) {
+func (failingRemote) Get(_ context.Context, ids [][]byte) ([]cache.GetResult, error) {
 	return misses(ids), nil
 }
 
-func (failingRemote) Put(context.Context, []backend.PutItem) ([]error, error) {
+func (failingRemote) Put(context.Context, []cache.PutItem) ([]error, error) {
 	return nil, errors.New("server unavailable")
 }
 
@@ -200,12 +200,12 @@ func (s *session) close() map[string]string {
 	return stats
 }
 
-func newChain(t *testing.T, remote backend.Backend) *chain.Chain {
+func newChain(t *testing.T, remote cache.Backend) *chain.Chain {
 	t.Helper()
 	return chainIn(t, t.TempDir(), remote)
 }
 
-func chainIn(t *testing.T, dir string, remote backend.Backend) *chain.Chain {
+func chainIn(t *testing.T, dir string, remote cache.Backend) *chain.Chain {
 	t.Helper()
 	local, err := disk.New(dir)
 	if err != nil {
@@ -288,11 +288,11 @@ type kindRemote struct {
 	calls  int
 }
 
-func (r *kindRemote) Get(_ context.Context, ids [][]byte) ([]backend.GetResult, error) {
+func (r *kindRemote) Get(_ context.Context, ids [][]byte) ([]cache.GetResult, error) {
 	return misses(ids), nil
 }
 
-func (r *kindRemote) Put(_ context.Context, items []backend.PutItem) ([]error, error) {
+func (r *kindRemote) Put(_ context.Context, items []cache.PutItem) ([]error, error) {
 	readAll(items)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -301,7 +301,7 @@ func (r *kindRemote) Put(_ context.Context, items []backend.PutItem) ([]error, e
 	for i, it := range items {
 		r.puts = append(r.puts, it.Object.Kind)
 		if r.refuse.Has(it.Object.Kind) {
-			errs[i] = &backend.RejectedError{Kind: it.Object.Kind}
+			errs[i] = &cache.RejectedError{Kind: it.Object.Kind}
 		}
 	}
 	return errs, nil

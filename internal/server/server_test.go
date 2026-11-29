@@ -16,10 +16,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gobuildd/backend"
-	"github.com/yanang007/gobuildd/backend/disk"
-	"github.com/yanang007/gobuildd/backend/remote"
-	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
+	"github.com/yanang007/gobuildd/cache/remote"
 	"github.com/yanang007/gobuildd/internal/backendtest"
 	"github.com/yanang007/gobuildd/internal/server"
 	"github.com/yanang007/gobuildd/internal/wire"
@@ -37,9 +37,9 @@ func start(t *testing.T, skip gocache.Set) *httptest.Server {
 	return srv
 }
 
-func object(body string, k gocache.Kind) backend.Object {
+func object(body string, k gocache.Kind) cache.Object {
 	sum := sha256.Sum256([]byte(body))
-	return backend.Object{OutputID: sum[:], Size: int64(len(body)), Kind: k}
+	return cache.Object{OutputID: sum[:], Size: int64(len(body)), Kind: k}
 }
 
 func id(seed string) []byte {
@@ -117,7 +117,7 @@ func TestMislabeledBodyIsRejectedBySniffing(t *testing.T) {
 	srv := start(t, gocache.SetOf(gocache.Index))
 	for _, declared := range []gocache.Kind{gocache.Other, gocache.Archive, ""} {
 		err := backendtest.Put(context.Background(), remote.New(srv.URL, nil), id("b"+string(declared)), object(indexBody, declared), indexBody)
-		var rej *backend.RejectedError
+		var rej *cache.RejectedError
 		if !errors.As(err, &rej) || rej.Kind != gocache.Index {
 			t.Errorf("index declared as %q: err %v, want a rejection naming index", declared, err)
 		}
@@ -196,7 +196,7 @@ func TestAcceptedBodiesAreStoredIntactAndVerified(t *testing.T) {
 	}
 	// Verification still applies after the head was read.
 	tampered := object("!<arch>\noriginal", "")
-	if err := backendtest.Put(ctx, r, id("e"), tampered, "!<arch>\ntampered"); err == nil || errors.Is(err, backend.ErrRejected) {
+	if err := backendtest.Put(ctx, r, id("e"), tampered, "!<arch>\ntampered"); err == nil || errors.Is(err, cache.ErrRejected) {
 		t.Fatalf("tampered put: err %v, want a corrupt failure", err)
 	}
 }
@@ -210,11 +210,11 @@ func TestSkipAllRefusesEveryKindButStillServesGets(t *testing.T) {
 	srv := start(t, gocache.SetOf(gocache.All[:]...))
 	for _, body := range []string{"", "plain", indexBody} {
 		err := backendtest.Put(ctx, remote.New(srv.URL, nil), id("g"+body), object(body, ""), body)
-		if !errors.Is(err, backend.ErrRejected) {
+		if !errors.Is(err, cache.ErrRejected) {
 			t.Errorf("put %q with all skipped: err %v", body, err)
 		}
 	}
-	if _, _, err := backendtest.Get(ctx, remote.New(srv.URL, nil), id("h")); !errors.Is(err, backend.ErrMiss) {
+	if _, _, err := backendtest.Get(ctx, remote.New(srv.URL, nil), id("h")); !errors.Is(err, cache.ErrMiss) {
 		t.Fatalf("get should still be served, got %v", err)
 	}
 }
