@@ -18,15 +18,14 @@ import (
 	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
+var compileOutputs = map[string]string{"-o": "out/pkg.a", "-asmhdr": "out/asm.h"}
 var dependencyName = regexp.MustCompile(`^dep/[0-9]+$`)
+var embedName = regexp.MustCompile(`^embed/[0-9]+$`)
 var sourceName = regexp.MustCompile(`^src/[0-9]+/[^/]+\.go$`)
 
-// A plain compile has exactly one output, one importcfg, Go sources and the
-// package archives referenced by that config. The stager creates these paths.
+// Validate staged paths against the files declared by compiler arguments.
 func validate(a executor.Action, inv toolexec.CompileInvocation) error {
-	if !slices.Equal(a.Outputs, []string{"out/pkg.a"}) {
-		return fmt.Errorf("unsupported outputs")
-	}
+	var outputs []string
 	declared := map[string]bool{}
 	for _, arg := range inv.Args {
 		switch arg.Kind {
@@ -37,12 +36,13 @@ func validate(a executor.Action, inv toolexec.CompileInvocation) error {
 				return fmt.Errorf("invalid source path")
 			}
 		case toolexec.OutputFile:
-			if arg.Flag != "-o" || arg.Value != a.Outputs[0] {
+			if name, ok := compileOutputs[arg.Flag]; !ok || arg.Value != name {
 				return fmt.Errorf("unexpected output %s", arg.Flag)
 			}
+			outputs = append(outputs, arg.Value)
 			continue
 		case toolexec.InputFile:
-			if arg.Flag != "-importcfg" || arg.Value != "cfg/importcfg" {
+			if arg.Value != "cfg/"+arg.Flag[1:] {
 				return fmt.Errorf("unexpected input %s", arg.Flag)
 			}
 		default:
@@ -53,9 +53,12 @@ func validate(a executor.Action, inv toolexec.CompileInvocation) error {
 		}
 		declared[arg.Value] = true
 	}
+	if !slices.Equal(outputs, a.Outputs) {
+		return fmt.Errorf("unexpected output manifest")
+	}
 	folded := map[string]bool{}
 	for name, d := range a.Inputs {
-		if _, err := filepath.Localize(name); err != nil || !d.Valid() || (!declared[name] && !dependencyName.MatchString(name)) {
+		if _, err := filepath.Localize(name); err != nil || !d.Valid() || (!declared[name] && !dependencyName.MatchString(name) && !embedName.MatchString(name)) {
 			return fmt.Errorf("invalid input %q", name)
 		}
 		lower := strings.ToLower(name)
@@ -134,7 +137,7 @@ func (s *server) run(ctx context.Context, a executor.Action) executor.Result {
 			return fail(executor.InternalError, err)
 		}
 	}
-	if err := checkImportConfig(dir, a.Inputs); err != nil {
+	if err := checkConfigs(dir, a.Inputs); err != nil {
 		return fail(executor.ExecFailed, err)
 	}
 	if err := os.Mkdir(filepath.Join(dir, "out"), 0700); err != nil {
@@ -158,16 +161,19 @@ func (s *server) run(ctx context.Context, a executor.Action) executor.Result {
 		res.ExitCode = exit.ExitCode()
 		return res
 	}
-	f, err := os.Open(filepath.Join(dir, "out", "pkg.a"))
-	if err != nil {
-		return fail(executor.InternalError, err)
+	res.Outputs = make(map[string]executor.Digest)
+	for _, name := range a.Outputs {
+		f, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			return fail(executor.InternalError, err)
+		}
+		d, err := s.cas.storeOutput(f)
+		f.Close()
+		if err != nil {
+			return fail(executor.InternalError, err)
+		}
+		res.Outputs[name] = d
 	}
-	defer f.Close()
-	d, err := s.cas.storeOutput(f)
-	if err != nil {
-		return fail(executor.InternalError, err)
-	}
-	res.Outputs = map[string]executor.Digest{"out/pkg.a": d}
 	return res
 }
 
@@ -211,28 +217,45 @@ func (s *server) stage(dir, name string, d executor.Digest) error {
 	return closeErr
 }
 
-func checkImportConfig(dir string, inputs map[string]executor.Digest) error {
-	if inputs["cfg/importcfg"].Size > executor.MaxMessageBytes {
-		return fmt.Errorf("importcfg too large")
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "cfg", "importcfg"))
-	if err != nil {
-		return err
-	}
-	cfg, err := toolexec.ParseImportConfig(data)
-	if err != nil {
-		return err
-	}
-	deps := map[string]bool{}
-	for _, file := range cfg.PackageFile {
-		if _, ok := inputs[file]; !ok || !dependencyName.MatchString(file) {
-			return fmt.Errorf("invalid packagefile %q", file)
+func checkConfigs(dir string, inputs map[string]executor.Digest) error {
+	referenced := map[string]bool{}
+	for _, name := range []string{"cfg/importcfg", "cfg/embedcfg"} {
+		d, ok := inputs[name]
+		if !ok {
+			continue
 		}
-		deps[file] = true
+		if d.Size > executor.MaxMessageBytes {
+			return fmt.Errorf("%s too large", name)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return err
+		}
+		var files map[string]string
+		var pattern *regexp.Regexp
+		if name == "cfg/importcfg" {
+			cfg, err := toolexec.ParseImportConfig(data)
+			if err != nil {
+				return err
+			}
+			files, pattern = cfg.PackageFile, dependencyName
+		} else {
+			cfg, err := toolexec.ParseEmbedConfig(data)
+			if err != nil {
+				return err
+			}
+			files, pattern = cfg.Files, embedName
+		}
+		for _, file := range files {
+			if _, ok := inputs[file]; !ok || !pattern.MatchString(file) {
+				return fmt.Errorf("invalid %s reference %q", name, file)
+			}
+			referenced[file] = true
+		}
 	}
 	for name := range inputs {
-		if path.Dir(name) == "dep" && !deps[name] {
-			return fmt.Errorf("unreferenced archive %q", name)
+		if (path.Dir(name) == "dep" || path.Dir(name) == "embed") && !referenced[name] {
+			return fmt.Errorf("unreferenced input %q", name)
 		}
 	}
 	return nil

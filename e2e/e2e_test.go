@@ -35,6 +35,13 @@ var gobuilddBin, serverBin string
 const echoArgsEnv = "GOBUILDD_E2E_ECHO_ARGS"
 
 func TestMain(m *testing.M) {
+	if os.Getenv("GOBUILDD_E2E_COMPILE_ORACLE") != "" {
+		if err := compileOracle(os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if os.Getenv(echoArgsEnv) != "" {
 		json.NewEncoder(os.Stdout).Encode(os.Args[1:])
 		os.Exit(0)
