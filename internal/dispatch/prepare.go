@@ -5,11 +5,14 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"go/scanner"
+	"go/token"
 	"io"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -44,7 +47,7 @@ func (b blob) open() (io.ReadCloser, error) {
 type prepared struct {
 	action      executor.Action
 	blobs       map[executor.Digest]blob
-	output      string
+	outputs     map[string]string
 	diagnostics []string // staged name, original spelling pairs
 }
 
@@ -63,40 +66,112 @@ func (p *prepared) add(name string, b blob) error {
 	return nil
 }
 
-func (p *prepared) importcfg(local string) error {
+var lineFilename = regexp.MustCompile(`^(.*?):[0-9]+(:[0-9]+)?$`)
+
+// The compiler applies its host's slash normalization after -trimpath, even
+// to names in line directives. Cover and cgo can emit Windows paths there.
+// Give those names exact rewrites so a Unix compiler produces identical bytes.
+func (p *prepared) addSource(name, file string, rules []toolexec.TrimpathRule, directives map[string]string) error {
+	b := blob{file: file}
+	r, err := b.open()
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	d, err := executor.Copy(io.Discard, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	p.action.Inputs[name], p.blobs[d] = d, b
+	if !bytes.ContainsRune(data, '\\') || (!bytes.Contains(data, []byte("//line ")) && !bytes.Contains(data, []byte("/*line "))) {
+		return nil
+	}
+	var lex scanner.Scanner
+	lex.Init(token.NewFileSet().AddFile(file, -1, len(data)), data, nil, scanner.ScanComments)
+	for {
+		_, tok, literal := lex.Scan()
+		if tok == token.EOF {
+			return nil
+		}
+		if tok != token.COMMENT {
+			continue
+		}
+		var directive string
+		switch {
+		case strings.HasPrefix(literal, "//line "):
+			directive = literal[len("//line "):]
+		case strings.HasPrefix(literal, "/*line "):
+			directive = strings.TrimSuffix(literal[len("/*line "):], "*/")
+		default:
+			continue
+		}
+		m := lineFilename.FindStringSubmatch(directive)
+		if m == nil || !strings.ContainsRune(m[1], '\\') {
+			continue
+		}
+		path := m[1]
+		logical, ok := sourcePath(path, rules)
+		if !ok {
+			logical = filepath.ToSlash(path)
+		}
+		if strings.Contains(path, ";") || strings.Contains(logical, "=>") || strings.ContainsAny(logical, ";\\") {
+			return fmt.Errorf("unrepresentable line directive %q", path)
+		}
+		directives[path] = logical
+	}
+}
+
+func (p *prepared) config(flag, local, staged string) error {
 	info, err := os.Stat(local)
 	if err != nil {
 		return err
 	}
 	if !info.Mode().IsRegular() || info.Size() > executor.MaxMessageBytes {
-		return fmt.Errorf("invalid importcfg")
+		return fmt.Errorf("invalid %s", flag)
 	}
 	data, err := os.ReadFile(local)
 	if err != nil {
 		return err
 	}
-	cfg, err := toolexec.ParseImportConfig(data)
-	if err != nil {
-		return err
+	var files map[string]string
+	var marshal func() ([]byte, error)
+	var prefix string
+	switch flag {
+	case "-embedcfg":
+		cfg, err := toolexec.ParseEmbedConfig(data)
+		if err != nil {
+			return err
+		}
+		files, marshal, prefix = cfg.Files, cfg.Marshal, "embed/"
+	case "-importcfg":
+		cfg, err := toolexec.ParseImportConfig(data)
+		if err != nil {
+			return err
+		}
+		files, marshal, prefix = cfg.PackageFile, cfg.Marshal, "dep/"
 	}
 	names := map[string]string{}
-	for _, pkg := range slices.Sorted(maps.Keys(cfg.PackageFile)) {
-		file := cfg.PackageFile[pkg]
+	for _, key := range slices.Sorted(maps.Keys(files)) {
+		file := files[key]
 		name, ok := names[file]
 		if !ok {
-			name = "dep/" + strconv.Itoa(len(names))
+			name = prefix + strconv.Itoa(len(names))
 			if err := p.add(name, blob{file: file}); err != nil {
 				return err
 			}
 			names[file] = name
 		}
-		cfg.PackageFile[pkg] = name
+		files[key] = name
 	}
-	data, err = cfg.Marshal()
+	data, err = marshal()
 	if err != nil {
 		return err
 	}
-	return p.add("cfg/importcfg", blob{data: data})
+	return p.add(staged, blob{data: data})
 }
 
 func prepare(ctx context.Context, ev toolexec.Event, env []string) (*prepared, error) {
@@ -117,6 +192,14 @@ func prepare(ctx context.Context, ev toolexec.Event, env []string) (*prepared, e
 	if err != nil {
 		return nil, err
 	}
+	// Go always strips its work directory. A build with -trimpath also
+	// maps the package directory to an import path, even when all sources
+	// (cgo, coverage or testmain) were generated in the work directory.
+	if !slices.ContainsFunc(inv.Trimpath, func(rule toolexec.TrimpathRule) bool {
+		return rule.Replacement != "" && !filepath.IsAbs(rule.Replacement)
+	}) {
+		return nil, fmt.Errorf("missing package trimpath")
+	}
 	settings := map[string]string{"GOOS": runtime.GOOS, "GOARCH": runtime.GOARCH}
 	for _, k := range executor.EnvNames() {
 		if e[k] != "" {
@@ -126,12 +209,13 @@ func prepare(ctx context.Context, ev toolexec.Event, env []string) (*prepared, e
 	p := &prepared{action: executor.Action{
 		ImportPath: toolexec.MatchImportPath(ev.ImportPath),
 		Platform:   map[string]string{executor.Tool: "compile", executor.Version: version, executor.Target: settings["GOOS"] + "/" + settings["GOARCH"]},
-		Command:    executor.Command{Environment: settings}, Inputs: map[string]executor.Digest{}, Outputs: []string{"out/pkg.a"},
-	}, blobs: map[executor.Digest]blob{}}
+		Command:    executor.Command{Environment: settings}, Inputs: map[string]executor.Digest{},
+	}, blobs: map[executor.Digest]blob{}, outputs: map[string]string{}}
 	if _, err := p.action.Environment(); err != nil {
 		return nil, err
 	}
 	var rewrites []string
+	directives := map[string]string{}
 	var trim *toolexec.CompileArg
 	for i := range inv.Args {
 		arg := &inv.Args[i]
@@ -141,19 +225,27 @@ func prepare(ctx context.Context, ev toolexec.Event, env []string) (*prepared, e
 				trim = arg
 			}
 		case toolexec.InputFile:
-			if arg.Flag != "-importcfg" {
-				return nil, fmt.Errorf("unsupported %s", arg.Flag)
+			staged := "cfg/" + arg.Flag[1:]
+			switch arg.Flag {
+			case "-importcfg", "-embedcfg":
+				err = p.config(arg.Flag, arg.Value, staged)
+			case "-symabis", "-coveragecfg", "-pgoprofile":
+				err = p.add(staged, blob{file: arg.Value})
+			default:
+				return nil, fmt.Errorf("unsupported input %s", arg.Flag)
 			}
-			if err := p.importcfg(arg.Value); err != nil {
+			if err != nil {
 				return nil, err
 			}
-			arg.Value = "cfg/importcfg"
+			arg.Value = staged
 		case toolexec.OutputFile:
-			if arg.Flag != "-o" {
-				return nil, fmt.Errorf("unsupported %s", arg.Flag)
+			name := "out/pkg.a"
+			if arg.Flag == "-asmhdr" {
+				name = "out/asm.h"
 			}
-			p.output = arg.Value
-			arg.Value = "out/pkg.a"
+			p.outputs[name] = arg.Value
+			p.action.Outputs = append(p.action.Outputs, name)
+			arg.Value = name
 		case toolexec.SourceFile:
 			abs, err := filepath.Abs(arg.Value)
 			if err != nil {
@@ -167,7 +259,7 @@ func prepare(ctx context.Context, ev toolexec.Event, env []string) (*prepared, e
 			if strings.ContainsAny(name, ";") || strings.Contains(logical, "=>") || strings.Contains(logical, ";") {
 				return nil, fmt.Errorf("unrepresentable trimpath")
 			}
-			if err := p.add(name, blob{file: abs}); err != nil {
+			if err := p.addSource(name, abs, inv.Trimpath, directives); err != nil {
 				return nil, err
 			}
 			rewrites = append(rewrites, "${INPUT_ROOT}/"+name+"=>"+logical)
@@ -178,15 +270,20 @@ func prepare(ctx context.Context, ev toolexec.Event, env []string) (*prepared, e
 			arg.Value = name
 		}
 	}
-	// Keep the original rules for //line directives inside source files.
+	// More specific literal filenames must precede any directory prefix.
+	paths := slices.Sorted(maps.Keys(directives))
+	slices.Reverse(paths)
+	for _, path := range paths {
+		rewrites = append(rewrites, path+"=>"+directives[path])
+	}
+	// Keep the original rules for other //line directives.
 	trim.Value = strings.Join(rewrites, ";") + ";" + trim.Value
 	p.action.Command.Arguments = inv.Argv()
 	return p, nil
 }
 
 // sourcePath follows cmd/internal/objabi's first-match, ASCII case folding
-// and separator folding. A work-directory deletion alone is insufficient to
-// identify a package built with go build -trimpath.
+// and separator folding. An empty replacement strips the directory prefix.
 func sourcePath(file string, rules []toolexec.TrimpathRule) (string, bool) {
 	for _, rule := range rules {
 		n := len(rule.Prefix)
@@ -202,7 +299,10 @@ func sourcePath(file string, rules []toolexec.TrimpathRule) (string, bool) {
 		}
 		if match {
 			if rule.Replacement == "" {
-				return "", false
+				if n >= len(file) {
+					return "??", true
+				}
+				return filepath.ToSlash(file[n+1:]), true
 			}
 			return filepath.ToSlash(rule.Replacement + file[n:]), true
 		}

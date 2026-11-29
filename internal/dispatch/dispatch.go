@@ -81,10 +81,10 @@ func Try(ctx context.Context, ev toolexec.Event, env []string, stdout, stderr io
 	}
 	switch result.Status {
 	case executor.OK:
-		if result.ExitCode != 0 || len(result.Outputs) != 1 {
+		if result.ExitCode != 0 || len(result.Outputs) != len(p.outputs) {
 			return 0, fmt.Errorf("invalid successful result")
 		}
-		if err := p.download(ctx, client, result.Outputs["out/pkg.a"]); err != nil {
+		if err := p.download(ctx, client, result.Outputs); err != nil {
 			return 0, err
 		}
 	case executor.CompileError:
@@ -119,22 +119,34 @@ func (p *prepared) upload(ctx context.Context, c *remote.Client, digests []execu
 	return nil
 }
 
-func (p *prepared) download(ctx context.Context, c *remote.Client, d executor.Digest) error {
-	if !d.Valid() {
-		return fmt.Errorf("missing or invalid output digest")
+func (p *prepared) download(ctx context.Context, c *remote.Client, outputs map[string]executor.Digest) error {
+	// Verify all files before publishing any of them to the Go work directory.
+	staged := make(map[string]string)
+	for _, name := range p.action.Outputs {
+		d := outputs[name]
+		if !d.Valid() {
+			return fmt.Errorf("missing or invalid output digest for %s", name)
+		}
+		dst := p.outputs[name]
+		f, err := os.CreateTemp(filepath.Dir(dst), ".gobuildd-")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(f.Name())
+		err = c.Download(ctx, d, f)
+		closeErr := f.Close()
+		if err != nil {
+			return err
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		staged[name] = f.Name()
 	}
-	f, err := os.CreateTemp(filepath.Dir(p.output), ".gobuildd-")
-	if err != nil {
-		return err
+	for _, name := range p.action.Outputs {
+		if err := fsx.Rename(staged[name], p.outputs[name]); err != nil {
+			return err
+		}
 	}
-	defer os.Remove(f.Name())
-	err = c.Download(ctx, d, f)
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return fsx.Rename(f.Name(), p.output)
+	return nil
 }
