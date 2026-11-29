@@ -2,6 +2,7 @@ package native
 
 import (
 	"container/list"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -158,12 +159,12 @@ func (c *scratchCAS) upload(d executor.Digest, r io.Reader) error {
 	return err
 }
 
-func (c *scratchCAS) storeOutput(f *os.File) (executor.Digest, error) {
+func (c *scratchCAS) storeOutput(ctx context.Context, f *os.File) (executor.Digest, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return executor.Digest{}, err
 	}
-	return c.write(f, info.Size(), nil)
+	return c.write(executor.WithContext(ctx, f), info.Size(), nil)
 }
 
 func (c *scratchCAS) write(r io.Reader, size int64, want *executor.Digest) (executor.Digest, error) {

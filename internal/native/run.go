@@ -1,10 +1,10 @@
 package native
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -18,7 +18,6 @@ import (
 	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
-var compileOutputs = map[string]string{"-o": "out/pkg.a", "-asmhdr": "out/asm.h"}
 var dependencyName = regexp.MustCompile(`^dep/[0-9]+$`)
 var embedName = regexp.MustCompile(`^embed/[0-9]+$`)
 var sourceName = regexp.MustCompile(`^src/[0-9]+/[^/]+\.go$`)
@@ -36,7 +35,7 @@ func validate(a executor.Action, inv toolexec.CompileInvocation) error {
 				return fmt.Errorf("invalid source path")
 			}
 		case toolexec.OutputFile:
-			if name, ok := compileOutputs[arg.Flag]; !ok || arg.Value != name {
+			if name, ok := executor.CompileOutput(arg.Flag); !ok || arg.Value != name {
 				return fmt.Errorf("unexpected output %s", arg.Flag)
 			}
 			outputs = append(outputs, arg.Value)
@@ -70,15 +69,28 @@ func validate(a executor.Action, inv toolexec.CompileInvocation) error {
 	return nil
 }
 
-type cappedBuffer struct{ data bytes.Buffer }
-
-func (b *cappedBuffer) Write(p []byte) (int, error) {
-	n := len(p)
-	b.data.Write(p[:min(n, executor.MaxDiagnosticBytes-b.data.Len())])
-	return n, nil
+// Read small streams inline. Large streams stay on disk and travel through
+// the same digest-verified blob endpoint as compiler outputs.
+func (s *server) diagnostic(ctx context.Context, f *os.File, blobs bool) ([]byte, *executor.Digest, error) {
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, nil, err
+	}
+	if size <= executor.MaxDiagnosticBytes {
+		data, err := io.ReadAll(io.LimitReader(f, size))
+		return data, nil, err
+	}
+	if !blobs {
+		return nil, nil, fmt.Errorf("client does not support diagnostic blobs")
+	}
+	d, err := s.cas.storeOutput(ctx, f)
+	return nil, &d, err
 }
 
-func (s *server) run(ctx context.Context, a executor.Action, tag string) executor.Result {
+func (s *server) run(ctx context.Context, a executor.Action, tag string, diagnosticBlobs bool) executor.Result {
 	version := a.Platform[executor.Version]
 	if a.Platform[executor.Tool] != "compile" || len(version) > 512 || !strings.HasPrefix(version, "compile version ") {
 		return fail(executor.NoToolchain, fmt.Errorf("unknown compiler"))
@@ -136,7 +148,10 @@ func (s *server) run(ctx context.Context, a executor.Action, tag string) executo
 		if err := ctx.Err(); err != nil {
 			return fail(executor.ExecFailed, err)
 		}
-		err := s.stage(dir, name, d, tag)
+		err := s.stage(ctx, dir, name, d, tag)
+		if ctx.Err() != nil {
+			return fail(executor.ExecFailed, ctx.Err())
+		}
 		if os.IsNotExist(err) {
 			return executor.Result{Status: executor.MissingInputs, Fallback: true, Missing: missing(s, a.Inputs, d)}
 		}
@@ -151,16 +166,43 @@ func (s *server) run(ctx context.Context, a executor.Action, tag string) executo
 		return fail(executor.InternalError, err)
 	}
 	executor.ExpandInputRoot(&inv, filepath.ToSlash(dir))
-	cmd := exec.CommandContext(ctx, binary, inv.Argv()...)
+	args := inv.Argv()
+	// Source-specific trimpath rules can grow well beyond the original
+	// command's length. Go tools accept one escaped argument per line.
+	argBytes := 0
+	for _, arg := range args {
+		argBytes += len(arg) + 1
+	}
+	if argBytes > 14<<10 {
+		encoder := strings.NewReplacer("\\", "\\\\", "\n", "\\n")
+		var data strings.Builder
+		for _, arg := range args {
+			encoder.WriteString(&data, arg)
+			data.WriteByte('\n')
+		}
+		if err := os.WriteFile(filepath.Join(dir, "args"), []byte(data.String()), 0600); err != nil {
+			return fail(executor.InternalError, err)
+		}
+		args = []string{"@args"}
+	}
+	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = dir
 	cmd.Env = env
-	var stdout, stderr cappedBuffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	stdout, err := os.Create(filepath.Join(dir, "stdout"))
+	if err != nil {
+		return fail(executor.InternalError, err)
+	}
+	defer stdout.Close()
+	stderr, err := os.Create(filepath.Join(dir, "stderr"))
+	if err != nil {
+		return fail(executor.InternalError, err)
+	}
+	defer stderr.Close()
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	phase("run")
 	err = runCompiler(ctx, cmd, filepath.Join(dir, "out"))
 	phase("")
-	res := executor.Result{Status: executor.OK, Stdout: stdout.data.Bytes(), Stderr: stderr.data.Bytes()}
+	res := executor.Result{Status: executor.OK}
 	if err != nil {
 		var exit *exec.ExitError
 		if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() < 1 || (runtime.GOOS == "windows" && uint32(exit.ExitCode()) >= 0xc0000000) {
@@ -168,6 +210,16 @@ func (s *server) run(ctx context.Context, a executor.Action, tag string) executo
 		}
 		res.Status = executor.CompileError
 		res.ExitCode = exit.ExitCode()
+	}
+	res.Stdout, res.StdoutDigest, err = s.diagnostic(ctx, stdout, diagnosticBlobs)
+	if err != nil {
+		return fail(executor.InternalError, err)
+	}
+	res.Stderr, res.StderrDigest, err = s.diagnostic(ctx, stderr, diagnosticBlobs)
+	if err != nil {
+		return fail(executor.InternalError, err)
+	}
+	if res.Status == executor.CompileError {
 		return res
 	}
 	res.Outputs = make(map[string]executor.Digest)
@@ -176,7 +228,7 @@ func (s *server) run(ctx context.Context, a executor.Action, tag string) executo
 		if err != nil {
 			return fail(executor.InternalError, err)
 		}
-		d, err := s.cas.storeOutput(f)
+		d, err := s.cas.storeOutput(ctx, f)
 		f.Close()
 		if err != nil {
 			return fail(executor.InternalError, err)
@@ -204,7 +256,7 @@ func missing(s *server, inputs map[string]executor.Digest, first executor.Digest
 	return result
 }
 
-func (s *server) stage(dir, name string, d executor.Digest, tag string) error {
+func (s *server) stage(ctx context.Context, dir, name string, d executor.Digest, tag string) error {
 	blob, source, err := s.open(d)
 	if err != nil {
 		return err
@@ -218,7 +270,7 @@ func (s *server) stage(dir, name string, d executor.Digest, tag string) error {
 	if err != nil {
 		return err
 	}
-	err = d.Verify(f, blob)
+	err = d.Verify(f, executor.WithContext(ctx, blob))
 	closeErr := f.Close()
 	if err != nil {
 		return err

@@ -42,7 +42,7 @@ func TestDispatchPlainBuild(t *testing.T) {
 	localCache, remoteCache := freshGOCACHE(t), freshGOCACHE(t)
 	out := filepath.Join(t.TempDir(), "program")
 	build := []string{"build", "-trimpath", "-o", out, "."}
-	if code, stderr := goWith(t, dir, localCache, build); code != 0 {
+	if code, stderr := goWith(t, dir, localCache, build, "GODEBUG=goindex=0"); code != 0 {
 		t.Fatalf("local build: exit %d\n%s", code, stderr)
 	}
 	localBinary, err := os.ReadFile(out)
@@ -90,7 +90,7 @@ func TestDispatchPlainBuild(t *testing.T) {
 	}
 	defer observed.Close()
 	records := t.TempDir()
-	env := []string{"GOBUILDD_EXEC_DEBUG_RECORD=" + records, "GOFLAGS=" + toolexecFlags(), "GOBUILDD_URL=" + observed.URL,
+	env := []string{"GODEBUG=goindex=0", "GOBUILDD_EXEC_DEBUG_RECORD=" + records, "GOFLAGS=" + toolexecFlags(), "GOBUILDD_URL=" + observed.URL,
 		"GOBUILDD_EXEC_URL=", "GOBUILDD_DISPATCH_PACKAGES=^example[.]com/fixture/greet$"}
 	if code, stderr := goWith(t, dir, remoteCache, build, env...); code != 0 {
 		t.Fatalf("dispatched build: exit %d\n%s", code, stderr)

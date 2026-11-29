@@ -142,7 +142,7 @@ func TestUnsupportedCompile(t *testing.T) {
 }
 
 func TestCompilerVersion(t *testing.T) {
-	args := capturedCompiles(t)["plain"]
+	args := append([]string{"-race", "-installsuffix", "race"}, capturedCompiles(t)["plain"]...)
 	for _, version := range []string{"compile version go1.25.12", "compile version go1.26.11 X:someexperiment\n"} {
 		if _, err := toolexec.ParseCompile(version, args); err != nil {
 			t.Errorf("%s: %v", version, err)

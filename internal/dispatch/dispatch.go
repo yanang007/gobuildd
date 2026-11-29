@@ -1,6 +1,8 @@
 package dispatch
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/yanang007/gobuildd/executor"
@@ -132,12 +133,14 @@ func Try(ctx context.Context, ev toolexec.Event, env []string, stdout, stderr io
 		return 0, fmt.Errorf("oversize diagnostics")
 	}
 	switch result.Status {
+	case executor.NoToolchain, executor.MissingInputs, executor.ExecFailed, executor.InternalError, executor.RejectedResources, executor.QueueTimeout:
+		// The executor explicitly denied fallback. Report a failed tool run.
+		if result.ExitCode <= 0 || result.ExitCode > 255 {
+			result.ExitCode = 1
+		}
 	case executor.OK:
 		if result.ExitCode != 0 || len(result.Outputs) != len(p.outputs) {
 			return 0, fmt.Errorf("invalid successful result")
-		}
-		if err := p.download(ctx, client, result.Outputs); err != nil {
-			return 0, err
 		}
 	case executor.CompileError:
 		if result.ExitCode <= 0 || result.ExitCode > 255 {
@@ -146,10 +149,82 @@ func Try(ctx context.Context, ev toolexec.Event, env []string, stdout, stderr io
 	default:
 		return 0, fmt.Errorf("unrecognized executor result %q", result.Status)
 	}
-	names := strings.NewReplacer(p.diagnostics...)
-	names.WriteString(stdout, string(result.Stdout))
-	names.WriteString(stderr, string(result.Stderr))
+	// Verify both streams before publishing any output to Go.
+	var streams []io.Reader
+	for _, stream := range []struct {
+		inline []byte
+		digest *executor.Digest
+	}{{result.Stdout, result.StdoutDigest}, {result.Stderr, result.StderrDigest}} {
+		if stream.digest == nil {
+			streams = append(streams, bytes.NewReader(stream.inline))
+			continue
+		}
+		if len(stream.inline) != 0 || !stream.digest.Valid() {
+			return 0, fmt.Errorf("invalid diagnostic stream")
+		}
+		f, err := os.CreateTemp("", "gobuildd-diagnostic-*")
+		if err != nil {
+			return 0, err
+		}
+		defer os.Remove(f.Name())
+		defer f.Close()
+		if err := client.Download(ctx, *stream.digest, f); err != nil {
+			return 0, err
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return 0, err
+		}
+		streams = append(streams, f)
+	}
+	if result.Status == executor.OK {
+		if err := p.download(ctx, client, result.Outputs); err != nil {
+			return 0, err
+		}
+	}
+	for i, dst := range []io.Writer{stdout, stderr} {
+		if err := p.writeDiagnostics(dst, streams[i]); err != nil {
+			return 1, nil // output already started, do not repeat the compile
+		}
+	}
 	return result.ExitCode, nil
+}
+
+// Compiler position fields begin a diagnostic line, sometimes indented.
+// A quoted literal in the message can contain the very same staged spelling.
+func (p *prepared) writeDiagnostics(dst io.Writer, src io.Reader) error {
+	r := bufio.NewReader(src)
+	first := true
+	for {
+		line, err := r.ReadSlice('\n')
+		if first {
+			pos := bytes.TrimLeft(line, " \t")
+			name, rest, ok := bytes.Cut(pos, []byte(":"))
+			if ok && len(rest) != 0 && rest[0] >= '0' && rest[0] <= '9' {
+				if original, mapped := p.diagnostics[string(name)]; mapped {
+					if _, err := dst.Write(line[:len(line)-len(pos)]); err != nil {
+						return err
+					}
+					if _, err := io.WriteString(dst, original); err != nil {
+						return err
+					}
+					line = pos[len(name):]
+				}
+			}
+		}
+		if _, writeErr := dst.Write(line); writeErr != nil {
+			return writeErr
+		}
+		switch err {
+		case nil:
+			first = true
+		case bufio.ErrBufferFull:
+			first = false
+		case io.EOF:
+			return nil
+		default:
+			return err
+		}
+	}
 }
 
 func (p *prepared) upload(ctx context.Context, c *remote.Client, digests []executor.Digest) error {

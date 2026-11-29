@@ -159,3 +159,32 @@ func TestDispatchClientFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestExecutorCanDenyLocalRetry(t *testing.T) {
+	for _, status := range []string{executor.NoToolchain, executor.MissingInputs, executor.ExecFailed,
+		executor.InternalError, executor.RejectedResources, executor.QueueTimeout} {
+		t.Run(status, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/exec/find-missing" {
+					json.NewEncoder(w).Encode(executor.FindMissingResponse{})
+					return
+				}
+				json.NewEncoder(w).Encode(executor.Result{Status: status, Fallback: false, Message: "executor detail"})
+			}))
+			defer server.Close()
+			dir := t.TempDir()
+			for name, data := range map[string]string{"go.mod": "module example.com/denied\n\ngo 1.25\n", "ok.go": "package ok\n"} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			traceEnv, finish := dispatchTrace(t)
+			env := append(traceEnv, "GOFLAGS="+toolexecFlags(), "GOBUILDD_EXEC_URL="+server.URL, "GOBUILDD_DISPATCH_PACKAGES=^example[.]com/denied$")
+			code, stderr := goWith(t, dir, t.TempDir(), []string{"build", "-trimpath", "."}, env...)
+			if code == 0 || strings.Contains(stderr, "executor detail") {
+				t.Fatalf("build exit %d, stderr %q", code, stderr)
+			}
+			checkDispatchSpan(t, finish(), "example.com/denied", "remote")
+		})
+	}
+}

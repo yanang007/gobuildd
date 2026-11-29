@@ -268,7 +268,7 @@ func (s *server) execute(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 	}
 	tag := wire.NodeTagOf(r)
-	res := s.run(ctx, req.Action, tag)
+	res := s.run(ctx, req.Action, tag, r.Header.Get(executor.DiagnosticBlobsHeader) == "1")
 	if s.metrics != nil {
 		s.metrics.action(req.Action, tag, res.Status)
 	}
