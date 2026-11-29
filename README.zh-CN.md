@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-GoBuild.d（`gobuildd`）用于加速 CI 中的 Go 构建。名字里的 `d` 代表 distributed（分布式）：构建工作在多台机器之间共享，目前通过远程构建缓存实现，下一步计划支持远程编译。
+GoBuild.d（`gobuildd`）中的 `d` 代表 distributed（分布式）。CI 运行器之间共享 Go 构建缓存。某个包的编译内存需求超出运行器容量时，还可以将该编译步骤交给内存更大的机器。[远程编译指南](docs/zh-CN/remote-compile.md)
 
 面向内网 CI 的自建 Go 构建缓存。两个二进制，以相同版本一起发布：
 
@@ -215,13 +215,13 @@ go build std
 | `GOBUILDD_SHARE`         | 未设置（Docker 镜像中为 `1`）             | 设为 `1` 时启用共享模式（见上文）。 |
 | `GOBUILDD_DIR`           | `<用户缓存目录>/gobuildd`，共享模式下为 `go env GOCACHE`（Docker 镜像中为 `/cache`） | 缓存目录。 |
 | `GOBUILDD_ADDR`          | `:8080`                                   | 监听地址。 |
-| `GOBUILDD_TOKEN`         | 未设置                                    | 设置后，`/cache/*` 需要 `Authorization: Bearer <token>`。未设置时服务端输出警告，并接受匿名读写。 |
+| `GOBUILDD_TOKEN`         | 未设置                                    | 设置后，`/cache/*` 和已启用的 `/exec/*` 接口都需要 `Authorization: Bearer <token>`。未设置时两者均接受匿名请求。 |
 | `GOBUILDD_METRICS_PULL`  | 未设置                                    | 设为 `1` 时在 `/metrics` 提供 Prometheus 指标。 |
 | `GOBUILDD_PUSHGATEWAY`   | 未设置                                    | Pushgateway 地址。设置后定期推送指标，退出时再推送一次。 |
 | `GOBUILDD_PUSH_INTERVAL` | `15s`                                     | 推送间隔。 |
 | `GOBUILDD_SKIP_KINDS`    | `index`                                   | 上传时拒绝的条目类型（见[缓存条目类型](#缓存条目类型)）。不影响 get。 |
 | `GOBUILDD_UPLOAD_BATCH_ITEMS` | `256`                                | 一次上传请求最多接受的对象数，超过时返回 `413`。变量名和默认值与客户端相同。 |
-| `GOBUILDD_EXECUTOR` | 关闭 | 设为 `1` 或传入 `-executor` 开启远程编译。 |
+| `GOBUILDD_EXECUTOR` | 关闭 | 设为 `1` 或传入 `-executor` 开启远程编译。[容量、需求规则与工具链](docs/zh-CN/remote-compile.md#配置执行节点) |
 | `GOBUILDD_EXEC_DIR` | `<缓存目录>/executor` | 此执行器专用的工作目录。启动时清理中断的编译任务和未完成的上传。 |
 | `GOBUILDD_EXEC_CAS_BYTES` | `4294967296` | 临时 CAS 的容量（字节，默认 4 GiB），包括上传中的文件和编译产物。执行器优先淘汰最久未访问的数据。 |
 | `GOBUILDD_EXEC_GOROOTS` | 未设置 | 额外的 GOROOT 绝对路径通配模式，以系统路径列表分隔符分隔。相同编译器版本取首次匹配，依次查找配置的路径、mise、`~/sdk/go*`、GOTOOLCHAIN 模块、`/usr/local/go` 和构建服务端时使用的 GOROOT。 |
@@ -247,13 +247,13 @@ go build std
 | `gobuildd_request_duration_seconds` | 每个 HTTP 请求计一次；`op` |
 | `gobuildd_batch_size`               | 每个 HTTP 请求包含的对象数；`op`。在处理第一个对象之前就被拒绝的请求计为 0。 |
 
-所有指标都带有 `node_tag` 标签：取客户端的 `GOBUILDD_NODE_TAG`，客户端未设置时为空，请求头格式错误时为 `invalid`。每个不同的 tag 都会产生一组独立的时间序列，因此 tag 应取值有限，例如 runner 组或仓库名，不要用每个 job 的 ID。
+所有缓存指标都带有 `node_tag` 标签：取客户端的 `GOBUILDD_NODE_TAG`，客户端未设置时为空，请求头格式错误时为 `invalid`。每个不同的 tag 都会产生一组独立的时间序列，因此 tag 应取值有限，例如 runner 组或仓库名，不要用每个 job 的 ID。[执行节点指标](docs/zh-CN/remote-compile.md#执行节点指标)
 
 pull 和 push 都未开启时，不收集任何指标。
 
 ## Toolexec 包装器
 
-`gobuildd toolexec` 是一个 [`-toolexec`](https://pkg.go.dev/cmd/go#hdr-Build_flags) 包装器，构建追踪基于它实现。它运行 go 启动的每个工具（compile、link 等），参数、环境变量、输入、输出和退出码都保持不变，并原样转发每个工具的 `-V=full` 版本行，因此用与不用它的构建算出相同的 action ID，共用同一份缓存。gobuildd 不会替你设置 `GOFLAGS`，`gobuildd trace exec --go` 除外（见[构建追踪](#构建追踪)）：
+`gobuildd toolexec` 是用于构建追踪和远程编译的 [`-toolexec`](https://pkg.go.dev/cmd/go#hdr-Build_flags) 包装器。默认在本地运行各个工具。它原样转发每个工具的 `-V=full` 版本行，因此使用或不使用包装器的构建可以共用缓存。gobuildd 不会替你设置 `GOFLAGS`，`gobuildd trace exec --go` 除外（见[构建追踪](#构建追踪)）：
 
 ```sh
 export GOFLAGS="'-toolexec=gobuildd toolexec'"
@@ -265,7 +265,7 @@ go 会在空格处把 `GOFLAGS` 拆成多个 flag，除非 flag 被引号括起�
 
 **Windows 限制。** 设置任何 `-toolexec` 包装器后，go 不再用 `@` 响应文件传递过长的工具参数（[golang/go#70046](https://github.com/golang/go/issues/70046)）。编译命令行超过 Windows 32 KiB 上限的包会以 `The filename or extension is too long` 失败。这需要一个文件很多、路径又很长的包，例如位于超过 100 个字符的模块缓存路径下的大型生成 SDK 包（约 130 个文件）。请让 `GOMODCACHE` 和检出路径保持简短。每次工具运行还会多花约 55 ms。见 `docs/research/toolexec-windows.md`。
 
-未设置 `GOBUILDD_TRACE` 时，它只运行工具，不读取任何其他内容。
+要远程编译选中的包，先运行 `gobuildd-server -executor`，在客户端设置 `GOBUILDD_EXEC_URL`（默认为 `GOBUILDD_URL`）和 `GOBUILDD_DISPATCH_PACKAGES`，并向 Go 同时传入 `-trimpath` 和 `-toolexec`。指南涵盖测试包、资源限制、在 Docker 中安装工具链及如何解读回退统计。[远程编译指南](docs/zh-CN/remote-compile.md)
 
 ## 构建追踪
 
