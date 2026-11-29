@@ -94,3 +94,12 @@ func flagValues(args []string, name string) []string {
 	}
 	return vals
 }
+
+// MatchImportPath strips the test variant suffix from TOOLEXEC_IMPORTPATH for
+// package selection. External test packages keep their own _test import path.
+func MatchImportPath(importPath string) string {
+	if pkg, suffix, ok := strings.Cut(importPath, " ["); ok && strings.HasSuffix(suffix, ".test]") {
+		return pkg
+	}
+	return importPath
+}
