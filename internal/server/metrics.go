@@ -24,6 +24,9 @@ import (
 
 // MetricsConfig selects which metrics modes are enabled.
 type MetricsConfig struct {
+	// Registry shares executor and cache instrumentation across pull and push.
+	// A nil registry is initialized privately when metrics are enabled.
+	Registry *prometheus.Registry
 	// Pull serves the registry on GET /metrics.
 	Pull bool
 	// Pushgateway, when set, is the Pushgateway base URL to push to.
@@ -55,7 +58,10 @@ func StartMetrics(cfg MetricsConfig, cache http.Handler) (http.Handler, func()) 
 		mux.Handle("/", cache)
 		return mux, stop
 	}
-	reg := prometheus.NewRegistry()
+	reg := cfg.Registry
+	if reg == nil {
+		reg = prometheus.NewRegistry()
+	}
 	m := newCollectors(reg)
 	mux.Handle("/", m.instrument(cache))
 	if cfg.Pull {

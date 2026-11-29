@@ -32,6 +32,7 @@
 //	GOBUILDD_DISPATCH_PACKAGES comma-separated package selection regexes; empty disables dispatch
 //	GOBUILDD_EXEC_URL          executor base URL (default GOBUILDD_URL)
 //	GOBUILDD_DISPATCH_TIMEOUT  total dispatch deadline (default 10m)
+//	GOBUILDD_EXEC_DEBUG_RECORD directory for actions, input blobs, results and recording warnings
 //
 //	GOBUILDD_TRACE          if set (non-empty), each tool run is spooled as a
 //	                        tool span "<tool> <package>" under TRACEPARENT,

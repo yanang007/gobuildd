@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,9 @@ import (
 
 	"github.com/yanang007/gobuildd/executor"
 )
+
+// ErrHTTPStatus identifies a request the executor refused at the HTTP layer.
+var ErrHTTPStatus = errors.New("unsuccessful HTTP status")
 
 type Client struct {
 	base string
@@ -46,7 +50,7 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 	}
 	if resp.StatusCode/100 != 2 {
 		resp.Body.Close()
-		return nil, fmt.Errorf("executor %s: HTTP %d", method, resp.StatusCode)
+		return nil, fmt.Errorf("executor %s: HTTP %d: %w", method, resp.StatusCode, ErrHTTPStatus)
 	}
 	return resp.Body, nil
 }

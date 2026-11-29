@@ -113,9 +113,16 @@ func TestDispatchCompileShapes(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Each subtest shares its fixture, wrapper and assertions with replay CI.
-	run := func(t *testing.T, args []string, selection string, want map[string][]string, env ...string) {
+	run := func(t *testing.T, args []string, selection string, want map[string][]string, localDecision string, env ...string) {
 		t.Helper()
 		records := t.TempDir()
+		debugDir := os.Getenv("GOBUILDD_EXEC_DEBUG_RECORD")
+		if debugDir == "" {
+			debugDir = t.TempDir()
+		}
+		traceEnv, finish := dispatchTrace(t)
+		env = append(env, traceEnv...)
+		env = append(env, "GOBUILDD_EXEC_DEBUG_RECORD="+debugDir)
 		proxy := httputil.NewSingleHostReverseProxy(u)
 		proxy.ModifyResponse = func(resp *http.Response) error {
 			if resp.Request.URL.Path != "/exec/execute" {
@@ -154,6 +161,12 @@ func TestDispatchCompileShapes(t *testing.T) {
 		if code, stderr := goWith(t, dir, cache, args, env...); code != 0 {
 			t.Fatalf("go %v: exit %d\n%s", args, code, stderr)
 		}
+		decisions := map[string]string{}
+		for _, s := range finish() {
+			if s.Attrs["gobuildd.tool"] == "compile" {
+				decisions[s.Attrs["gobuildd.action_id"]] = s.Attrs["gobuildd.dispatch"]
+			}
+		}
 		local, err := filepath.Glob(filepath.Join(records, "*.local"))
 		if err != nil || len(local) == 0 {
 			t.Fatalf("no fixture compiles recorded (%v)", err)
@@ -164,8 +177,12 @@ func TestDispatchCompileShapes(t *testing.T) {
 			readJSON(t, path, &sample)
 			flags, selected := want[sample.Package]
 			remotePath := strings.TrimSuffix(path, ".local") + ".remote"
+			id := strings.TrimSuffix(filepath.Base(path), ".local")
 			_, err := os.Stat(remotePath)
 			if os.IsNotExist(err) && !selected {
+				if got := decisions[id]; got != localDecision {
+					t.Errorf("%s: span dispatch = %q, want %q", sample.Package, got, localDecision)
+				}
 				continue
 			}
 			var result executor.Result
@@ -173,6 +190,9 @@ func TestDispatchCompileShapes(t *testing.T) {
 				t.Fatalf("%s: missing execution for %q (%v)", sample.Package, sample.Args, err)
 			}
 			readJSON(t, remotePath, &result)
+			if decisions[id] != "remote" {
+				t.Errorf("%s: span dispatch = %q, want remote", sample.Package, decisions[id])
+			}
 			if !selected || result.Status != executor.OK || !maps.Equal(sample.Outputs, result.Outputs) {
 				t.Fatalf("%s: expected selected=%v and outputs %v, executor returned %+v", sample.Package, selected, sample.Outputs, result)
 			}
@@ -191,28 +211,28 @@ func TestDispatchCompileShapes(t *testing.T) {
 	}
 	const exact = "^example[.]com/big$"
 	t.Run("embed", func(t *testing.T) {
-		run(t, []string{"build", "-trimpath", "./assets"}, "^example[.]com/big/assets$", map[string][]string{pkg + "/assets": {"-embedcfg"}})
+		run(t, []string{"build", "-trimpath", "./assets"}, "^example[.]com/big/assets$", map[string][]string{pkg + "/assets": {"-embedcfg"}}, "local")
 	})
 	t.Run("assembly", func(t *testing.T) {
-		run(t, []string{"build", "-trimpath", "./asm"}, "^example[.]com/big/asm$", map[string][]string{pkg + "/asm": {"-asmhdr", "-symabis"}})
+		run(t, []string{"build", "-trimpath", "./asm"}, "^example[.]com/big/asm$", map[string][]string{pkg + "/asm": {"-asmhdr", "-symabis"}}, "local")
 	})
 	t.Run("build", func(t *testing.T) {
 		run(t, []string{"build", "-trimpath", "-o", filepath.Join(t.TempDir(), "program"), "./cmd/program"}, exact,
-			map[string][]string{pkg: nil})
+			map[string][]string{pkg: nil}, "local")
 	})
 	internal := pkg + " [" + pkg + ".test]"
 	external := pkg + "_test [" + pkg + ".test]"
 	t.Run("internal-test", func(t *testing.T) {
-		run(t, []string{"test", "-trimpath", "."}, exact, map[string][]string{internal: nil})
+		run(t, []string{"test", "-trimpath", "."}, exact, map[string][]string{internal: nil}, "local")
 	})
 	t.Run("external-test", func(t *testing.T) {
-		run(t, []string{"test", "-trimpath", "."}, "^example[.]com/big(_test)?$", map[string][]string{internal: nil, external: nil})
+		run(t, []string{"test", "-trimpath", "."}, "^example[.]com/big(_test)?$", map[string][]string{internal: nil, external: nil}, "local")
 	})
 	t.Run("testmain", func(t *testing.T) {
-		run(t, []string{"test", "-trimpath", "."}, "^example[.]com/big[.]test$", map[string][]string{pkg + ".test": nil})
+		run(t, []string{"test", "-trimpath", "."}, "^example[.]com/big[.]test$", map[string][]string{pkg + ".test": nil}, "local")
 	})
 	t.Run("coverage", func(t *testing.T) {
-		run(t, []string{"test", "-cover", "-trimpath", "."}, exact, map[string][]string{internal: {"-coveragecfg"}})
+		run(t, []string{"test", "-cover", "-trimpath", "."}, exact, map[string][]string{internal: {"-coveragecfg"}}, "local")
 	})
 	t.Run("cgo", func(t *testing.T) {
 		cc, err := exec.Command("go", "env", "CC").Output()
@@ -222,10 +242,10 @@ func TestDispatchCompileShapes(t *testing.T) {
 		if _, err := exec.LookPath(strings.TrimSpace(string(cc))); err != nil {
 			t.Skipf("C compiler unavailable: %v", err)
 		}
-		run(t, []string{"build", "-trimpath", "./cgopkg"}, "^example[.]com/big/cgopkg$", map[string][]string{pkg + "/cgopkg": nil}, "CGO_ENABLED=1")
+		run(t, []string{"build", "-trimpath", "./cgopkg"}, "^example[.]com/big/cgopkg$", map[string][]string{pkg + "/cgopkg": nil}, "local", "CGO_ENABLED=1")
 	})
 	t.Run("pgo", func(t *testing.T) {
-		run(t, []string{"build", "-trimpath", "-o", filepath.Join(t.TempDir(), "pgo"), "./cmd/pgo"}, "^example[.]com/big/cmd/pgo$", map[string][]string{pkg + "/cmd/pgo": {"-pgoprofile"}})
+		run(t, []string{"build", "-trimpath", "-o", filepath.Join(t.TempDir(), "pgo"), "./cmd/pgo"}, "^example[.]com/big/cmd/pgo$", map[string][]string{pkg + "/cmd/pgo": {"-pgoprofile"}}, "local")
 	})
 	for _, target := range []string{"linux/amd64", "windows/amd64", "darwin/arm64"} {
 		if target == runtime.GOOS+"/"+runtime.GOARCH {
@@ -233,21 +253,21 @@ func TestDispatchCompileShapes(t *testing.T) {
 		}
 		t.Run(target, func(t *testing.T) {
 			goos, goarch, _ := strings.Cut(target, "/")
-			run(t, []string{"build", "-trimpath", "-o", filepath.Join(t.TempDir(), "program"), "./cmd/program"}, exact, map[string][]string{pkg: nil}, "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
+			run(t, []string{"build", "-trimpath", "-o", filepath.Join(t.TempDir(), "program"), "./cmd/program"}, exact, map[string][]string{pkg: nil}, "local", "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
 		})
 	}
 	t.Run("unknown-flag", func(t *testing.T) {
-		run(t, []string{"build", "-trimpath", "-gcflags=-l", "."}, exact, nil)
+		run(t, []string{"build", "-trimpath", "-gcflags=-l", "."}, exact, nil, "fallback:unknown_flag")
 	})
 	t.Run("response-file", func(t *testing.T) {
 		rsp := filepath.Join(t.TempDir(), "args")
 		if err := os.WriteFile(rsp, []byte("-l\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		run(t, []string{"build", "-trimpath", "."}, exact, nil, "GOBUILDD_E2E_RESPONSE_FILE="+rsp)
+		run(t, []string{"build", "-trimpath", "."}, exact, nil, "fallback:response_file", "GOBUILDD_E2E_RESPONSE_FILE="+rsp)
 	})
 	t.Run("without-trimpath", func(t *testing.T) {
-		run(t, []string{"test", "."}, "^example[.]com/big", nil)
+		run(t, []string{"test", "."}, "^example[.]com/big", nil, "fallback:no_trimpath")
 	})
 }
 

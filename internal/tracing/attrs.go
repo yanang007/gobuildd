@@ -16,6 +16,7 @@ const (
 	ActionIDAttr = "gobuildd.action_id"
 
 	// Tool span attributes.
+	DispatchAttr     = "gobuildd.dispatch"
 	ToolAttr         = "gobuildd.tool"
 	PackageAttr      = "gobuildd.package"
 	OutputAttr       = "gobuildd.output"

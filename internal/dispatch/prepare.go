@@ -198,7 +198,7 @@ func prepare(ctx context.Context, ev toolexec.Event, env []string) (*prepared, e
 	if !slices.ContainsFunc(inv.Trimpath, func(rule toolexec.TrimpathRule) bool {
 		return rule.Replacement != "" && !filepath.IsAbs(rule.Replacement)
 	}) {
-		return nil, fmt.Errorf("missing package trimpath")
+		return nil, toolexec.ErrNoTrimpath
 	}
 	settings := map[string]string{"GOOS": runtime.GOOS, "GOARCH": runtime.GOARCH}
 	for _, k := range executor.EnvNames() {
@@ -253,7 +253,7 @@ func prepare(ctx context.Context, ev toolexec.Event, env []string) (*prepared, e
 			}
 			logical, ok := sourcePath(abs, inv.Trimpath)
 			if !ok {
-				return nil, fmt.Errorf("source without package trimpath: %q", abs)
+				return nil, fmt.Errorf("%w for source %q", toolexec.ErrNoTrimpath, abs)
 			}
 			name := "src/" + strconv.Itoa(len(rewrites)) + "/" + filepath.Base(abs)
 			if strings.ContainsAny(name, ";") || strings.Contains(logical, "=>") || strings.Contains(logical, ";") {

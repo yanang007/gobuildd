@@ -47,10 +47,12 @@ type admission struct {
 	mu                      sync.Mutex
 	used                    resources
 	queue                   list.List
+	active                  map[*waiter]struct{} // enabled for the per-node usage collector
 }
 
 type waiter struct {
 	ctx     context.Context
+	tag     string
 	demand  resources
 	ready   chan struct{}
 	granted bool
@@ -119,7 +121,7 @@ func (a *admission) snapshot() ResourceSnapshot {
 	return ResourceSnapshot{maps.Clone(a.capacity), maps.Clone(a.used), a.queue.Len()}
 }
 
-func (a *admission) acquire(ctx context.Context, pkg string) (func(), error) {
+func (a *admission) acquire(ctx context.Context, pkg, tag string) (func(), error) {
 	demand := a.defaultDemand
 	if i := a.matches.FirstMatch(pkg); i >= 0 && !a.matches[i].Negative {
 		demand = a.demands[i]
@@ -129,7 +131,7 @@ func (a *admission) acquire(ctx context.Context, pkg string) (func(), error) {
 			return nil, fmt.Errorf("%w: %s needs %d, capacity %d", errDemandExceedsCapacity, key, n, a.capacity[key])
 		}
 	}
-	w := &waiter{ctx: ctx, demand: demand, ready: make(chan struct{})}
+	w := &waiter{ctx: ctx, tag: tag, demand: demand, ready: make(chan struct{})}
 	a.mu.Lock()
 	entry := a.queue.PushBack(w)
 	a.advance()
@@ -143,7 +145,7 @@ func (a *admission) acquire(ctx context.Context, pkg string) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		a.queue.Remove(entry)
 		if w.granted {
-			a.release(demand)
+			a.release(w)
 		} else {
 			a.advance()
 		}
@@ -152,14 +154,15 @@ func (a *admission) acquire(ctx context.Context, pkg string) (func(), error) {
 	return func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		a.release(demand)
+		a.release(w)
 	}, nil
 }
 
 // release and advance run under mu. Grant the entire vector or leave the
 // head in place; nobody can consume spare dimensions ahead of it.
-func (a *admission) release(demand resources) {
-	for key, n := range demand {
+func (a *admission) release(w *waiter) {
+	delete(a.active, w)
+	for key, n := range w.demand {
 		a.used[key] -= n
 	}
 	a.advance()
@@ -178,6 +181,9 @@ func (a *admission) advance() {
 				a.used[key] += n
 			}
 			w.granted = true
+			if a.active != nil {
+				a.active[w] = struct{}{}
+			}
 		}
 		a.queue.Remove(entry)
 		close(w.ready)

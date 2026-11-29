@@ -19,6 +19,7 @@ import (
 	"github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/internal/bundler"
+	"github.com/yanang007/gobuildd/internal/dispatchstats"
 	"github.com/yanang007/gobuildd/internal/procx"
 	"github.com/yanang007/gobuildd/internal/rules"
 	"github.com/yanang007/gobuildd/internal/tracing"
@@ -30,8 +31,9 @@ import (
 type Options struct {
 	// Chain serves requests; its first backend is the local disk directory
 	// and any further ones (the remote server) are uploaded to on put.
-	Chain *chain.Chain
-	Quiet bool // suppress the stats line on close
+	Chain    *chain.Chain
+	Quiet    bool // suppress the stats line on close
+	dispatch *dispatchstats.Spool
 
 	// Skip lists the kinds that are stored locally but never uploaded
 	// (ADR 0004).
@@ -411,9 +413,9 @@ func (s *session) printStats(w io.Writer, drain time.Duration) {
 		return
 	}
 	c := &s.stats
-	fmt.Fprintf(w, "gobuildd: get=%d hit_local=%d hit_remote=%d miss=%d put=%d upload_ok=%d upload_fail=%d skip=%d rejected=%d drain=%dms upload_kinds(skipped/uploaded)=%s\n",
+	fmt.Fprintf(w, "gobuildd: get=%d hit_local=%d hit_remote=%d miss=%d put=%d upload_ok=%d upload_fail=%d skip=%d rejected=%d drain=%dms upload_kinds(skipped/uploaded)=%s %s\n",
 		c.get.Load(), c.hitLocal.Load(), c.hitRemote.Load(), c.miss.Load(), c.put.Load(),
-		c.uploadOK.Load(), c.uploadFail.Load(), c.skip.Load(), c.rejected.Load(), drain.Milliseconds(), c.uploadKinds())
+		c.uploadOK.Load(), c.uploadFail.Load(), c.skip.Load(), c.rejected.Load(), drain.Milliseconds(), c.uploadKinds(), s.opts.dispatch.Summary())
 }
 
 // uploadKinds formats, per kind, how many objects were not uploaded and
