@@ -14,14 +14,14 @@ func TestAdmissionFIFO(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		release, err := a.acquire(t.Context(), "small")
+		release, err := a.acquire(t.Context(), "small", "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		first := make(chan func(), 1)
 		second := make(chan func(), 1)
 		enter := func(pkg string, got chan<- func()) {
-			release, err := a.acquire(t.Context(), pkg)
+			release, err := a.acquire(t.Context(), pkg, "")
 			if err != nil {
 				t.Error(err)
 				return
@@ -50,16 +50,16 @@ func TestAdmissionCancelAndTimeout(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := a.acquire(t.Context(), "large"); !errors.Is(err, errDemandExceedsCapacity) {
+		if _, err := a.acquire(t.Context(), "large", ""); !errors.Is(err, errDemandExceedsCapacity) {
 			t.Fatal(err)
 		}
-		release, err := a.acquire(t.Context(), "small")
+		release, err := a.acquire(t.Context(), "small", "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
-		go func() { _, err := a.acquire(ctx, "small"); done <- err }()
+		go func() { _, err := a.acquire(ctx, "small", ""); done <- err }()
 		synctest.Wait()
 		cancel()
 		if err := <-done; !errors.Is(err, context.Canceled) {
@@ -67,7 +67,7 @@ func TestAdmissionCancelAndTimeout(t *testing.T) {
 		}
 		ctx, stop := context.WithTimeout(t.Context(), time.Second)
 		defer stop()
-		if _, err := a.acquire(ctx, "small"); !errors.Is(err, context.DeadlineExceeded) {
+		if _, err := a.acquire(ctx, "small", ""); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal(err)
 		}
 		release()

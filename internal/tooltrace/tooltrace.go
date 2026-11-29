@@ -80,6 +80,7 @@ func (h spanHook) After(ev toolexec.Event, res toolexec.Result) error {
 			attrs = append(attrs, tracing.Attr{Key: key, Value: tracing.String(value)})
 		}
 	}
+	add(tracing.DispatchAttr, res.Dispatch)
 	add(tracing.PackageAttr, ev.ImportPath)
 	add(tracing.ActionIDAttr, ev.ActionID)
 	add(tracing.OutputAttr, strings.Join(ev.Outputs, " "))

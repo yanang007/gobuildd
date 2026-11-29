@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -68,6 +69,19 @@ const (
 	Version = "gobuildd.version"
 	Target  = "gobuildd.target"
 )
+
+var goRelease = regexp.MustCompile(`^go[1-9][0-9]*\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)|(beta|rc)[1-9][0-9]*)?$`)
+
+// GoVersion extracts the release or prerelease from a full compiler probe
+// for metrics and stats. It returns "" for malformed or overlong versions.
+func GoVersion(probe string) string {
+	rest, ok := strings.CutPrefix(probe, "compile version ")
+	v, _, _ := strings.Cut(rest, " ")
+	if !ok || len(v) > 32 || !goRelease.MatchString(v) {
+		return ""
+	}
+	return v
+}
 
 // Result carries tool diagnostics and content addresses for completed outputs.
 type Result struct {

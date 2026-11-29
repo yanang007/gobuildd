@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/internal/native"
@@ -41,7 +43,11 @@ func Main(enableExecutor bool) error {
 		}
 		roots := filepath.SplitList(cfg.ExecGOROOTs)
 		roots = append(roots, native.DefaultGOROOTPatterns()...)
+		if m.enabled() {
+			m.Registry = prometheus.NewRegistry()
+		}
 		execHandler, err := native.New(cache.Dir(), scratch, roots,
+			native.WithMetrics(m.Registry),
 			native.WithScratchLimit(int64(cfg.ExecCASBytes)),
 			native.WithAdmission(cfg.ExecCapacity, cfg.ExecDefaultDemand, cfg.ExecDemandRules),
 		)

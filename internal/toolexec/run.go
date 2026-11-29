@@ -10,9 +10,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/yanang007/gobuildd/internal/dispatch"
+	"github.com/yanang007/gobuildd/internal/dispatchstats"
 	"github.com/yanang007/gobuildd/internal/envx"
 	"github.com/yanang007/gobuildd/internal/procx"
 	"github.com/yanang007/gobuildd/internal/rules"
@@ -37,6 +39,7 @@ type Hook interface {
 type Result struct {
 	Start, End time.Time
 	ExitCode   int
+	Dispatch   string       // local, remote, or fallback:<reason>
 	Err        error        // set when the tool could not be started or waited for
 	Usage      rusage.Usage // CPU time and peak memory of the tool
 }
@@ -80,8 +83,16 @@ func Run(args []string, opts Options) int {
 		callHook(opts.Warn, "before", func() error { return h.Before(copyEvent(ev)) })
 	}
 	res := Result{Start: time.Now()}
-	code, remote := tryDispatch(ev, env, opts)
-	if remote {
+	code, decision := tryDispatch(ev, env, opts)
+	if opts.DispatchPackages != "" && !ev.VersionProbe {
+		dispatchstats.Append(decision)
+	}
+	res.Dispatch = decision
+	if reason, ok := strings.CutPrefix(decision, "fallback:"); ok {
+		class, _, _ := strings.Cut(reason, ":")
+		res.Dispatch = "fallback:" + class
+	}
+	if decision == "remote" {
 		res.ExitCode = code
 	} else {
 		usage, err := runTool(args, env, opts)
@@ -99,25 +110,28 @@ func Run(args []string, opts Options) int {
 	return res.ExitCode
 }
 
-func tryDispatch(ev Event, env []string, opts Options) (int, bool) {
+func tryDispatch(ev Event, env []string, opts Options) (int, string) {
 	if opts.DispatchPackages == "" || ev.Tool != "compile" || ev.VersionProbe || ev.ImportPath == "" {
-		return 0, false
+		return 0, "local"
 	}
 	set, err := rules.Parse(opts.DispatchPackages)
 	if err != nil {
-		return 0, false
+		return 0, "fallback:invalid_config"
 	}
 	i := set.FirstMatch(toolexec.MatchImportPath(ev.ImportPath))
 	if i < 0 || set[i].Negative {
-		return 0, false
+		return 0, "local"
 	}
 	ctx, stop := procx.ParentContext(context.Background())
 	defer stop()
 	code, err := dispatch.Try(ctx, ev, env, opts.Stdout, opts.Stderr)
 	if ctx.Err() != nil {
-		return 1, true
+		return 1, "remote"
 	}
-	return code, err == nil
+	if err != nil {
+		return 0, "fallback:" + dispatch.Reason(err)
+	}
+	return code, "remote"
 }
 
 func runTool(args, env []string, opts Options) (rusage.Usage, error) {

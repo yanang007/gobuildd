@@ -16,12 +16,15 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/internal/wire"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 type server struct {
+	metrics    *execMetrics
 	admission  *admission
 	host       *gocache.Dir
 	actions    string
@@ -31,12 +34,19 @@ type server struct {
 }
 
 type options struct {
+	registry                             *prometheus.Registry
 	scratchLimit                         int64
 	capacity, defaultDemand, demandRules string
 }
 
 // Option configures a native executor.
 type Option func(*options)
+
+// WithMetrics registers executor instrumentation with the server's registry.
+// A nil registry disables collection.
+func WithMetrics(reg *prometheus.Registry) Option {
+	return func(o *options) { o.registry = reg }
+}
 
 // WithScratchLimit sets the total bytes available to the scratch CAS.
 func WithScratchLimit(bytes int64) Option {
@@ -113,6 +123,9 @@ func New(host, scratch string, roots []string, opts ...Option) (*Handler, error)
 		return nil, err
 	}
 	s := &server{admission: admission, host: cache, cas: cas, actions: actions, compilers: registry}
+	if o.registry != nil {
+		s.metrics = newExecMetrics(o.registry, admission)
+	}
 	log.Printf("executor: registered %d toolchains", len(registry))
 	for _, version := range slices.Sorted(maps.Keys(registry)) {
 		log.Printf("executor: %s at %s", version, registry[version])
@@ -158,25 +171,26 @@ func reply(w http.ResponseWriter, value any) {
 }
 
 // open pins a regular file until the caller finishes streaming it.
-func (s *server) open(d executor.Digest) (io.ReadCloser, error) {
+func (s *server) open(d executor.Digest) (io.ReadCloser, string, error) {
 	if !d.Valid() {
-		return nil, fmt.Errorf("invalid blob digest")
+		return nil, "", fmt.Errorf("invalid blob digest")
 	}
 	id, _ := hex.DecodeString(d.Hash)
 	f, err := os.Open(s.host.OutputFile(id))
 	if err == nil {
 		info, err := f.Stat()
 		if err == nil && info.Mode().IsRegular() && info.Size() == d.Size {
-			return f, nil
+			return f, "gocache", nil
 		}
 		f.Close()
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	} else if !os.IsNotExist(err) {
-		return nil, err
+		return nil, "", err
 	}
-	return s.cas.open(d)
+	blob, err := s.cas.open(d)
+	return blob, "cas", err
 }
 
 func (s *server) findMissing(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +204,7 @@ func (s *server) findMissing(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid digest", 400)
 			return
 		}
-		f, err := s.open(d)
+		f, _, err := s.open(d)
 		if os.IsNotExist(err) {
 			res.Missing = append(res.Missing, d)
 			continue
@@ -221,10 +235,13 @@ func (s *server) blob(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "blob upload failed", 400)
 			return
 		}
+		if s.metrics != nil {
+			s.metrics.inputBytes.WithLabelValues("upload", wire.NodeTagOf(r)).Add(float64(d.Size))
+		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	f, err := s.open(d)
+	f, _, err := s.open(d)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -250,9 +267,13 @@ func (s *server) execute(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel = context.WithDeadline(ctx, *req.Deadline)
 		defer cancel()
 	}
-	res := s.run(ctx, req.Action)
+	tag := wire.NodeTagOf(r)
+	res := s.run(ctx, req.Action, tag)
+	if s.metrics != nil {
+		s.metrics.action(req.Action, tag, res.Status)
+	}
 	if res.Fallback {
-		log.Printf("executor: WARNING: %s: %s (node_tag=%s)", res.Status, res.Message, wire.NodeTagOf(r))
+		log.Printf("executor: WARNING: %s: %s (node_tag=%s)", res.Status, res.Message, tag)
 	}
 	reply(w, res)
 }

@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -22,9 +23,34 @@ import (
 	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
+// fallbackError carries a stable stats key separate from the diagnostic.
+type fallbackError struct {
+	reason string
+	error
+}
+
+func (e fallbackError) Unwrap() error { return e.error }
+
+// Reason returns the spool key for a failed dispatch. Only no_toolchain
+// carries a detail, the requested Go version after a colon.
+func Reason(err error) string {
+	var fallback fallbackError
+	var transport *url.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.As(err, &fallback):
+		return fallback.reason
+	case errors.As(err, &transport), errors.Is(err, remote.ErrHTTPStatus):
+		return "network_error"
+	default:
+		return "invalid_response"
+	}
+}
+
 // Try returns a tool exit code on success or a compile error. A non-nil Go
 // error permits local fallback and leaves the tool's output streams untouched.
-func Try(ctx context.Context, ev toolexec.Event, env []string, stdout, stderr io.Writer) (int, error) {
+func Try(ctx context.Context, ev toolexec.Event, env []string, stdout, stderr io.Writer) (code int, dispatchErr error) {
 	get := func(k string) string { return envx.Get(env, k) }
 	base := get("GOBUILDD_EXEC_URL")
 	if base == "" {
@@ -32,25 +58,41 @@ func Try(ctx context.Context, ev toolexec.Event, env []string, stdout, stderr io
 	}
 	u, err := url.Parse(base)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return 0, fmt.Errorf("invalid executor URL")
+		return 0, fallbackError{"invalid_config", fmt.Errorf("invalid executor URL")}
 	}
 	tag := get("GOBUILDD_NODE_TAG")
 	if tag != "" {
 		if err := wire.ValidNodeTag(tag); err != nil {
-			return 0, err
+			return 0, fallbackError{"invalid_config", err}
 		}
 	}
 	timeout := envconf.Duration(10 * time.Minute)
 	if v := get("GOBUILDD_DISPATCH_TIMEOUT"); v != "" {
 		if err := timeout.UnmarshalText([]byte(v)); err != nil {
-			return 0, err
+			return 0, fallbackError{"invalid_config", err}
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout))
 	defer cancel()
 	p, err := prepare(ctx, ev, env)
 	if err != nil {
-		return 0, err
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		reason := "unsupported_invocation"
+		switch {
+		case errors.Is(err, toolexec.ErrNoTrimpath):
+			reason = "no_trimpath"
+		case errors.Is(err, toolexec.ErrUnknownFlag):
+			reason = "unknown_flag"
+		case errors.Is(err, toolexec.ErrResponseFile):
+			reason = "response_file"
+		}
+		return 0, fallbackError{reason, err}
+	}
+	var result executor.Result
+	if recordDir := get("GOBUILDD_EXEC_DEBUG_RECORD"); recordDir != "" {
+		defer func() { p.record(recordDir, result, dispatchErr) }()
 	}
 	client := remote.New(base, &http.Client{Transport: wire.NodeTagTransport(tag, wire.BearerTransport(get("GOBUILDD_TOKEN"), nil))})
 	missing, err := client.FindMissing(ctx, slices.Collect(maps.Keys(p.blobs)))
@@ -60,7 +102,7 @@ func Try(ctx context.Context, ev toolexec.Event, env []string, stdout, stderr io
 	if err := p.upload(ctx, client, missing); err != nil {
 		return 0, err
 	}
-	result, err := client.Execute(ctx, p.action)
+	result, err = client.Execute(ctx, p.action)
 	if err == nil && result.Status == executor.MissingInputs && result.Fallback {
 		if len(result.Missing) == 0 {
 			return 0, fmt.Errorf("missing_inputs without digests")
@@ -74,7 +116,17 @@ func Try(ctx context.Context, ev toolexec.Event, env []string, stdout, stderr io
 		return 0, err
 	}
 	if result.Fallback {
-		return 0, fmt.Errorf("executor %s: %s", result.Status, result.Message)
+		reason := result.Status
+		switch reason {
+		case executor.NoToolchain:
+			if v := executor.GoVersion(p.action.Platform[executor.Version]); v != "" {
+				reason += ":" + v
+			}
+		case executor.MissingInputs, executor.ExecFailed, executor.InternalError, executor.RejectedResources, executor.QueueTimeout:
+		default:
+			reason = "invalid_response"
+		}
+		return 0, fallbackError{reason, fmt.Errorf("executor %s: %s", result.Status, result.Message)}
 	}
 	if len(result.Stdout) > executor.MaxDiagnosticBytes || len(result.Stderr) > executor.MaxDiagnosticBytes {
 		return 0, fmt.Errorf("oversize diagnostics")

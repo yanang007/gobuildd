@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/yanang007/gobuildd/executor/remote"
 )
 
 // dispatchExport asks Go for the cache entry it uses on a subsequent build.
@@ -87,13 +89,23 @@ func TestDispatchPlainBuild(t *testing.T) {
 		return nil
 	}
 	defer observed.Close()
-	env := []string{"GOFLAGS=" + toolexecFlags(), "GOBUILDD_URL=" + observed.URL,
+	records := t.TempDir()
+	env := []string{"GOBUILDD_EXEC_DEBUG_RECORD=" + records, "GOFLAGS=" + toolexecFlags(), "GOBUILDD_URL=" + observed.URL,
 		"GOBUILDD_EXEC_URL=", "GOBUILDD_DISPATCH_PACKAGES=^example[.]com/fixture/greet$"}
 	if code, stderr := goWith(t, dir, remoteCache, build, env...); code != 0 {
 		t.Fatalf("dispatched build: exit %d\n%s", code, stderr)
 	}
 	if executed.Load() != 1 || downloaded.Load() == 0 {
 		t.Fatalf("one selected package: got %d executions and %d blob downloads", executed.Load(), downloaded.Load())
+	}
+	entries, err := os.ReadDir(records)
+	if err != nil || len(entries) != 1 || !entries[0].IsDir() {
+		t.Fatalf("expected one complete recording, got %v (%v)", entries, err)
+	}
+	fresh, _ := runServe(t, freshGOCACHE(t), "GOBUILDD_EXECUTOR=1",
+		"GOBUILDD_EXEC_GOROOTS="+runtime.GOROOT(), "GOBUILDD_EXEC_DIR="+t.TempDir())
+	if err := replayRecording(t.Context(), remote.New(fresh, nil), filepath.Join(records, entries[0].Name())); err != nil {
+		t.Fatalf("replay on an empty executor: %v", err)
 	}
 	remoteBinary, err := os.ReadFile(out)
 	if err != nil {
@@ -179,8 +191,10 @@ func TestDispatchCompilerError(t *testing.T) {
 	if wantCode == 0 || !strings.Contains(wantStderr, "undefined: missingName") {
 		t.Fatalf("local build: exit %d\n%s", wantCode, wantStderr)
 	}
-	code, stderr := goWith(t, dir, t.TempDir(), build, "GOFLAGS="+toolexecFlags(),
-		"GOBUILDD_EXEC_URL="+observed.URL, "GOBUILDD_DISPATCH_PACKAGES=^example[.]com/broken$")
+	traceEnv, finish := dispatchTrace(t)
+	env := append(traceEnv, "GOFLAGS="+toolexecFlags(), "GOBUILDD_EXEC_URL="+observed.URL, "GOBUILDD_DISPATCH_PACKAGES=^example[.]com/broken$")
+	code, stderr := goWith(t, dir, t.TempDir(), build, env...)
+	checkDispatchSpan(t, finish(), "example.com/broken", "remote")
 	if code != wantCode || !strings.Contains(stderr, marker) || strings.Replace(stderr, marker, "", 1) != wantStderr {
 		t.Errorf("remote compiler error: exit %d\n%s\nwant exit %d and local diagnostic plus marker:\n%s", code, stderr, wantCode, wantStderr)
 	}
@@ -189,9 +203,10 @@ func TestDispatchCompilerError(t *testing.T) {
 func TestDispatchServerDown(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	server.Close()
-	code, stderr := goWith(t, filepath.Join("testdata", "fixture"), t.TempDir(),
-		[]string{"build", "-trimpath", "./greet"}, "GOFLAGS="+toolexecFlags(),
-		"GOBUILDD_EXEC_URL="+server.URL, "GOBUILDD_DISPATCH_PACKAGES=^example[.]com/fixture/greet$")
+	traceEnv, finish := dispatchTrace(t)
+	env := append(traceEnv, "GOFLAGS="+toolexecFlags(), "GOBUILDD_EXEC_URL="+server.URL, "GOBUILDD_DISPATCH_PACKAGES=^example[.]com/fixture/greet$")
+	code, stderr := goWith(t, filepath.Join("testdata", "fixture"), t.TempDir(), []string{"build", "-trimpath", "./greet"}, env...)
+	checkDispatchSpan(t, finish(), "example.com/fixture/greet", "fallback:network_error")
 	if code != 0 || stderr != "" {
 		t.Errorf("unavailable executor: exit %d, stderr %q", code, stderr)
 	}

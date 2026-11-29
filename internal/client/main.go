@@ -14,6 +14,7 @@ import (
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/cache/remote"
+	"github.com/yanang007/gobuildd/internal/dispatchstats"
 	"github.com/yanang007/gobuildd/internal/toolexec"
 	"github.com/yanang007/gobuildd/internal/tooltrace"
 	"github.com/yanang007/gobuildd/internal/tracectx"
@@ -71,6 +72,10 @@ func RunProg() error {
 		DrainTimeout:  time.Duration(cfg.DrainTimeout),
 		Upload:        cfg.upload(),
 		UploadTimeout: time.Duration(cfg.UploadTimeout),
+	}
+	if os.Getenv("GOBUILDD_DISPATCH_PACKAGES") != "" && !opts.Quiet {
+		opts.dispatch = dispatchstats.Start()
+		defer opts.dispatch.Close()
 	}
 	if tracingOn() {
 		opts.Trace, opts.TraceParent = progTrace()

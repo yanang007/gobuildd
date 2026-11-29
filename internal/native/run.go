@@ -78,7 +78,7 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-func (s *server) run(ctx context.Context, a executor.Action) executor.Result {
+func (s *server) run(ctx context.Context, a executor.Action, tag string) executor.Result {
 	version := a.Platform[executor.Version]
 	if a.Platform[executor.Tool] != "compile" || len(version) > 512 || !strings.HasPrefix(version, "compile version ") {
 		return fail(executor.NoToolchain, fmt.Errorf("unknown compiler"))
@@ -108,7 +108,10 @@ func (s *server) run(ctx context.Context, a executor.Action) executor.Result {
 	if err != nil {
 		return fail(executor.ExecFailed, err)
 	}
-	release, err := s.admission.acquire(ctx, a.ImportPath)
+	phase := s.metrics.phases(a, tag)
+	phase("queue")
+	defer phase("")
+	release, err := s.admission.acquire(ctx, a.ImportPath, tag)
 	if err != nil {
 		switch {
 		case errors.Is(err, errDemandExceedsCapacity):
@@ -120,6 +123,7 @@ func (s *server) run(ctx context.Context, a executor.Action) executor.Result {
 		}
 	}
 	defer release()
+	phase("stage")
 	dir, err := os.MkdirTemp(s.actions, "action-")
 	if err != nil {
 		return fail(executor.InternalError, err)
@@ -129,7 +133,7 @@ func (s *server) run(ctx context.Context, a executor.Action) executor.Result {
 		if err := ctx.Err(); err != nil {
 			return fail(executor.ExecFailed, err)
 		}
-		err := s.stage(dir, name, d)
+		err := s.stage(dir, name, d, tag)
 		if os.IsNotExist(err) {
 			return executor.Result{Status: executor.MissingInputs, Fallback: true, Missing: missing(s, a.Inputs, d)}
 		}
@@ -150,7 +154,9 @@ func (s *server) run(ctx context.Context, a executor.Action) executor.Result {
 	var stdout, stderr cappedBuffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	phase("run")
 	err = runCompiler(ctx, cmd, filepath.Join(dir, "out"))
+	phase("")
 	res := executor.Result{Status: executor.OK, Stdout: stdout.data.Bytes(), Stderr: stderr.data.Bytes()}
 	if err != nil {
 		var exit *exec.ExitError
@@ -185,7 +191,7 @@ func missing(s *server, inputs map[string]executor.Digest, first executor.Digest
 			continue
 		}
 		seen[d] = true
-		f, err := s.open(d)
+		f, _, err := s.open(d)
 		if err == nil {
 			f.Close()
 		} else if os.IsNotExist(err) {
@@ -195,8 +201,8 @@ func missing(s *server, inputs map[string]executor.Digest, first executor.Digest
 	return result
 }
 
-func (s *server) stage(dir, name string, d executor.Digest) error {
-	blob, err := s.open(d)
+func (s *server) stage(dir, name string, d executor.Digest, tag string) error {
+	blob, source, err := s.open(d)
 	if err != nil {
 		return err
 	}
@@ -213,6 +219,9 @@ func (s *server) stage(dir, name string, d executor.Digest) error {
 	closeErr := f.Close()
 	if err != nil {
 		return err
+	}
+	if closeErr == nil && s.metrics != nil {
+		s.metrics.inputBytes.WithLabelValues(source, tag).Add(float64(d.Size))
 	}
 	return closeErr
 }

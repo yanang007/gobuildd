@@ -1,10 +1,18 @@
 package toolexec
 
 import (
+	"errors"
 	"fmt"
 	"go/version"
 	"strconv"
 	"strings"
+)
+
+// Common reasons why an invocation must run locally.
+var (
+	ErrUnknownFlag  = errors.New("unknown or unsupported compiler flag")
+	ErrResponseFile = errors.New("compiler response file")
+	ErrNoTrimpath   = errors.New("missing -trimpath rules")
 )
 
 // ArgKind describes how a compiler argument refers to files.
@@ -106,7 +114,7 @@ func ParseCompile(toolVersion string, args []string) (CompileInvocation, error) 
 	// objabi expands response files before flag.Parse, even in flag operands.
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "@") {
-			return CompileInvocation{}, fmt.Errorf("compiler response file %q", arg)
+			return CompileInvocation{}, fmt.Errorf("%w %q", ErrResponseFile, arg)
 		}
 		if strings.ContainsRune(arg, 0) {
 			return CompileInvocation{}, fmt.Errorf("compiler argument contains NUL")
@@ -138,7 +146,7 @@ func ParseCompile(toolVersion string, args []string) (CompileInvocation, error) 
 		inv.Args = append(inv.Args, CompileArg{Value: arg, Kind: SourceFile})
 	}
 	if len(inv.Trimpath) == 0 {
-		return CompileInvocation{}, fmt.Errorf("missing -trimpath rules")
+		return CompileInvocation{}, ErrNoTrimpath
 	}
 	// Without -o compile chooses its own destination. Without -importcfg
 	// it searches for packages outside the declared inputs.
@@ -157,7 +165,7 @@ func parseCompileFlag(args []string) (CompileArg, int, error) {
 	name, v, hasEq := strings.Cut(args[0], "=")
 	spec, ok := compileFlags[name]
 	if !ok {
-		return CompileArg{}, 0, fmt.Errorf("unknown or unsupported compiler flag %q", name)
+		return CompileArg{}, 0, fmt.Errorf("%w %q", ErrUnknownFlag, name)
 	}
 	a := CompileArg{Flag: name, Value: v, Kind: spec.kind}
 	n := 1
