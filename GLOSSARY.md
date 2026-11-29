@@ -59,3 +59,24 @@ The spans of one trace collected on one machine, from the first `gobuildd trace 
 
 **Spool**:
 The files in a trace session's directory, one per process, holding finished spans until they are exported.
+
+**Executor**:
+The service that runs a tool on the client's behalf and returns its result.
+
+**Action**:
+One requested tool invocation, including its command, target platform, inputs and expected outputs.
+
+**Dispatch**:
+Sending a selected tool invocation to an executor to run.
+
+**Fallback**:
+Running the original tool invocation locally after a dispatch attempt fails in a way that permits a local run.
+
+**Input root**:
+The root directory under which the executor stages an action's inputs at the relative paths named by the client.
+
+**Scratch CAS**:
+The executor's bounded content-addressed store for uploaded input blobs. Actions can reuse a blob by its digest until it is evicted.
+
+**Toolchain**:
+A Go installation supplying the tool for an action. The client and executor identify the required compiler by its exact `-V=full` output.
