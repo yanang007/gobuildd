@@ -24,6 +24,7 @@ type Command struct {
 type App struct {
 	Name, Version, Summary string
 	Commands               []Command
+	Flags                  func(*flag.FlagSet)
 	Default                func() int // runs when there are no arguments
 	Stdout, Stderr         io.Writer
 }
@@ -31,6 +32,9 @@ type App struct {
 // Run dispatches args and returns the exit code.
 func (a *App) Run(args []string) int {
 	fs := flag.NewFlagSet(a.Name, flag.ContinueOnError)
+	if a.Flags != nil {
+		a.Flags(fs)
+	}
 	fs.SetOutput(a.Stderr)
 	fs.Usage = func() {}
 	if err := fs.Parse(args); err != nil {
