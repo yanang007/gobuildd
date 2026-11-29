@@ -105,6 +105,18 @@ func (s *server) run(ctx context.Context, a executor.Action) executor.Result {
 	if err != nil {
 		return fail(executor.ExecFailed, err)
 	}
+	release, err := s.admission.acquire(ctx, a.ImportPath)
+	if err != nil {
+		switch {
+		case errors.Is(err, errDemandExceedsCapacity):
+			return fail(executor.RejectedResources, err)
+		case errors.Is(err, context.DeadlineExceeded):
+			return fail(executor.QueueTimeout, err)
+		default:
+			return fail(executor.ExecFailed, err)
+		}
+	}
+	defer release()
 	dir, err := os.MkdirTemp(s.scratch, "action-")
 	if err != nil {
 		return fail(executor.InternalError, err)
@@ -135,7 +147,7 @@ func (s *server) run(ctx context.Context, a executor.Action) executor.Result {
 	var stdout, stderr cappedBuffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err = cmd.Run()
+	err = runCompiler(ctx, cmd, filepath.Join(dir, "out"))
 	res := executor.Result{Status: executor.OK, Stdout: stdout.data.Bytes(), Stderr: stderr.data.Bytes()}
 	if err != nil {
 		var exit *exec.ExitError

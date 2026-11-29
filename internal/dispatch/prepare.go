@@ -124,8 +124,9 @@ func prepare(ctx context.Context, ev toolexec.Event, env []string) (*prepared, e
 		}
 	}
 	p := &prepared{action: executor.Action{
-		Platform: map[string]string{executor.Tool: "compile", executor.Version: version, executor.Target: settings["GOOS"] + "/" + settings["GOARCH"]},
-		Command:  executor.Command{Environment: settings}, Inputs: map[string]executor.Digest{}, Outputs: []string{"out/pkg.a"},
+		ImportPath: toolexec.MatchImportPath(ev.ImportPath),
+		Platform:   map[string]string{executor.Tool: "compile", executor.Version: version, executor.Target: settings["GOOS"] + "/" + settings["GOARCH"]},
+		Command:    executor.Command{Environment: settings}, Inputs: map[string]executor.Digest{}, Outputs: []string{"out/pkg.a"},
 	}, blobs: map[executor.Digest]blob{}}
 	if _, err := p.action.Environment(); err != nil {
 		return nil, err

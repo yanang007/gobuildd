@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 // Digest identifies the SHA-256 and byte length of one blob.
@@ -55,10 +56,11 @@ type Command struct {
 
 // Action declares a compiler command and its complete input and output manifest.
 type Action struct {
-	Command  Command           `json:"command"`
-	Platform map[string]string `json:"platform"`
-	Inputs   map[string]Digest `json:"inputs"`
-	Outputs  []string          `json:"outputs"`
+	ImportPath string            `json:"importPath,omitempty"`
+	Command    Command           `json:"command"`
+	Platform   map[string]string `json:"platform"`
+	Inputs     map[string]Digest `json:"inputs"`
+	Outputs    []string          `json:"outputs"`
 }
 
 const (
@@ -86,6 +88,8 @@ const (
 	NoToolchain        = "no_toolchain"
 	ExecFailed         = "exec_failed"
 	InternalError      = "internal_error"
+	RejectedResources  = "rejected_resources"
+	QueueTimeout       = "queue_timeout"
 	MaxDiagnosticBytes = 1 << 20
 	MaxMessageBytes    = 16 << 20
 )
@@ -96,7 +100,8 @@ type Executor interface {
 }
 
 type ExecuteRequest struct {
-	Action Action `json:"action"`
+	Action   Action     `json:"action"`
+	Deadline *time.Time `json:"deadline,omitempty"`
 }
 
 type FindMissingRequest struct {
