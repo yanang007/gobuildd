@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gobuildd/backend"
-	"github.com/yanang007/gobuildd/backend/breaker"
-	"github.com/yanang007/gobuildd/backend/remote"
+	backend "github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/breaker"
+	"github.com/yanang007/gobuildd/cache/remote"
 	"github.com/yanang007/gobuildd/internal/backendtest"
 	"github.com/yanang007/gobuildd/internal/wire"
 )

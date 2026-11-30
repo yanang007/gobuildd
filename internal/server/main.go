@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/yanang007/gobuildd/backend/disk"
-	"github.com/yanang007/gobuildd/chain"
+	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
