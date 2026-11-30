@@ -249,3 +249,24 @@ func localPath(rel string) bool {
 func badPath(rel string) executor.Result {
 	return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: "path outside the input root: " + rel}
 }
+
+// CleanActions removes every entry under the actions root: directories left
+// by actions that were running when the server stopped. It returns how many
+// it removed.
+func CleanActions(root string) (int, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	n := 0
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(root, e.Name())); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}

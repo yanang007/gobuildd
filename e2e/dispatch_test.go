@@ -230,3 +230,40 @@ func TestDispatchDoesNotUploadArchivesInHostGOCACHE(t *testing.T) {
 		t.Errorf("uploaded %d blobs, want 2 (main.go and importcfg)", uploads)
 	}
 }
+
+func TestExecutorListsToolchainsAtStartup(t *testing.T) {
+	_, log := runServe(t, freshGOCACHE(t),
+		"GOBUILDD_EXEC=1", "GOBUILDD_EXEC_GOROOTS="+goroot(t), "GOBUILDD_EXEC_DIR="+t.TempDir())
+	out, err := exec.Command("go", "env", "GOVERSION").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "executor toolchain compile version " + strings.TrimSpace(string(out))
+	if !strings.Contains(log, want) {
+		t.Errorf("startup log lacks %q:\n%s", want, log)
+	}
+}
+
+func TestDispatchFallsBackWithoutMatchingToolchain(t *testing.T) {
+	url, log := runServe(t, freshGOCACHE(t),
+		"GOBUILDD_EXEC=1", "GOBUILDD_EXEC_DEFAULT_GOROOTS=0", "GOBUILDD_EXEC_GOROOTS=", "GOBUILDD_EXEC_DIR="+t.TempDir())
+	if !strings.Contains(log, "found no toolchains") {
+		t.Fatalf("startup log should warn about no toolchains:\n%s", log)
+	}
+	proxy := newExecProxy(t, url)
+	out := filepath.Join(t.TempDir(), "out")
+	code, stderr := goWith(t, fixtureDir(), t.TempDir(), []string{"build", "-trimpath", "-o", out, "."},
+		dispatchEnv(proxy.url, `^example\.com/fixture`)...)
+	if code != 0 {
+		t.Fatalf("build failed: exit %d\n%s", code, stderr)
+	}
+	_, statuses := proxy.snapshot()
+	if len(statuses) == 0 {
+		t.Fatal("no compile reached the executor")
+	}
+	for _, s := range statuses {
+		if s != "no_toolchain" {
+			t.Errorf("status %q, want no_toolchain", s)
+		}
+	}
+}
