@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/yanang007/gobuildd/backend"
+	backend "github.com/yanang007/gobuildd/cache"
 )
 
 // BodyTimeout bounds a whole Get, including reading its body, once the

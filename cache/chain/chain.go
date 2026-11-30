@@ -1,5 +1,5 @@
 // Package chain implements the cache flow shared by the client and the
-// server over an ordered list of backends, one batch at a time:
+// server over an ordered list of cache backends, one batch at a time:
 //
 //   - Get finds, for each action ID, the first backend that hits and records
 //     its index.
@@ -22,8 +22,8 @@ import (
 	"os"
 	"sync"
 
-	"github.com/yanang007/gobuildd/backend"
-	"github.com/yanang007/gobuildd/backend/disk"
+	backend "github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/disk"
 )
 
 // Chain is an ordered list of backends whose first element is local disk.

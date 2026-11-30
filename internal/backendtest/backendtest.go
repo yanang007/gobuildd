@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/yanang007/gobuildd/backend"
+	backend "github.com/yanang007/gobuildd/cache"
 )
 
 // Item returns a put item whose content is body.

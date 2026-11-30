@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking (Go API):** the cache backend packages are renamed: `backend` is `cache`, `backend/disk` is `cache/disk`, `backend/remote` is `cache/remote`, `backend/breaker` is `cache/breaker`, and the top-level `chain` is `cache/chain`. The behaviour is unchanged. See `docs/adr/0010-remote-compile-dispatch.md`.
+
 ## [0.8.0] - 2026-11-29
 
 ### Added
