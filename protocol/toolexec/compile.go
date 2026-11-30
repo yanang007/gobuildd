@@ -2,6 +2,7 @@ package toolexec
 
 import (
 	"fmt"
+	"path"
 	"strings"
 )
 
@@ -20,6 +21,10 @@ const (
 	flagInput
 	// flagOutput is a flag whose value is a file compile writes.
 	flagOutput
+	// flagPath is a flag whose value names other files compile reads or
+	// writes (a directory, a profile, a second object file). The model does
+	// not map them, so a compile using one is not dispatchable.
+	flagPath
 )
 
 // compileFlags is the compile flag table for the Go versions this package
@@ -48,21 +53,21 @@ var compileFlags = map[string]flagKind{
 	"-buildid":        flagValue,
 	"-goversion":      flagValue,
 	"-trimpath":       flagValue,
-	"-D":              flagValue,
-	"-I":              flagValue,
+	"-D":              flagPath, // directory for local imports
+	"-I":              flagPath, // directory searched for imports
 	"-d":              flagValue,
 	"-importmap":      flagValue,
 	"-installsuffix":  flagValue,
-	"-linkobj":        flagValue,
+	"-linkobj":        flagPath, // writes a second object file
 	"-spectre":        flagValue,
-	"-json":           flagValue,
-	"-bench":          flagValue,
-	"-blockprofile":   flagValue,
-	"-cpuprofile":     flagValue,
-	"-memprofile":     flagValue,
+	"-json":           flagPath, // version,destination: may name a file
+	"-bench":          flagPath,
+	"-blockprofile":   flagPath,
+	"-cpuprofile":     flagPath,
+	"-memprofile":     flagPath,
 	"-memprofilerate": flagValue,
-	"-mutexprofile":   flagValue,
-	"-traceprofile":   flagValue,
+	"-mutexprofile":   flagPath,
+	"-traceprofile":   flagPath,
 	"-gendwarfinl":    flagValue,
 	"-c":              flagValue,
 
@@ -169,7 +174,7 @@ func ParseCompile(args []string) (Compile, error) {
 		switch {
 		case kind == flagBool && hasValue:
 			return c, fmt.Errorf("flag %q takes no value", name)
-		case (kind == flagValue || kind == flagInput || kind == flagOutput) && !hasValue:
+		case (kind == flagValue || kind == flagInput || kind == flagOutput || kind == flagPath) && !hasValue:
 			if i+1 >= len(args) {
 				return c, fmt.Errorf("flag %q needs a value", name)
 			}
@@ -293,4 +298,46 @@ func FormatTrimpath(rules []TrimpathRule) string {
 		parts[i] = r.Prefix + "=>" + r.Replacement
 	}
 	return strings.Join(parts, ";")
+}
+
+// CheckCompileInRoot reports whether a compile command line, as a server
+// receives it, names only files inside the directory it runs in: every
+// source and every input or output flag value must be a relative,
+// "/"-separated path that stays inside it. A flag whose value names other
+// files (flagPath) or an unknown flag is refused. -trimpath may hold any
+// prefixes, since it only rewrites recorded names; the "${INPUT_ROOT}"
+// placeholder is allowed only there.
+func CheckCompileInRoot(args []string) error {
+	_, err := RewriteCompileArgs(args, func(flag, v string) (string, error) {
+		switch kind := compileFlags[flag]; {
+		case flag == "-trimpath":
+			return v, nil
+		case strings.Contains(v, "${INPUT_ROOT}"):
+			return "", fmt.Errorf("%s: placeholder outside -trimpath", flagOrSource(flag))
+		case flag == "", kind == flagInput, kind == flagOutput:
+			if !inRoot(v) {
+				return "", fmt.Errorf("%s %q is not a path inside the input root", flagOrSource(flag), v)
+			}
+		case kind == flagPath:
+			return "", fmt.Errorf("flag %s names files outside the model", flag)
+		}
+		return v, nil
+	})
+	return err
+}
+
+func flagOrSource(flag string) string {
+	if flag == "" {
+		return "source"
+	}
+	return "flag " + flag
+}
+
+// inRoot reports whether rel is a relative "/"-separated path that stays
+// inside its root on every OS.
+func inRoot(rel string) bool {
+	if rel == "" || strings.ContainsAny(rel, `\:`) || strings.HasPrefix(rel, "/") {
+		return false
+	}
+	return path.Clean(rel) == rel && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../")
 }

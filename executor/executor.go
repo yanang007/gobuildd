@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 )
 
 // Digest is the sha256 of a blob, 32 bytes.
@@ -39,8 +40,11 @@ type Action struct {
 	Outputs []string
 	// Toolchain is the exact `compile -V=full` output, the match key.
 	Toolchain string
-	// Platform holds the target GOOS, GOARCH and similar variables.
+	// Platform holds the gobuildd.-prefixed properties: tool, version,
+	// target and package.
 	Platform map[string]string
+	// Timeout bounds queueing and execution; zero means none.
+	Timeout time.Duration
 }
 
 // Result is how an action ended.

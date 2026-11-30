@@ -16,6 +16,7 @@ const (
 	RouteBlob    = "PUT /exec/blob/{digest}" // upload one blob
 	RouteGetBlob = "GET /exec/blob/{digest}" // download one blob
 	RouteExecute = "POST /exec/execute"      // run an action
+	RouteStatus  = "GET /exec/status"        // resources in use and queue length
 )
 
 // Platform properties carried in an action. Custom properties use the
@@ -25,6 +26,7 @@ const (
 	PropVersion = "gobuildd.version" // the client's `<tool> -V=full` output
 	PropGOOS    = "gobuildd.goos"    // target GOOS
 	PropGOARCH  = "gobuildd.goarch"  // target GOARCH
+	PropPackage = "gobuildd.package" // import path, for the resource rules
 )
 
 // ToolCompile is the only tool v1 dispatches.
@@ -77,6 +79,17 @@ type ExecuteRequest struct {
 	Outputs   []string          `json:"outputs"`
 	Toolchain string            `json:"toolchain"`
 	Platform  map[string]string `json:"platform,omitempty"`
+	// TimeoutMillis is how long the client waits for queueing and
+	// execution together; the server answers queue_timeout before then.
+	TimeoutMillis int64 `json:"timeoutMillis,omitempty"`
+}
+
+// StatusResponse reports the executor's admission state.
+type StatusResponse struct {
+	Capacity map[string]int64 `json:"capacity"`
+	InUse    map[string]int64 `json:"inUse"`
+	Queue    int              `json:"queue"`
+	Actions  int              `json:"actions"` // action directories present
 }
 
 // ExecuteResponse is how an action ended. It mirrors REAPI ExecuteResponse

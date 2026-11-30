@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/internal/wire"
@@ -43,6 +44,7 @@ func NewHandler(runner *Runner, blobs *Blobs, token string, opts ...HandlerOptio
 	h.mux.Handle(executor.RouteBlob, wire.RequireToken(token, http.HandlerFunc(h.putBlob)))
 	h.mux.Handle(executor.RouteGetBlob, wire.RequireToken(token, http.HandlerFunc(h.getBlob)))
 	h.mux.Handle(executor.RouteExecute, wire.RequireToken(token, http.HandlerFunc(h.execute)))
+	h.mux.Handle(executor.RouteStatus, wire.RequireToken(token, http.HandlerFunc(h.status)))
 	return h
 }
 
@@ -112,6 +114,7 @@ func (h *Handler) execute(w http.ResponseWriter, r *http.Request) {
 		Outputs:   req.Outputs,
 		Toolchain: req.Toolchain,
 		Platform:  req.Platform,
+		Timeout:   time.Duration(req.TimeoutMillis) * time.Millisecond,
 	}
 	for _, f := range req.Inputs {
 		dg, err := executor.DecodeDigest(f.Digest)
@@ -154,6 +157,10 @@ func (h *Handler) execute(w http.ResponseWriter, r *http.Request) {
 		resp.Outputs = append(resp.Outputs, executor.WireFile{Path: rel, Digest: executor.EncodeDigest(dg), Size: int64(len(data))})
 	}
 	writeJSON(w, resp)
+}
+
+func (h *Handler) status(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, h.runner.Status())
 }
 
 func nodeTagSuffix(r *http.Request) string {
