@@ -225,9 +225,14 @@ func parseTrimpath(v string) ([]TrimpathRule, error) {
 	}
 	var rules []TrimpathRule
 	for _, pair := range strings.Split(v, ";") {
-		prefix, repl, ok := strings.Cut(pair, "=>")
-		if !ok || prefix == "" {
-			return nil, fmt.Errorf("bad -trimpath pair %q", pair)
+		// Like objabi.ApplyRewrites: a rule is "prefix" or "prefix=>replace",
+		// split at its last "=>".
+		prefix, repl := pair, ""
+		if j := strings.LastIndex(pair, "=>"); j >= 0 {
+			prefix, repl = pair[:j], pair[j+len("=>"):]
+		}
+		if prefix == "" {
+			return nil, fmt.Errorf("bad -trimpath rule %q", pair)
 		}
 		rules = append(rules, TrimpathRule{Prefix: prefix, Replacement: repl})
 	}
