@@ -9,10 +9,12 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
 // InputRootPlaceholder is the literal the client writes in an absolute
@@ -82,6 +84,12 @@ func (r *Runner) Run(ctx context.Context, action executor.Action) (executor.Resu
 		if !localPath(in.Path) {
 			return badPath(in.Path), nil
 		}
+	}
+	// The command comes from the client: it may name only files inside the
+	// action directory, so compile cannot read or write host files such as
+	// the host GOCACHE, the scratch CAS or another action's directory.
+	if err := toolexec.CheckCompileInRoot(action.Command); err != nil {
+		return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: "refused command: " + err.Error()}, nil
 	}
 	inputs := make(map[string]bool, len(action.Inputs))
 	for _, in := range action.Inputs {
@@ -160,14 +168,14 @@ func (r *Runner) Run(ctx context.Context, action executor.Action) (executor.Resu
 		var exitErr *exec.ExitError
 		if errorsAs(runErr, &exitErr) {
 			code := exitErr.ExitCode()
-			if code < 0 {
-				// Killed by a signal (OOM, limits) or could not start.
+			if ExitStatus(runtime.GOOS, code, res.Stdout, res.Stderr) == executor.StatusExecFailed {
+				// Killed by a signal (OOM, limits), or crashed.
 				return executor.Result{
 					Status: executor.StatusExecFailed, Fallback: true,
 					Message: runErr.Error(), Stderr: res.Stderr, Stdout: res.Stdout,
 				}, nil
 			}
-			// Non-zero exit is a compile error: returned as is, no fallback.
+			// A compile error: returned as is, no fallback.
 			res.Status = executor.StatusCompileError
 			res.Fallback = false
 			res.ExitCode = code
@@ -338,3 +346,19 @@ func CleanActions(root string) (int, error) {
 
 // BlobPath returns where the runner's blobs hold digest dg.
 func (r *Runner) BlobPath(dg executor.Digest) (string, bool) { return r.blobs.Path(dg) }
+
+// ExitStatus classifies how compile ended on hostOS: exec_failed for a kill
+// or a crash, which allows fallback, else compile_error. On Unix a kill is
+// a signal (exit code -1 from os/exec). Windows has no signals: a killed
+// process exits with the code its killer chose (1 for taskkill /F) and a
+// crash with an NTSTATUS; compile always prints a diagnostic on a real
+// error, so an exit with no output at all is a kill or a crash.
+func ExitStatus(hostOS string, code int, stdout, stderr []byte) string {
+	switch {
+	case code < 0 && hostOS != "windows":
+		return executor.StatusExecFailed
+	case hostOS == "windows" && len(stdout) == 0 && len(stderr) == 0:
+		return executor.StatusExecFailed
+	}
+	return executor.StatusCompileError
+}

@@ -116,10 +116,11 @@ func TestKillingGoDuringDispatchFreesTheServer(t *testing.T) {
 }
 
 func TestSignalKilledRemoteCompileFallsBackToLocal(t *testing.T) {
+	mode := "kill"
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows has no signals; a killed process looks like an exit code")
+		mode = "crash" // no signals: a killed or crashed compile exits without output
 	}
-	proxy := newExecProxy(t, startFakeExecutor(t, "kill"))
+	proxy := newExecProxy(t, startFakeExecutor(t, mode))
 	local := buildWithGraph(t, fixtureDir(), "GOFLAGS="+toolexecFlags())
 	remote := buildWithGraph(t, fixtureDir(), dispatchEnv(proxy.url, `^example\.com/fixture/greet$`)...)
 	if _, statuses := proxy.snapshot(); len(statuses) != 1 || statuses[0] != "exec_failed" {

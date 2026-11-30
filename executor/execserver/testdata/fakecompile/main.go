@@ -4,7 +4,8 @@
 // otherwise, it does what $FAKECOMPILE says, or else what the file
 // "<executable>.mode" says, since the executor runs compile with only an
 // allowlisted environment: "kill" kills itself with SIGKILL, "sleep" sleeps
-// until it is killed, anything else exits with status 3.
+// until it is killed, "crash" exits with status 3 and no output, anything
+// else prints a compile error and exits with status 3.
 package main
 
 import (
@@ -28,7 +29,10 @@ func main() {
 		killSelf()
 	case "sleep":
 		time.Sleep(time.Hour)
+	case "crash":
+		os.Exit(3) // no diagnostic, as a crash or a kill leaves it
 	}
+	fmt.Println("p.go:1:1: fake compile error") // compile reports errors on stdout
 	os.Exit(3)
 }
 

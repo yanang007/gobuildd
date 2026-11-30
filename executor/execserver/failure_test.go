@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -215,5 +216,53 @@ func TestStagedInputsAreCopiesNotLinks(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(blob); string(got) != "package p\n" {
 		t.Fatalf("CAS blob changed through the staged input: %q", got)
+	}
+}
+
+func TestRunnerRefusesACommandNamingHostPaths(t *testing.T) {
+	rig := newFakeRig(t, buildFakeCompile(t), "")
+	for _, cmd := range [][]string{
+		{"-o", "/srv/gocache/ab/abc-d", "src/0/p.go"},
+		{"-o", "out/_pkg_.a", "-importcfg", "/etc/passwd", "src/0/p.go"},
+		{"-o", "out/_pkg_.a", "-cpuprofile", "/tmp/x", "src/0/p.go"},
+	} {
+		a := rig.action
+		a.Command = cmd
+		res, err := rig.runner.Run(context.Background(), a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Status != executor.StatusInternalError || !res.Fallback || !strings.Contains(res.Message, "input root") && !strings.Contains(res.Message, "names files") {
+			t.Errorf("%q: got %q fallback %v %q, want a refusal with fallback", cmd, res.Status, res.Fallback, res.Message)
+		}
+		if st := rig.runner.Status(); st.Actions != 0 {
+			t.Errorf("%q: compile was staged", cmd)
+		}
+	}
+}
+
+func TestWindowsCrashExitIsExecFailed(t *testing.T) {
+	// compile prints its diagnostics on stdout; a Windows exit with no
+	// output at all is a crash or a kill, not a compile error.
+	for _, c := range []struct {
+		code   int
+		output string
+		want   string
+	}{
+		{1, "", executor.StatusExecFailed},           // TerminateProcess(…, 1), as taskkill /F does
+		{-1073741571, "", executor.StatusExecFailed}, // 0xC00000FD stack overflow
+		{-1073741801, "", executor.StatusExecFailed}, // 0xC0000017 out of memory
+		{2, "p.go:1:1: syntax error", executor.StatusCompileError},
+		{1, "p.go:1:1: undefined: x", executor.StatusCompileError},
+	} {
+		if got := execserver.ExitStatus("windows", c.code, []byte(c.output), nil); got != c.want {
+			t.Errorf("windows exit %d with output %q = %q, want %q", c.code, c.output, got, c.want)
+		}
+	}
+	if got := execserver.ExitStatus("linux", 1, nil, nil); got != executor.StatusCompileError {
+		t.Errorf("linux exit 1 = %q, want compile_error", got)
+	}
+	if got := execserver.ExitStatus("linux", -1, nil, nil); got != executor.StatusExecFailed {
+		t.Errorf("linux signal = %q, want exec_failed", got)
 	}
 }
