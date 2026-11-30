@@ -11,8 +11,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/yanang007/gobuildd/backend"
-	"github.com/yanang007/gobuildd/backend/disk"
+	backend "github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/internal/backendtest"
 )
 
