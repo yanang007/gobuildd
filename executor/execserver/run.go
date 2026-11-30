@@ -91,6 +91,13 @@ func (r *Runner) Run(ctx context.Context, action executor.Action) (executor.Resu
 		return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}, nil
 	}
 	defer os.RemoveAll(dir)
+	// compile makes relative sources absolute with its working directory,
+	// which the OS reports with symlinks resolved (macOS: /var is
+	// /private/var). The -trimpath prefix must name the same path, or the
+	// rewrite does not apply and the output names the action directory.
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
 
 	if err := r.stageInputs(dir, action.Inputs); err != nil {
 		return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}, nil
@@ -105,6 +112,7 @@ func (r *Runner) Run(ctx context.Context, action executor.Action) (executor.Resu
 	cmd := exec.CommandContext(ctx, compilePath, args...)
 	cmd.Dir = dir
 	cmd.Env = append(append([]string(nil), r.opts.Env...), action.Env...)
+	cmd.Env = append(cmd.Env, "PWD="+dir) // os.Getwd prefers $PWD when it names the cwd
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
