@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/cache/remote"
+	"github.com/yanang007/gobuildd/internal/dispatch"
 	"github.com/yanang007/gobuildd/internal/toolexec"
 	"github.com/yanang007/gobuildd/internal/tooltrace"
 	"github.com/yanang007/gobuildd/internal/tracectx"
@@ -43,6 +45,10 @@ func RunToolexec(args []string) int {
 		env := os.Environ()
 		opts.Hooks = tooltrace.Hooks(env)
 		opts.Warn = tooltrace.WarnLog(env)
+	}
+	// One Getenv keeps the exec path free when dispatch is off (ADR 0010).
+	if os.Getenv(dispatch.PackagesEnv) != "" {
+		opts.Dispatch = dispatcher(opts.Warn)
 	}
 	return toolexec.Run(args, opts)
 }
@@ -95,4 +101,26 @@ func progTrace() (tracing.Config, trace.SpanContext) {
 		fmt.Fprintln(os.Stderr, "gobuildd trace: warning:", err)
 	}
 	return cfg, parent
+}
+
+// dispatcher returns the toolexec dispatch hook. A bad dispatch setting
+// disables dispatch; the error goes to warn, never to the tool's stderr.
+func dispatcher(warn io.Writer) func(args, env []string, stdout, stderr io.Writer) (bool, int) {
+	return func(args, env []string, stdout, stderr io.Writer) (bool, int) {
+		cfg, ok, err := dispatch.ConfigFromEnv(env)
+		if err != nil {
+			if warn != nil {
+				fmt.Fprintln(warn, "gobuildd toolexec: dispatch disabled:", err)
+			}
+			return false, 0
+		}
+		if !ok {
+			return false, 0
+		}
+		out := dispatch.New(cfg).Try(args, env, stdout, stderr)
+		if !out.Handled && out.Reason != "local" && warn != nil {
+			fmt.Fprintln(warn, "gobuildd toolexec: dispatch fell back:", out.Reason)
+		}
+		return out.Handled, out.ExitCode
+	}
 }
