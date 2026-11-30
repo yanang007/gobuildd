@@ -9,6 +9,8 @@ permissions:
   contents: read
 
 jobs:
+  # Round 1: every test, including the dispatch e2e tests, which record each
+  # remotely compiled action for round 2 (#75).
   test:
     strategy:
       fail-fast: false
@@ -24,6 +26,43 @@ jobs:
       - run: go vet ./...
       - run: go build ./cmd/gobuildd ./cmd/gobuildd-server
       - run: go test -count=1 -timeout=30m ./...
+        env:
+          GOBUILDD_E2E_RECORD: ${{ runner.temp }}/exec-record
       - name: vet procx fallback (freebsd)
         shell: bash
         run: GOOS=freebsd go vet ./internal/procx/...
+      - name: upload dispatch recordings
+        uses: actions/upload-artifact@v4
+        with:
+          # The recording OS is in the name; round 2 matches on the Go version.
+          name: exec-record-${{ runner.os }}-go${{ matrix.go }}
+          path: ${{ runner.temp }}/exec-record
+          if-no-files-found: error
+          retention-days: 7
+
+  # Round 2: each OS replays the other two OSes' recordings of the same Go
+  # version against its own executor and checks the output digests, which
+  # covers all six client-to-server OS pairs.
+  replay:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ["1.25.x", "stable"]
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+      - name: download recordings
+        uses: actions/download-artifact@v4
+        with:
+          pattern: exec-record-*-go${{ matrix.go }}
+          path: ${{ runner.temp }}/replay
+      - name: replay recordings from the other OSes
+        run: go test -count=1 -timeout=30m -run '^TestReplayRecordings$' -v ./e2e
+        env:
+          GOBUILDD_REPLAY_DIR: ${{ runner.temp }}/replay
+          GOBUILDD_REPLAY_WANT_OS: linux,windows,darwin
