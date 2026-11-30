@@ -59,3 +59,24 @@ The spans of one trace collected on one machine, from the first `gobuildd trace 
 
 **Spool**:
 The files in a trace session's directory, one per process, holding finished spans until they are exported.
+
+**Executor**:
+A service that runs a tool on behalf of a client machine. In v1 it is built into `gobuildd-server` and runs only `compile`.
+
+**Action**:
+One tool run sent to an executor: the command arguments, an allowlisted environment, the platform (tool, `-V=full`, target), the input files by digest under the input root, and the expected outputs. Not to be confused with the build step an action ID names.
+
+**Dispatch**:
+Sending a compile to an executor instead of running it on the client machine. Selected per package by `GOBUILDD_DISPATCH_PACKAGES`.
+
+**Fallback**:
+Compiling locally after a dispatch failed. The executor decides whether a failure allows it; a compile error does not.
+
+**Input root**:
+The directory an executor runs one action in. Every path in a dispatched action is relative to it, with `/` separators; only `-trimpath` prefixes name it, through the `${INPUT_ROOT}` placeholder.
+
+**Scratch CAS**:
+The executor's own content-addressed store for uploaded input blobs, size-capped with LRU eviction. Blobs are looked up in the host GOCACHE first, and uploads go only here.
+
+**Toolchain**:
+An installed Go distribution on the executor host, identified by the exact `-V=full` output of its `compile`. A dispatched action runs only on a toolchain whose `-V=full` equals the client's.
