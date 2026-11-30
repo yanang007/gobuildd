@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/executor"
@@ -45,37 +47,39 @@ func Main() error {
 	}
 	var h http.Handler = New(chain.New(cache), WithToken(cfg.Token), WithSkipKinds(gocache.Set(cfg.SkipKinds)),
 		WithBatchLimits(int(cfg.BatchItems), int64(cfg.BatchBytes)))
+	var extra []prometheus.Collector
 	if cfg.Exec {
-		eh, err := newExecutor(cfg, cache)
+		eh, em, err := newExecutor(cfg, cache)
 		if err != nil {
 			return err
 		}
+		extra = em.collectors()
 		mux := http.NewServeMux()
 		mux.Handle("/exec/", eh)
 		mux.Handle("/", h)
 		h = mux
 	}
 	log.Printf("gobuildd-server: serving %s, refusing kinds %s, listening on http://%s", cache.Dir(), gocache.Set(cfg.SkipKinds), ln.Addr())
-	return serveWithMetrics(ln, m, h)
+	return serveWithMetrics(ln, m, h, extra...)
 }
 
 // newExecutor builds the executor handler: blobs from the host GOCACHE and a
 // size-capped scratch CAS, and the toolchains found under the GOROOT globs.
-func newExecutor(cfg Config, host *disk.Cache) (http.Handler, error) {
+func newExecutor(cfg Config, host *disk.Cache) (http.Handler, *execMetrics, error) {
 	dir := cfg.ExecDir
 	if dir == "" {
 		dir = filepath.Join(filepath.Dir(host.Dir()), "gobuildd-exec")
 	}
 	cas, err := executor.OpenCASLimit(filepath.Join(dir, "cas"), int64(cfg.ExecCASBytes))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	actions := filepath.Join(dir, "actions")
 	if err := os.MkdirAll(actions, 0o777); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if n, err := execserver.CleanActions(actions); err != nil {
-		return nil, fmt.Errorf("clean %s: %w", actions, err)
+		return nil, nil, fmt.Errorf("clean %s: %w", actions, err)
 	} else if n > 0 {
 		log.Printf("gobuildd-server: executor: removed %d leftover action directories", n)
 	}
@@ -96,7 +100,7 @@ func newExecutor(cfg Config, host *disk.Cache) (http.Handler, error) {
 	tools := execserver.NewToolchains()
 	for _, f := range found {
 		if err := tools.Add(f.Version, f.Compile); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		log.Printf("gobuildd-server: executor toolchain %s: %s", f.Version, f.Compile)
 	}
@@ -105,7 +109,7 @@ func newExecutor(cfg Config, host *disk.Cache) (http.Handler, error) {
 	}
 	adm, demand, err := execAdmission(cfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	log.Printf("gobuildd-server: executor capacity %s", adm.Capacity())
 	blobs := execserver.NewBlobs(host, cas)
@@ -113,7 +117,8 @@ func newExecutor(cfg Config, host *disk.Cache) (http.Handler, error) {
 		Root: actions, MaxOutputInline: 1 << 20, Admission: adm, Demand: demand,
 	})
 	log.Printf("gobuildd-server: executor on, scratch %s (cap %d bytes)", dir, int64(cfg.ExecCASBytes))
-	return execserver.NewHandler(runner, blobs, cfg.Token), nil
+	em := newExecMetrics(adm)
+	return execserver.NewHandler(runner, blobs, cfg.Token, execserver.WithObserver(em)), em, nil
 }
 
 // execAdmission parses the capacity and demand settings. Every demand must
@@ -177,8 +182,8 @@ func hostLayout() execserver.Layout {
 // serveWithMetrics serves cache on ln wrapped with /healthz and metrics per
 // cfg. On SIGINT/SIGTERM it shuts the server down and performs the final
 // metrics push before returning.
-func serveWithMetrics(ln net.Listener, cfg MetricsConfig, cache http.Handler) error {
-	h, stopMetrics := StartMetrics(cfg, cache)
+func serveWithMetrics(ln net.Listener, cfg MetricsConfig, cache http.Handler, extra ...prometheus.Collector) error {
+	h, stopMetrics := StartMetrics(cfg, cache, extra...)
 	defer stopMetrics()
 
 	srv := &http.Server{Handler: h}

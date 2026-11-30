@@ -99,6 +99,7 @@ func dispatchEnv(execURL, rule string) []string {
 		"GOBUILDD_EXEC_URL=" + execURL,
 		"GOBUILDD_URL=",
 		"GOBUILDD_TOKEN=",
+		"GOBUILDD_EXEC_DEBUG_RECORD=" + recordDir,
 	}
 }
 

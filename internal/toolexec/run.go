@@ -36,6 +36,9 @@ type Result struct {
 	ExitCode   int
 	Err        error        // set when the tool could not be started or waited for
 	Usage      rusage.Usage // CPU time and peak memory of the tool
+	// Dispatch is the dispatch decision, for the gobuildd.dispatch span
+	// attribute; empty when dispatch is off.
+	Dispatch string
 }
 
 // Options configures Run.
@@ -51,7 +54,7 @@ type Options struct {
 	// Dispatch, when set, may run the tool elsewhere (ADR 0010). It returns
 	// handled=false to have Run compile locally. It must write only the
 	// tool's own output to stdout and stderr.
-	Dispatch func(args, env []string, stdout, stderr io.Writer) (handled bool, exitCode int)
+	Dispatch func(args, env []string, stdout, stderr io.Writer) (handled bool, exitCode int, decision string)
 
 	// Warn receives hook errors and panics; nil drops them. It must not be
 	// the tool's stderr: go caches a compile's or link's output and replays
@@ -74,7 +77,7 @@ func Run(args []string, opts Options) int {
 	}
 	if !opts.Trace {
 		if opts.Dispatch != nil {
-			if handled, code := opts.Dispatch(args, env, opts.Stdout, opts.Stderr); handled {
+			if handled, code, _ := opts.Dispatch(args, env, opts.Stdout, opts.Stderr); handled {
 				return code
 			}
 		}
@@ -87,7 +90,10 @@ func Run(args []string, opts Options) int {
 	}
 	res := Result{Start: time.Now()}
 	if opts.Dispatch != nil {
-		if handled, code := opts.Dispatch(args, env, opts.Stdout, opts.Stderr); handled {
+		var handled bool
+		var code int
+		handled, code, res.Dispatch = opts.Dispatch(args, env, opts.Stdout, opts.Stderr)
+		if handled {
 			res.End, res.ExitCode = time.Now(), code
 			for _, h := range opts.Hooks {
 				callHook(opts.Warn, "after", func() error { return h.After(copyEvent(ev), res) })

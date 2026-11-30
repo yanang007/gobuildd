@@ -78,3 +78,17 @@ func TestCleanActionsRemovesLeftovers(t *testing.T) {
 		t.Errorf("left %d entries", len(entries))
 	}
 }
+
+func TestGoVersionLabel(t *testing.T) {
+	for in, want := range map[string]string{
+		"compile version go1.25.12":                            "go1.25.12",
+		"compile version go1.26.0 X:jsonv2,greenteagc":         "go1.26.0 X:jsonv2,greenteagc",
+		"compile version devel go1.27-abc +x":                  "invalid",
+		"compile version go1.25.12" + strings.Repeat("x", 100): "invalid",
+		"rm -rf /": "invalid",
+	} {
+		if got := executor.GoVersion(in); got != want {
+			t.Errorf("GoVersion(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

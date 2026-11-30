@@ -45,7 +45,8 @@ func (c MetricsConfig) enabled() bool { return c.Pull || c.Pushgateway != "" }
 // StartMetrics returns cache (the /cache/ API handler) wrapped with /healthz and,
 // per cfg, instrumentation and /metrics. The returned stop function must be
 // called on shutdown.
-func StartMetrics(cfg MetricsConfig, cache http.Handler) (http.Handler, func()) {
+// extra collectors, such as the executor's, join the same registry.
+func StartMetrics(cfg MetricsConfig, cache http.Handler, extra ...prometheus.Collector) (http.Handler, func()) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "ok\n")
@@ -57,6 +58,7 @@ func StartMetrics(cfg MetricsConfig, cache http.Handler) (http.Handler, func()) 
 	}
 	reg := prometheus.NewRegistry()
 	m := newCollectors(reg)
+	reg.MustRegister(extra...)
 	mux.Handle("/", m.instrument(cache))
 	if cfg.Pull {
 		mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg}))

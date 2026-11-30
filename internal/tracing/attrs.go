@@ -20,6 +20,9 @@ const (
 	PackageAttr      = "gobuildd.package"
 	OutputAttr       = "gobuildd.output"
 	ToolExitCodeAttr = "gobuildd.exit_code"
+	// DispatchAttr says where a compile ran when dispatch is on (ADR 0010):
+	// "remote", "local" (not selected) or "fallback:<reason>".
+	DispatchAttr = "gobuildd.dispatch"
 
 	// Resource usage of a child process, with GOBUILDD_TRACE_RUSAGE: CPU
 	// time in seconds (double) and peak memory in bytes (int).

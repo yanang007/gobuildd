@@ -48,6 +48,11 @@ func RunToolexec(args []string) int {
 	}
 	// One Getenv keeps the exec path free when dispatch is off (ADR 0010).
 	if os.Getenv(dispatch.PackagesEnv) != "" {
+		if opts.Warn == nil {
+			// Dispatch problems go to the trace session's warnings.log, if
+			// there is a session, even when tracing is off.
+			opts.Warn = tooltrace.WarnLog(os.Environ())
+		}
 		opts.Dispatch = dispatcher(opts.Warn)
 	}
 	return toolexec.Run(args, opts)
@@ -78,6 +83,10 @@ func RunProg() error {
 		Upload:        cfg.upload(),
 		UploadTimeout: time.Duration(cfg.UploadTimeout),
 	}
+	if os.Getenv(dispatch.PackagesEnv) != "" {
+		// go is the parent of prog and of every toolexec it runs.
+		opts.DispatchSpool = dispatch.SpoolPath(os.Getppid())
+	}
 	if tracingOn() {
 		opts.Trace, opts.TraceParent = progTrace()
 	}
@@ -103,24 +112,36 @@ func progTrace() (tracing.Config, trace.SpanContext) {
 	return cfg, parent
 }
 
-// dispatcher returns the toolexec dispatch hook. A bad dispatch setting
-// disables dispatch; the error goes to warn, never to the tool's stderr.
-func dispatcher(warn io.Writer) func(args, env []string, stdout, stderr io.Writer) (bool, int) {
-	return func(args, env []string, stdout, stderr io.Writer) (bool, int) {
+// dispatcher returns the toolexec dispatch hook. It appends each decision
+// to the dispatch spool of the go command for `gobuildd prog`'s stats line.
+// Problems, including a bad dispatch setting, go to warn, never to the
+// tool's stderr.
+func dispatcher(warn io.Writer) func(args, env []string, stdout, stderr io.Writer) (bool, int, string) {
+	return func(args, env []string, stdout, stderr io.Writer) (bool, int, string) {
 		cfg, ok, err := dispatch.ConfigFromEnv(env)
 		if err != nil {
-			if warn != nil {
-				fmt.Fprintln(warn, "gobuildd toolexec: dispatch disabled:", err)
-			}
-			return false, 0
+			warnf(warn, "dispatch disabled: %v", err)
+			return false, 0, ""
 		}
 		if !ok {
-			return false, 0
+			return false, 0, ""
 		}
 		out := dispatch.New(cfg).Try(args, env, stdout, stderr)
-		if !out.Handled && out.Reason != "local" && warn != nil {
-			fmt.Fprintln(warn, "gobuildd toolexec: dispatch fell back:", out.Reason)
+		decision := out.Decision()
+		if out.Err != nil {
+			warnf(warn, "dispatch %s: %v", decision, out.Err)
 		}
-		return out.Handled, out.ExitCode
+		if decision != "local" {
+			if err := dispatch.AppendRecord(dispatch.SpoolPath(os.Getppid()), decision); err != nil {
+				warnf(warn, "dispatch spool: %v", err)
+			}
+		}
+		return out.Handled, out.ExitCode, decision
+	}
+}
+
+func warnf(w io.Writer, format string, args ...any) {
+	if w != nil {
+		fmt.Fprintf(w, "gobuildd toolexec: "+format+"\n", args...)
 	}
 }

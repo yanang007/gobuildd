@@ -19,6 +19,7 @@ import (
 	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/internal/bundler"
+	"github.com/yanang007/gobuildd/internal/dispatch"
 	"github.com/yanang007/gobuildd/internal/procx"
 	"github.com/yanang007/gobuildd/internal/tracing"
 	"github.com/yanang007/gobuildd/protocol/cacheprog"
@@ -31,6 +32,11 @@ type Options struct {
 	// and any further ones (the remote server) are uploaded to on put.
 	Chain *chain.Chain
 	Quiet bool // suppress the stats line on close
+
+	// DispatchSpool, when set, is the dispatch spool of this go command:
+	// Run creates it, and the stats line ends with the dispatch decisions
+	// the go command's toolexec processes recorded in it (ADR 0010).
+	DispatchSpool string
 
 	// Skip lists the kinds that are stored locally but never uploaded
 	// (ADR 0004).
@@ -121,6 +127,11 @@ func Run(ctx context.Context, in io.Reader, out, errOut io.Writer, opts Options)
 		opts.UploadTimeout = DefaultUploadTimeout
 	}
 	s := &session{opts: opts, errOut: errOut, tr: newTracer(opts.Trace, opts.TraceParent)}
+	if opts.DispatchSpool != "" {
+		if err := dispatch.CreateSpool(opts.DispatchSpool); err != nil {
+			s.opts.DispatchSpool = "" // no dispatch fields rather than wrong ones
+		}
+	}
 	s.applySkipCommand()
 	s.localOnly = s.opts.Chain.Len() < 2
 	s.uploads = bundler.New(withDefaults(opts.Upload), func(q queued) int64 { return q.Object.Size }, s.uploadBatch)
@@ -401,9 +412,15 @@ func (s *session) printStats(w io.Writer, drain time.Duration) {
 		return
 	}
 	c := &s.stats
-	fmt.Fprintf(w, "gobuildd: get=%d hit_local=%d hit_remote=%d miss=%d put=%d upload_ok=%d upload_fail=%d skip=%d rejected=%d drain=%dms upload_kinds(skipped/uploaded)=%s\n",
+	var dispatched string
+	if s.opts.DispatchSpool != "" {
+		if sum, err := dispatch.ReadSpool(s.opts.DispatchSpool); err == nil {
+			dispatched = " " + sum.String()
+		}
+	}
+	fmt.Fprintf(w, "gobuildd: get=%d hit_local=%d hit_remote=%d miss=%d put=%d upload_ok=%d upload_fail=%d skip=%d rejected=%d drain=%dms upload_kinds(skipped/uploaded)=%s%s\n",
 		c.get.Load(), c.hitLocal.Load(), c.hitRemote.Load(), c.miss.Load(), c.put.Load(),
-		c.uploadOK.Load(), c.uploadFail.Load(), c.skip.Load(), c.rejected.Load(), drain.Milliseconds(), c.uploadKinds())
+		c.uploadOK.Load(), c.uploadFail.Load(), c.skip.Load(), c.rejected.Load(), drain.Milliseconds(), c.uploadKinds(), dispatched)
 }
 
 // uploadKinds formats, per kind, how many objects were not uploaded and

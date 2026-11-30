@@ -71,6 +71,28 @@ func (r *Runner) Status() executor.StatusResponse {
 // directory. A dropped context cancels the compile and still removes the
 // directory.
 func (r *Runner) Run(ctx context.Context, action executor.Action) (executor.Result, error) {
+	res, _, err := r.RunTimed(ctx, action)
+	return res, err
+}
+
+// Timing is how long an action spent in each phase, and the input bytes it
+// staged by where they came from (SourceGOCACHE, SourceCAS).
+type Timing struct {
+	Queue, Stage, Run time.Duration
+	// Queued, Staged and Ran report which phases happened, since a phase
+	// can take less time than the clock resolution.
+	Queued, Staged, Ran bool
+	Inputs              map[string]int64
+}
+
+// RunTimed is Run that also reports the action's Timing.
+func (r *Runner) RunTimed(ctx context.Context, action executor.Action) (executor.Result, Timing, error) {
+	var tm Timing
+	res, err := r.run(ctx, action, &tm)
+	return res, tm, err
+}
+
+func (r *Runner) run(ctx context.Context, action executor.Action, tm *Timing) (executor.Result, error) {
 	compilePath, ok := r.tools.Lookup(action.Toolchain)
 	if !ok {
 		return executor.Result{
@@ -120,12 +142,15 @@ func (r *Runner) Run(ctx context.Context, action executor.Action) (executor.Resu
 	}
 
 	if r.opts.Admission != nil {
+		start := time.Now()
 		release, res, ok := r.admit(ctx, action)
+		tm.Queue, tm.Queued = time.Since(start), true
 		if !ok {
 			return res, nil
 		}
 		defer release()
 	}
+	stageStart := time.Now()
 
 	dir, err := os.MkdirTemp(r.opts.Root, "action-*")
 	if err != nil {
@@ -140,7 +165,7 @@ func (r *Runner) Run(ctx context.Context, action executor.Action) (executor.Resu
 		dir = real
 	}
 
-	if err := r.stageInputs(dir, action.Inputs); err != nil {
+	if tm.Inputs, err = r.stageInputs(dir, action.Inputs); err != nil {
 		return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}, nil
 	}
 	for _, rel := range action.Outputs {
@@ -149,6 +174,7 @@ func (r *Runner) Run(ctx context.Context, action executor.Action) (executor.Resu
 		}
 	}
 
+	tm.Stage, tm.Staged = time.Since(stageStart), true
 	args := substituteCommand(action.Command, dir)
 	cmd := exec.CommandContext(ctx, compilePath, args...)
 	cmd.WaitDelay = 5 * time.Second // a dropped client kills compile; do not hang on its pipes
@@ -159,7 +185,9 @@ func (r *Runner) Run(ctx context.Context, action executor.Action) (executor.Resu
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
+	runStart := time.Now()
 	runErr := cmd.Run()
+	tm.Run, tm.Ran = time.Since(runStart), true
 	res := executor.Result{
 		Stdout: capBytes([]byte(stdout.String()), r.opts.MaxOutputInline),
 		Stderr: capBytes([]byte(stderr.String()), r.opts.MaxOutputInline),
@@ -209,21 +237,23 @@ func (r *Runner) StageCommand(action executor.Action, root string) ([]string, er
 // a hard link: compile must not be able to write through an input into the
 // host GOCACHE or the scratch CAS, and a copy also outlives a CAS eviction
 // or a GOCACHE trim while the action runs.
-func (r *Runner) stageInputs(dir string, inputs []executor.File) error {
+func (r *Runner) stageInputs(dir string, inputs []executor.File) (map[string]int64, error) {
+	bytes := map[string]int64{}
 	for _, in := range inputs {
-		src, ok := r.blobs.Path(in.Digest)
+		src, source, ok := r.blobs.PathSource(in.Digest)
 		if !ok {
-			return fmt.Errorf("input %s went missing", in.Path)
+			return bytes, fmt.Errorf("input %s went missing", in.Path)
 		}
 		dest := filepath.Join(dir, filepath.FromSlash(in.Path))
 		if err := os.MkdirAll(filepath.Dir(dest), 0o777); err != nil {
-			return err
+			return bytes, err
 		}
 		if err := copyFile(src, dest); err != nil {
-			return err
+			return bytes, err
 		}
+		bytes[source] += in.Size
 	}
-	return nil
+	return bytes, nil
 }
 
 // collectOutputs reads each named output file from dir.

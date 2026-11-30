@@ -1,6 +1,7 @@
 package toolexec
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -148,6 +149,14 @@ type TrimpathRule struct {
 	Replacement string
 }
 
+// Reasons ParseCompile reports a compile as not dispatchable. Test with
+// errors.Is; the message also names the flag or file.
+var (
+	ErrUnknownFlag  = errors.New("unknown flag")
+	ErrResponseFile = errors.New("response file")
+	ErrNoTrimpath   = errors.New("missing -trimpath")
+)
+
 // ParseCompile parses a compile invocation's arguments (without the tool
 // path) into a Compile. It reports an error naming the reason when the
 // invocation cannot be dispatched: an unknown flag, an @ response file, or a
@@ -157,10 +166,10 @@ func ParseCompile(args []string) (Compile, error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
-			return c, fmt.Errorf("unknown flag %q", a)
+			return c, fmt.Errorf("%w %q", ErrUnknownFlag, a)
 		}
 		if strings.HasPrefix(a, "@") {
-			return c, fmt.Errorf("response file %q", a)
+			return c, fmt.Errorf("%w %q", ErrResponseFile, a)
 		}
 		if !strings.HasPrefix(a, "-") {
 			c.Sources = append(c.Sources, a)
@@ -169,7 +178,7 @@ func ParseCompile(args []string) (Compile, error) {
 		name, value, hasValue := strings.Cut(a, "=")
 		kind, known := compileFlags[name]
 		if !known {
-			return c, fmt.Errorf("unknown flag %q", name)
+			return c, fmt.Errorf("%w %q", ErrUnknownFlag, name)
 		}
 		switch {
 		case kind == flagBool && hasValue:
@@ -216,7 +225,7 @@ func ParseCompile(args []string) (Compile, error) {
 		}
 	}
 	if len(c.Trimpath) == 0 {
-		return c, fmt.Errorf("missing -trimpath")
+		return c, ErrNoTrimpath
 	}
 	return c, nil
 }

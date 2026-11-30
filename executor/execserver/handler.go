@@ -24,7 +24,28 @@ type Handler struct {
 	mux    *http.ServeMux
 	log    *log.Logger
 	warned sync.Map // -V=full -> struct{}: no_toolchain already logged
+	obs    Observer
 }
+
+// ActionEvent describes one finished execute request, for metrics.
+type ActionEvent struct {
+	Tool      string // the gobuildd.tool property
+	GoVersion string // the version in the gobuildd.version property, e.g. "go1.25.12"
+	GOOS      string
+	GOARCH    string
+	Result    string // "ok", or the failure status
+	Timing    Timing
+}
+
+// Observer receives what the handler did, with the request it served, so a
+// caller can label by the request's node tag.
+type Observer interface {
+	Action(r *http.Request, ev ActionEvent)
+	InputBytes(r *http.Request, source string, n int64)
+}
+
+// WithObserver sends the handler's events to o.
+func WithObserver(o Observer) HandlerOption { return func(h *Handler) { h.obs = o } }
 
 // HandlerOption configures NewHandler.
 type HandlerOption func(*Handler)
@@ -75,9 +96,13 @@ func (h *Handler) putBlob(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := h.blobs.Put(dg, r.Body); err != nil {
+	body := &countingReader{r: r.Body}
+	if err := h.blobs.Put(dg, body); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if h.obs != nil {
+		h.obs.InputBytes(r, SourceUpload, body.n)
 	}
 	w.WriteHeader(http.StatusOK)
 }
@@ -125,9 +150,26 @@ func (h *Handler) execute(w http.ResponseWriter, r *http.Request) {
 		action.Inputs = append(action.Inputs, executor.File{Path: f.Path, Digest: dg, Size: f.Size})
 	}
 
-	res, err := h.runner.Run(r.Context(), action)
+	res, tm, err := h.runner.RunTimed(r.Context(), action)
 	if err != nil {
 		res = executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}
+	}
+	if h.obs != nil {
+		result := res.Status
+		if result == "" {
+			result = "ok"
+		}
+		h.obs.Action(r, ActionEvent{
+			Tool:      req.Platform[executor.PropTool],
+			GoVersion: executor.GoVersion(req.Toolchain),
+			GOOS:      req.Platform[executor.PropGOOS],
+			GOARCH:    req.Platform[executor.PropGOARCH],
+			Result:    result,
+			Timing:    tm,
+		})
+		for source, n := range tm.Inputs {
+			h.obs.InputBytes(r, source, n)
+		}
 	}
 	if res.Status == executor.StatusNoToolchain {
 		// One line per version: every compile of a build would repeat it.
@@ -181,4 +223,15 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)
+}
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
 }
