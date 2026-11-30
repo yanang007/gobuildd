@@ -233,3 +233,59 @@ func parseTrimpath(v string) ([]TrimpathRule, error) {
 	}
 	return rules, nil
 }
+
+// RewriteCompileArgs returns args with every flag value and positional
+// source file passed through f, keeping each argument's form ("-name value"
+// or "-name=value"). f gets the flag name, or "" for a source file, and the
+// value; it returns the replacement or an error, which RewriteCompileArgs
+// returns. Flags without a value are kept as they are. args must parse with
+// ParseCompile.
+func RewriteCompileArgs(args []string, f func(flag, value string) (string, error)) ([]string, error) {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") {
+			v, err := f("", a)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, v)
+			continue
+		}
+		name, value, hasValue := strings.Cut(a, "=")
+		kind, known := compileFlags[name]
+		if !known {
+			return nil, fmt.Errorf("unknown flag %q", name)
+		}
+		switch {
+		case hasValue:
+			v, err := f(name, value)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, name+"="+v)
+		case kind == flagBool || kind == flagOptional:
+			out = append(out, a)
+		default:
+			if i+1 >= len(args) {
+				return nil, fmt.Errorf("flag %q needs a value", name)
+			}
+			i++
+			v, err := f(name, args[i])
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, a, v)
+		}
+	}
+	return out, nil
+}
+
+// FormatTrimpath joins rules into a -trimpath value.
+func FormatTrimpath(rules []TrimpathRule) string {
+	parts := make([]string, len(rules))
+	for i, r := range rules {
+		parts[i] = r.Prefix + "=>" + r.Replacement
+	}
+	return strings.Join(parts, ";")
+}

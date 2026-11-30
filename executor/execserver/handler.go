@@ -1,0 +1,161 @@
+package execserver
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+
+	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/internal/wire"
+)
+
+// maxRequestJSON bounds the JSON body of a missing or execute request.
+const maxRequestJSON = 16 << 20
+
+// Handler serves the executor protocol over a Runner and its Blobs.
+type Handler struct {
+	runner *Runner
+	blobs  *Blobs
+	mux    *http.ServeMux
+}
+
+// NewHandler returns the HTTP handler for the executor routes. A non-empty
+// token is required on every route, as on /cache/*.
+func NewHandler(runner *Runner, blobs *Blobs, token string) *Handler {
+	h := &Handler{runner: runner, blobs: blobs, mux: http.NewServeMux()}
+	h.mux.Handle(executor.RouteMissing, wire.RequireToken(token, http.HandlerFunc(h.missing)))
+	h.mux.Handle(executor.RouteBlob, wire.RequireToken(token, http.HandlerFunc(h.putBlob)))
+	h.mux.Handle(executor.RouteGetBlob, wire.RequireToken(token, http.HandlerFunc(h.getBlob)))
+	h.mux.Handle(executor.RouteExecute, wire.RequireToken(token, http.HandlerFunc(h.execute)))
+	return h
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.mux.ServeHTTP(w, r) }
+
+func (h *Handler) missing(w http.ResponseWriter, r *http.Request) {
+	var req executor.MissingRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	resp := executor.MissingResponse{Missing: []string{}}
+	for _, s := range req.Digests {
+		dg, err := executor.DecodeDigest(s)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if !h.blobs.Has(dg) {
+			resp.Missing = append(resp.Missing, s)
+		}
+	}
+	writeJSON(w, resp)
+}
+
+func (h *Handler) putBlob(w http.ResponseWriter, r *http.Request) {
+	dg, err := executor.DecodeDigest(r.PathValue("digest"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := h.blobs.Put(dg, r.Body); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+func (h *Handler) getBlob(w http.ResponseWriter, r *http.Request) {
+	dg, err := executor.DecodeDigest(r.PathValue("digest"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	f, err := h.blobs.Open(dg)
+	if err != nil {
+		http.Error(w, "blob not found", http.StatusNotFound)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	io.Copy(w, f)
+}
+
+func (h *Handler) execute(w http.ResponseWriter, r *http.Request) {
+	var req executor.ExecuteRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	// The server runs only tools it has registered; in v1 that is compile.
+	if tool := req.Platform[executor.PropTool]; tool != executor.ToolCompile {
+		http.Error(w, fmt.Sprintf("unsupported tool %q", tool), http.StatusBadRequest)
+		return
+	}
+	action := executor.Action{
+		Command:   req.Command,
+		Env:       executor.FilterEnv(req.Env),
+		Outputs:   req.Outputs,
+		Toolchain: req.Toolchain,
+		Platform:  req.Platform,
+	}
+	for _, f := range req.Inputs {
+		dg, err := executor.DecodeDigest(f.Digest)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		action.Inputs = append(action.Inputs, executor.File{Path: f.Path, Digest: dg, Size: f.Size})
+	}
+
+	res, err := h.runner.Run(r.Context(), action)
+	if err != nil {
+		res = executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}
+	}
+	if res.Status == executor.StatusNoToolchain {
+		log.Printf("gobuildd-server: executor: %s; install that Go version on this host%s",
+			res.Message, nodeTagSuffix(r))
+	}
+	resp := executor.ExecuteResponse{
+		Status:   res.Status,
+		Fallback: res.Fallback,
+		Message:  res.Message,
+		ExitCode: res.ExitCode,
+		Stdout:   res.Stdout,
+		Stderr:   res.Stderr,
+	}
+	for _, rel := range req.Outputs {
+		data, ok := res.Outputs[rel]
+		if !ok {
+			continue
+		}
+		dg := executor.ComputeDigest(data)
+		if err := h.blobs.Put(dg, bytes.NewReader(data)); err != nil {
+			resp = executor.ExecuteResponse{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}
+			break
+		}
+		resp.Outputs = append(resp.Outputs, executor.WireFile{Path: rel, Digest: executor.EncodeDigest(dg), Size: int64(len(data))})
+	}
+	writeJSON(w, resp)
+}
+
+func nodeTagSuffix(r *http.Request) string {
+	if tag := wire.NodeTagOf(r); tag != "" {
+		return " (node_tag=" + tag + ")"
+	}
+	return ""
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxRequestJSON)).Decode(v); err != nil {
+		http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}

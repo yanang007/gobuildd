@@ -67,6 +67,11 @@ func ParseImportcfg(data []byte) (Importcfg, error) {
 // Write writes the importcfg back. Comments recorded while parsing come
 // first, then the entries, one per line.
 func (c Importcfg) Write(path string) error {
+	return os.WriteFile(path, c.Bytes(), 0o644)
+}
+
+// Bytes returns the importcfg in the format Write uses.
+func (c Importcfg) Bytes() []byte {
 	var b bytes.Buffer
 	for _, comment := range c.comments {
 		b.WriteString(comment)
@@ -75,7 +80,7 @@ func (c Importcfg) Write(path string) error {
 	for _, e := range c.Entries {
 		fmt.Fprintf(&b, "%s %s=%s\n", e.Kind, e.Key, e.Value)
 	}
-	return os.WriteFile(path, b.Bytes(), 0o644)
+	return b.Bytes()
 }
 
 // Embedcfg is a parsed embedcfg file: the patterns and the files they embed.
