@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-GoBuild.d（`gobuildd`）用于加速 CI 中的 Go 构建。名字里的 `d` 代表 distributed（分布式）：构建工作在多台机器之间共享，目前通过远程构建缓存实现，下一步计划支持远程编译。
+GoBuild.d（`gobuildd`）用于加速 CI 中的 Go 构建。名字里的 `d` 代表 distributed（分布式）：构建工作通过远程构建缓存在多台机器之间共享，选定的包还可以[远程编译分发](#远程编译分发)。
 
 面向内网 CI 的自建 Go 构建缓存。两个二进制，以相同版本一起发布：
 
@@ -222,6 +222,7 @@ go build std
 | `GOBUILDD_SKIP_KINDS`    | `index`                                   | 上传时拒绝的条目类型（见[缓存条目类型](#缓存条目类型)）。不影响 get。 |
 | `GOBUILDD_UPLOAD_BATCH_ITEMS` | `256`                                | 一次上传请求最多接受的对象数，超过时返回 `413`。变量名和默认值与客户端相同。 |
 | `GOBUILDD_UPLOAD_BATCH_BYTES` | `4194304`                            | 一次上传请求最多接受的内容字节数，超过时返回 `413`。只含一个对象的请求可以超过此值。 |
+| `GOBUILDD_EXEC` 和 `GOBUILDD_EXEC_*` | 未设置                       | 远程编译分发的执行器；见[执行器](#执行器)。 |
 
 服务端不处理 TLS。需要加密传输时，请在前面加反向代理。
 
@@ -231,6 +232,7 @@ go build std
   - `PUT /cache/batch` 的请求体是 `multipart/mixed`，每个对象一个 part，元数据放在 part 头 `Gobuildd-Action-Id`、`Gobuildd-Output-Id`、`Gobuildd-Size` 和可选的 `Gobuildd-Kind` 中。返回 `200` 和一个 JSON 数组，按顺序给出每个对象的结果：`stored`、`skipped`（类型被拒绝，类型名在 `kind` 中）、`corrupt`（内容与大小或 output ID 不符）、`rejected`（ID 格式错误）或 `error`（服务端写入失败，如磁盘满）。
   - `POST /cache/batch-get` 的请求体是十六进制 action ID 的 JSON 数组（最多 1024 个），返回 `200` 和 `multipart/mixed` 响应体：先是命中项的 JSON 清单，然后每个命中项一个 part。不在清单里的 ID 即为 miss。
   - 整个请求格式错误时返回 `400`，超过批次上限时返回 `413`。服务端按顺序处理各个 part，出错 part 之前的对象可能已经存储。客户端把 `413` 计为上传失败，但不会因此熔断，因为服务端本身正常；出现 `413` 说明客户端的批次上限大于服务端。
+- `/exec/*`：执行器，`GOBUILDD_EXEC=1` 时提供（与 `/cache/*` 一样受 token 保护）：`POST /exec/missing`、`PUT` 和 `GET /exec/blob/{digest}`、`POST /exec/execute` 以及 `GET /exec/status`。消息是仿照 REAPI 的 JSON；见 `executor` 包和 ADR 0010。
 - `GET /healthz`：存活检查，不需要 token。
 - `GET /metrics`：`GOBUILDD_METRICS_PULL=1` 时提供 Prometheus 指标，不需要 token。
 
@@ -242,8 +244,13 @@ go build std
 | `gobuildd_bytes_total`              | 对象内容字节数；`direction`（get 命中为 `sent`，put 存储成功为 `received`） |
 | `gobuildd_request_duration_seconds` | 每个 HTTP 请求计一次；`op` |
 | `gobuildd_batch_size`               | 每个 HTTP 请求包含的对象数；`op`。在处理第一个对象之前就被拒绝的请求计为 0。 |
+| `gobuildd_exec_actions_total`       | 每个执行的动作计一次。`tool`（`compile`）；`go_version`，如 `go1.25.12`，客户端的值格式错误时为 `invalid`；目标平台 `goos` 和 `goarch`；`result`：`ok` 或失败状态，如 `compile_error`、`no_toolchain`、`rejected_resources`、`queue_timeout`、`exec_failed` |
+| `gobuildd_exec_duration_seconds`    | 动作各阶段的耗时；`tool`、`go_version`、`phase`：`queue`（等待资源）、`stage`（复制输入）、`run`（compile） |
+| `gobuildd_exec_input_bytes_total`   | 按 `source` 统计的输入字节数：`gocache`（宿主 GOCACHE）、`cas`（临时存储）、`upload`（从客户端接收） |
+| `gobuildd_exec_resource_in_use`、`gobuildd_exec_resource_capacity` | 已占用和可用的抽象资源单位，每个 `dimension` 一个序列；没有 `node_tag` |
+| `gobuildd_exec_queue_length`        | 等待资源的动作数；没有 `node_tag` |
 
-所有指标都带有 `node_tag` 标签：取客户端的 `GOBUILDD_NODE_TAG`，客户端未设置时为空，请求头格式错误时为 `invalid`。每个不同的 tag 都会产生一组独立的时间序列，因此 tag 应取值有限，例如 runner 组或仓库名，不要用每个 job 的 ID。
+除执行器的 gauge 外，所有指标都带有 `node_tag` 标签：取客户端的 `GOBUILDD_NODE_TAG`，客户端未设置时为空，请求头格式错误时为 `invalid`。每个不同的 tag 都会产生一组独立的时间序列，因此 tag 应取值有限，例如 runner 组或仓库名，不要用每个 job 的 ID。
 
 pull 和 push 都未开启时，不收集任何指标。
 
@@ -261,7 +268,120 @@ go 会在空格处把 `GOFLAGS` 拆成多个 flag，除非 flag 被引号括起�
 
 **Windows 限制。** 设置任何 `-toolexec` 包装器后，go 不再用 `@` 响应文件传递过长的工具参数（[golang/go#70046](https://github.com/golang/go/issues/70046)）。编译命令行超过 Windows 32 KiB 上限的包会以 `The filename or extension is too long` 失败。这需要一个文件很多、路径又很长的包，例如位于超过 100 个字符的模块缓存路径下的大型生成 SDK 包（约 130 个文件）。请让 `GOMODCACHE` 和检出路径保持简短。每次工具运行还会多花约 55 ms。见 `docs/research/toolexec-windows.md`。
 
-未设置 `GOBUILDD_TRACE` 时，它只运行工具，不读取任何其他内容。
+未设置 `GOBUILDD_TRACE` 和 `GOBUILDD_DISPATCH_PACKAGES` 时，它只运行工具，不读取任何其他内容。
+
+## 远程编译分发
+
+`gobuildd toolexec` 可以把选定包的 `compile` 发送到一台更大机器上的执行器（executor），让少数大包不再把小型 CI runner 的内存耗尽。这是卸载，不是分布式编译：只有一个执行器 URL，没有调度器。分发出去的编译产物与本地编译逐字节相同，`-V=full` 原样转发，因此分发构建和本地构建共用同一份缓存。设计见 [ADR 0010](docs/adr/0010-remote-compile-dispatch.md)。
+
+执行器内置在 `gobuildd-server` 中，只有设置 `GOBUILDD_EXEC=1` 时才开启。
+
+### 客户端
+
+```sh
+export GOFLAGS="-trimpath '-toolexec=gobuildd toolexec'"
+export GOBUILDD_DISPATCH_PACKAGES='^example\.com/big(_test)?$'
+export GOBUILDD_EXEC_URL=http://exec.intranet:8080   # 默认取 GOBUILDD_URL
+```
+
+| 变量                         | 默认值           | 含义 |
+| ---------------------------- | ---------------- | ---- |
+| `GOBUILDD_DISPATCH_PACKAGES` | 空（关闭）       | 逗号分隔的 RE2 规则，与每次编译的导入路径匹配，语法与 `GOBUILDD_SKIP_COMMANDS` 相同：`!` 前缀表示反向规则，第一条匹配的规则生效，`none` 表示关闭。导入路径是去掉 ` [p.test]` 后缀的 `TOOLEXEC_IMPORTPATH`，因此 `^example\.com/big$` 匹配包本身及其内部测试编译，`^example\.com/big(_test)?$` 还匹配外部测试包，`example\.com/big\.test` 是测试主程序。为空时 toolexec 保持零开销的 exec 路径。 |
+| `GOBUILDD_EXEC_URL`          | `GOBUILDD_URL`   | 执行器的基础 URL。`GOBUILDD_TOKEN` 和 `GOBUILDD_NODE_TAG` 与缓存一样随请求发送。 |
+| `GOBUILDD_DISPATCH_TIMEOUT`  | `10m`            | 一次编译排队加运行的总时长。客户端把它发给服务端，服务端在其 90% 时回答 `queue_timeout`，于是客户端改为本地编译，而不是一直等待。 |
+| `GOBUILDD_EXEC_DEBUG_RECORD` | 未设置           | 执行器调试输出的目录。每个在远端运行过的动作都会连同全部输入 blob 和结果记录在这里，足以在一台空服务端上重放。记录出错时写入 trace 会话的 `warnings.log`。 |
+
+**前提条件。** 客户端必须用 `-trimpath` 构建：没有它，产物会包含源文件的绝对路径，无法与本地构建一致，因此什么都不会分发。go 必须通过 `gobuildd toolexec`（`-toolexec`）运行工具。执行器上需要有一个 `compile -V=full` 与客户端完全相同的 Go 工具链，精确到补丁版本。
+
+### 哪些情况会回退
+
+任何失败都会改为本地编译，并且不会向工具的输出写入任何内容：go 会缓存一次编译的输出，并在每次缓存命中时重放（ADR 0006）。是否允许回退由执行器决定。编译错误从不回退：本地编译也会以同样方式失败，因此错误会像本地编译那样由 go 打印出来。
+
+| 原因 | 起因 |
+| --- | --- |
+| `no_toolchain:<version>` | 执行器没有与客户端 `-V=full` 相同的工具链。服务端会记录需要安装的版本，每个版本只记一次。 |
+| `rejected_resources` | 该包的需求在某个维度上超过了执行器的容量。 |
+| `queue_timeout` | 编译等待资源超过了 `GOBUILDD_DISPATCH_TIMEOUT` 的 90%。 |
+| `exec_failed` | compile 在执行器上被信号杀死（OOM、资源限制），或无法启动。 |
+| `missing_inputs` | 再上传一次之后仍缺少输入。 |
+| `internal_error` | 准备输入失败、磁盘已满或其他服务端错误。 |
+| `network` | 无法连接执行器，执行器返回 5xx 或无法解析的内容，或超时已到。 |
+| `no_trimpath`、`outside_trimpath` | 构建没有 `-trimpath`，或某个源文件不在任何 `-trimpath` 前缀之下。 |
+| `unknown_flag:<flag>`、`unsupported_flag:<flag>`、`response_file` | 编译使用了 gobuildd 不认识或无法映射的参数，或 `@` 响应文件。带新参数的新版 Go 会一直回退，直到 gobuildd 支持这些参数。 |
+
+被追踪的构建中（见[构建追踪](#构建追踪)），每个 compile span 都带有 `gobuildd.dispatch`：`remote`、`local`（未被选中）或 `fallback:<reason>`。`gobuildd prog` 的统计行末尾是该 go 命令的计数，例如：
+
+```
+gobuildd: get=812 ... upload_kinds(skipped/uploaded)=archive:0/6 dispatch=12 fallback=3(no_toolchain:go1.25.12)
+```
+
+有多个原因时按原因分别计数，次数多的在前：`fallback=5(no_toolchain:go1.25.12=3,exec_failed=2)`。只有设置了 `GOBUILDD_DISPATCH_PACKAGES` 时才会出现这些字段。
+
+### 执行器
+
+```sh
+GOBUILDD_EXEC=1 \
+GOBUILDD_EXEC_RESOURCES=cpu=32,mem=64 \
+GOBUILDD_EXEC_DEMAND='^example\.com/big$=>cpu=8,mem=32;^example\.com/=>cpu=2,mem=4' \
+gobuildd-server
+```
+
+输入先按 sha256 在宿主 GOCACHE 中查找（GOCACHE 的输出文件正是以 sha256 命名），再到临时存储中查找。缓存中已有的依赖归档，例如 `gobuildd prog` 上传过的那些，不会再次发送。新上传的内容只进入临时存储，执行器从不写入宿主 GOCACHE。每次编译都在自己的目录中运行，使用输入的副本，环境中只有目标平台设置（`GOOS`、`GOARCH`、`GOAMD64`、`GOARM`、`GOEXPERIMENT` 等）。来自其他操作系统的分发在执行器上是交叉编译，因此任何客户端操作系统都可以使用任何服务端操作系统。
+
+**资源。** 容量和需求是抽象的、没有单位的数值，维度由运维人员命名，因为一个包的编译需要多少内存只能凭经验得知，无法预先测量。只有当需求在每个维度上都能放进空闲资源时，编译才会开始；否则按先进先出的顺序等待，因此大的编译不会被排在后面的小编译饿死。超过容量的需求会被立即拒绝。客户端断开连接时（例如 job 被取消），编译会被杀死，资源被释放，目录被删除。
+
+**工具链。** 服务端无法访问互联网，也不会下载任何东西。它对找到的每个 `compile` 运行 `-V=full`，并在 `listening on` 那一行之前记录这些工具链。同一版本在多处找到时，取排序最靠前的路径。
+
+| 变量 | 默认值 | 含义 |
+| --- | --- | --- |
+| `GOBUILDD_EXEC` | 未设置 | 设为 `1` 时在 `/exec/` 下提供执行器，使用与缓存相同的 token 和节点标签。 |
+| `GOBUILDD_EXEC_DIR` | 缓存目录旁的 `gobuildd-exec` | 临时存储（`cas/`）和动作目录（`actions/`，启动时清空）。 |
+| `GOBUILDD_EXEC_CAS_BYTES` | `10737418240`（10 GiB） | 临时存储的大小上限；超过后淘汰最近最少使用的 blob。 |
+| `GOBUILDD_EXEC_GOROOTS` | 空 | 逗号分隔的 GOROOT glob，用于查找工具链，例如 `/opt/go/*`。 |
+| `GOBUILDD_EXEC_DEFAULT_GOROOTS` | `1` | 同时查找默认位置：mise 安装目录、`~/sdk/go*`、`GOMODCACHE` 中的 `GOTOOLCHAIN` 模块（`golang.org/toolchain@v0.0.1-go*`）和 `/usr/local/go`。设为 `0` 关闭。 |
+| `GOBUILDD_EXEC_RESOURCES` | `cpu=<CPU 数>` | 容量：`name=n,…`。 |
+| `GOBUILDD_EXEC_DEMAND` | 空 | 把导入路径映射到需求的规则，`regex=>name=n,…;regex=>…`。模式使用共享的规则语法，第一条匹配的规则生效。模式中的 `,` 或 `;` 写作 `\x2c` 或 `\x3b`。 |
+| `GOBUILDD_EXEC_DEFAULT_DEMAND` | 每个维度一个单位 | 没有规则匹配的包的需求。每个需求只能使用容量中已有的维度。 |
+
+`GET /exec/status` 返回容量、正在使用的资源、队列长度和动作目录数。
+
+### 容器中的工具链
+
+镜像中没有 Go。用下面两种方式之一为它提供工具链，并把 `GOBUILDD_EXEC_GOROOTS` 设为它们的 GOROOT。执行器只需要每个工具链的 `pkg/tool` 目录。
+
+多阶段镜像，从官方 `golang` 镜像复制：
+
+```dockerfile
+FROM golang:1.25.12 AS go1.25.12
+FROM golang:1.26.0 AS go1.26.0
+
+FROM ghcr.io/yanang007/gobuildd-server:latest
+COPY --from=go1.25.12 /usr/local/go/pkg/tool /opt/go/1.25.12/pkg/tool
+COPY --from=go1.26.0 /usr/local/go/pkg/tool /opt/go/1.26.0/pkg/tool
+ENV GOBUILDD_EXEC=1 \
+    GOBUILDD_EXEC_GOROOTS=/opt/go/*
+```
+
+或者一个持久卷存放各个工具链目录，从同样的镜像填充一次：
+
+```sh
+docker volume create go-toolchains
+for v in 1.25.12 1.26.0; do
+  docker run --rm -v go-toolchains:/opt/go golang:$v \
+    sh -c "mkdir -p /opt/go/$v/pkg && cp -r /usr/local/go/pkg/tool /opt/go/$v/pkg/"
+done
+docker run -d --name gobuildd --restart unless-stopped \
+  --user "$(id -u):$(id -g)" \
+  -v "$(go env GOCACHE)":/cache \
+  -v go-toolchains:/opt/go:ro \
+  -v /srv/gobuildd-exec:/exec \
+  -e GOBUILDD_EXEC=1 -e GOBUILDD_EXEC_GOROOTS='/opt/go/*' -e GOBUILDD_EXEC_DIR=/exec \
+  -e GOBUILDD_TOKEN=... \
+  -p 8080:8080 \
+  ghcr.io/yanang007/gobuildd-server:latest
+```
+
+在镜像中，`GOBUILDD_EXEC_DIR` 的默认值会是 `/gobuildd-exec`，服务端无法写入，因此要挂载一个属于 `--user` 的目录，并把 `GOBUILDD_EXEC_DIR` 指向它。运行多阶段镜像时也需要同样的 `-v` 和 `-e GOBUILDD_EXEC_DIR`。
 
 ## 构建追踪
 
