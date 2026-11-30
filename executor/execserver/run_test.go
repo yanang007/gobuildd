@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -129,6 +130,43 @@ func TestRunnerCompilesAndTrimpathSubstitution(t *testing.T) {
 	// -trimpath ${INPUT_ROOT} prefix is trimmed to "p".
 	if bytes.Contains(out, []byte(runner.Root())) {
 		t.Error("archive contains the input root path; -trimpath not applied")
+	}
+}
+
+func TestRunnerTrimsForeignLineDirectivesLikeNativeOnes(t *testing.T) {
+	runner, _, cas := newRunner(t)
+	version := versionFull(t)
+	compile := func(prefix, sep string) []byte {
+		t.Helper()
+		dir := prefix + sep + "sub" + sep
+		src := []byte("package p\r\n//line " + dir + "original.go:21:3\r\nfunc F() int { return 42 }\r\n")
+		if runtime.GOOS == "windows" {
+			src = append(src, []byte("//line "+dir+"Original.go:1\nfunc G() int { return 1 }\n"+
+				"//line "+dir+"gen;2.go:1\nfunc H() int { return 2 }\n")...)
+		}
+		dg := executor.ComputeDigest(src)
+		if err := cas.Put(dg, bytes.NewReader(src)); err != nil {
+			t.Fatal(err)
+		}
+		trim := "${INPUT_ROOT}/src=>generated;" + prefix + "=>example.com/p"
+		res, err := runner.Run(t.Context(), executor.Action{
+			Toolchain: version,
+			Command:   []string{"-trimpath=" + trim, "-p", "p", "-pack", "-o", "out.a", "src/generated.go"},
+			Inputs:    []executor.File{{Path: "src/generated.go", Digest: dg, Size: int64(len(src))}},
+			Outputs:   []string{"out.a"},
+		})
+		if err != nil || res.Status != "" || len(res.Outputs["out.a"]) == 0 {
+			t.Fatalf("compile: %v, %s %s %s", err, res.Status, res.Message, res.Stderr)
+		}
+		return res.Outputs["out.a"]
+	}
+	native := compile(t.TempDir(), string(filepath.Separator))
+	prefix, sep := `D:\client\pkg`, `\`
+	if runtime.GOOS == "windows" {
+		prefix, sep = "/client/pkg", "/"
+	}
+	if foreign := compile(prefix, sep); !bytes.Equal(native, foreign) {
+		t.Fatal("archive differs from a compile with native line directives")
 	}
 }
 

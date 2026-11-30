@@ -174,8 +174,11 @@ func (r *Runner) run(ctx context.Context, action executor.Action, tm *Timing) (e
 		}
 	}
 
+	args, err := stageCommand(action.Command, dir)
+	if err != nil {
+		return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}, nil
+	}
 	tm.Stage, tm.Staged = time.Since(stageStart), true
-	args := substituteCommand(action.Command, dir)
 	cmd := exec.CommandContext(ctx, compilePath, args...)
 	cmd.WaitDelay = 5 * time.Second // a dropped client kills compile; do not hang on its pipes
 	cmd.Dir = dir
@@ -230,7 +233,7 @@ func (r *Runner) StageCommand(action executor.Action, root string) ([]string, er
 	if _, ok := r.tools.Lookup(action.Toolchain); !ok {
 		return nil, fmt.Errorf("no toolchain for %q", firstLine(action.Toolchain))
 	}
-	return substituteCommand(action.Command, root), nil
+	return stageCommand(action.Command, root)
 }
 
 // stageInputs copies each input into dir at its relative path. A copy, not
@@ -267,20 +270,6 @@ func (r *Runner) collectOutputs(dir string, outputs []string) (map[string][]byte
 		out[rel] = data
 	}
 	return out, nil
-}
-
-// substituteCommand fills InputRootPlaceholder into -trimpath values only.
-// Every other argument is passed through unchanged, so a source file or flag
-// value cannot smuggle in a server path.
-func substituteCommand(command []string, root string) []string {
-	out := make([]string, len(command))
-	copy(out, command)
-	for i := range len(out) - 1 {
-		if out[i] == "-trimpath" {
-			out[i+1] = strings.ReplaceAll(out[i+1], InputRootPlaceholder, root)
-		}
-	}
-	return out
 }
 
 // copyFile copies src to a new file dest.

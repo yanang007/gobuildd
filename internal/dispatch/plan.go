@@ -252,7 +252,7 @@ func (p *dispatchPlan) mapOutput(b []byte) []byte {
 // rule whose prefix contains it, the way compile applies rewrites.
 func underRule(local string, rules []toolexec.TrimpathRule) (string, bool) {
 	for i, r := range rules {
-		rest, ok := cutPathPrefix(local, r.Prefix)
+		rest, ok := r.CutPathPrefix(local)
 		if !ok {
 			continue
 		}
@@ -264,37 +264,6 @@ func underRule(local string, rules []toolexec.TrimpathRule) (string, bool) {
 		return path.Join(dirSrc, strconv.Itoa(i), rest), true
 	}
 	return "", false
-}
-
-// cutPathPrefix reports whether prefix is a path prefix of s and returns
-// the rest. It mirrors hasPathPrefix in cmd/internal/objabi, which compile
-// uses for -trimpath: "/" and "\" are alike, ASCII case is ignored on every
-// OS, and s must end or continue with a separator right after prefix, so a
-// prefix that itself ends in a separator matches no file.
-func cutPathPrefix(s, prefix string) (string, bool) {
-	if len(prefix) > len(s) {
-		return "", false
-	}
-	for i := 0; i < len(prefix); i++ {
-		if fold(s[i]) != fold(prefix[i]) {
-			return "", false
-		}
-	}
-	rest := s[len(prefix):]
-	if rest != "" && rest[0] != '/' && rest[0] != '\\' {
-		return "", false
-	}
-	return rest, true
-}
-
-func fold(c byte) byte {
-	switch {
-	case 'A' <= c && c <= 'Z':
-		return c + 'a' - 'A'
-	case c == '\\':
-		return '/'
-	}
-	return c
 }
 
 // trailingSep keeps a trailing separator of a local prefix on its remote
