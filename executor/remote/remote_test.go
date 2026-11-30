@@ -1,0 +1,140 @@
+package remote_test
+
+import (
+	"bytes"
+	"context"
+	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/executor/execserver"
+	"github.com/yanang007/gobuildd/executor/remote"
+)
+
+const token = "s3cret"
+
+type fixture struct {
+	client  *remote.Client
+	url     string
+	version string
+}
+
+func newFixture(t *testing.T) fixture {
+	t.Helper()
+	out, err := exec.Command("go", "env", "GOTOOLDIR").Output()
+	if err != nil {
+		t.Skipf("go env GOTOOLDIR: %v", err)
+	}
+	compile := filepath.Join(strings.TrimSpace(string(out)), "compile")
+	if runtime.GOOS == "windows" {
+		compile += ".exe"
+	}
+	tools := execserver.NewToolchains()
+	if err := tools.Register(compile); err != nil {
+		t.Fatal(err)
+	}
+	var version string
+	for k := range tools.Keys() {
+		version = k
+	}
+	cas, err := executor.OpenCAS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobs := execserver.NewBlobs(nil, cas)
+	runner := execserver.NewRunner(blobs, tools, execserver.RunnerOptions{Root: t.TempDir()})
+	srv := httptest.NewServer(execserver.NewHandler(runner, blobs, token))
+	t.Cleanup(srv.Close)
+	return fixture{client: remote.New(srv.URL, token, nil), url: srv.URL, version: version}
+}
+
+func compileAction(version string, inputs []executor.File) executor.Action {
+	return executor.Action{
+		Command: []string{
+			"-o", "_pkg_.a", "-trimpath", "${INPUT_ROOT}=>p", "-p", "p",
+			"-importcfg", "importcfg", "-pack", "p.go",
+		},
+		Inputs:    inputs,
+		Outputs:   []string{"_pkg_.a"},
+		Toolchain: version,
+		Platform:  map[string]string{executor.PropTool: executor.ToolCompile},
+	}
+}
+
+func TestMissingUploadExecuteDownload(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	src := []byte("package p\n\nvar X = 1\n")
+	imp := []byte("# import config\n")
+	inputs := []executor.File{
+		{Path: "p.go", Digest: executor.ComputeDigest(src), Size: int64(len(src))},
+		{Path: "importcfg", Digest: executor.ComputeDigest(imp), Size: int64(len(imp))},
+	}
+
+	missing, err := f.client.Missing(ctx, []executor.Digest{inputs[0].Digest, inputs[1].Digest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 2 {
+		t.Fatalf("missing = %d, want 2", len(missing))
+	}
+	for i, body := range [][]byte{src, imp} {
+		if err := f.client.Upload(ctx, inputs[i].Digest, bytes.NewReader(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if missing, _ := f.client.Missing(ctx, []executor.Digest{inputs[0].Digest}); len(missing) != 0 {
+		t.Fatalf("after upload, missing = %d, want 0", len(missing))
+	}
+
+	res, err := f.client.Execute(ctx, compileAction(f.version, inputs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "" || res.ExitCode != 0 {
+		t.Fatalf("status %q exit %d stderr %s", res.Status, res.ExitCode, res.Stderr)
+	}
+	if len(res.Outputs["_pkg_.a"]) == 0 {
+		t.Fatal("no archive downloaded")
+	}
+}
+
+func TestUploadRejectsWrongDigest(t *testing.T) {
+	f := newFixture(t)
+	dg := executor.ComputeDigest([]byte("a"))
+	if err := f.client.Upload(context.Background(), dg, strings.NewReader("b")); err == nil {
+		t.Fatal("upload with a mismatched digest should fail")
+	}
+}
+
+func TestExecuteRejectsOtherTool(t *testing.T) {
+	f := newFixture(t)
+	a := compileAction(f.version, nil)
+	a.Platform[executor.PropTool] = "link"
+	if _, err := f.client.Execute(context.Background(), a); err == nil {
+		t.Fatal("a tool other than compile should be rejected")
+	}
+}
+
+func TestExecuteUnregisteredVersionIsNoToolchain(t *testing.T) {
+	f := newFixture(t)
+	res, err := f.client.Execute(context.Background(), compileAction("compile version go0.0.0", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != executor.StatusNoToolchain || !res.Fallback {
+		t.Fatalf("got status %q fallback %v, want no_toolchain with fallback", res.Status, res.Fallback)
+	}
+}
+
+func TestWrongTokenFails(t *testing.T) {
+	f := newFixture(t)
+	bad := remote.New(f.url, "wrong", nil)
+	if _, err := bad.Missing(context.Background(), nil); err == nil {
+		t.Fatal("a wrong token should be refused")
+	}
+}

@@ -63,7 +63,7 @@ func TestImportcfgRoundTrip(t *testing.T) {
 func TestEmbedcfgRoundTrip(t *testing.T) {
 	raw := map[string]any{
 		"Patterns": map[string]string{"hello.txt": "hello.txt"},
-		"Files": map[string]string{"hello.txt": winHello, "dir/a.txt": "/src/dir/a.txt"},
+		"Files":    map[string]string{"hello.txt": winHello, "dir/a.txt": "/src/dir/a.txt"},
 	}
 	data, err := json.Marshal(raw)
 	if err != nil {

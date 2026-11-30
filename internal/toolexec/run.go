@@ -48,6 +48,11 @@ type Options struct {
 	Stdout, Stderr io.Writer
 	Env            []string // tool environment; nil means os.Environ()
 
+	// Dispatch, when set, may run the tool elsewhere (ADR 0010). It returns
+	// handled=false to have Run compile locally. It must write only the
+	// tool's own output to stdout and stderr.
+	Dispatch func(args, env []string, stdout, stderr io.Writer) (handled bool, exitCode int)
+
 	// Warn receives hook errors and panics; nil drops them. It must not be
 	// the tool's stderr: go caches a compile's or link's output and replays
 	// it on every cache hit, so a warning there would be replayed forever.
@@ -68,6 +73,11 @@ func Run(args []string, opts Options) int {
 		env = os.Environ()
 	}
 	if !opts.Trace {
+		if opts.Dispatch != nil {
+			if handled, code := opts.Dispatch(args, env, opts.Stdout, opts.Stderr); handled {
+				return code
+			}
+		}
 		_, err := runTool(args, env, opts)
 		return exitCode(err, opts.Stderr)
 	}
@@ -76,6 +86,15 @@ func Run(args []string, opts Options) int {
 		callHook(opts.Warn, "before", func() error { return h.Before(copyEvent(ev)) })
 	}
 	res := Result{Start: time.Now()}
+	if opts.Dispatch != nil {
+		if handled, code := opts.Dispatch(args, env, opts.Stdout, opts.Stderr); handled {
+			res.End, res.ExitCode = time.Now(), code
+			for _, h := range opts.Hooks {
+				callHook(opts.Warn, "after", func() error { return h.After(copyEvent(ev), res) })
+			}
+			return code
+		}
+	}
 	usage, err := runTool(args, env, opts)
 	res.End = time.Now()
 	res.ExitCode = exitCode(err, opts.Stderr)
