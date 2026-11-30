@@ -1,11 +1,11 @@
-// Package backend defines the storage interface shared by every gobuildd
+// Package cache defines the storage interface shared by every gobuildd
 // cache backend (local disk, remote server, and future ones such as OSS).
 //
 // Every operation takes a batch. A caller with one object passes a batch of
 // one.
 //
 // The API is unstable: it may change in any release.
-package backend
+package cache
 
 import (
 	"context"

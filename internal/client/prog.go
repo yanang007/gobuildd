@@ -16,8 +16,8 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/yanang007/gobuildd/backend"
-	"github.com/yanang007/gobuildd/chain"
+	backend "github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/internal/bundler"
 	"github.com/yanang007/gobuildd/internal/procx"
 	"github.com/yanang007/gobuildd/internal/tracing"

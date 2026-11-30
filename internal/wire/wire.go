@@ -1,5 +1,5 @@
 // Package wire defines the gobuildd HTTP cache protocol once, for both the
-// server (internal/server) and the client (backend/remote). Every request
+// server (internal/server) and the client (cache/remote). Every request
 // carries a batch of objects (ADR 0005).
 //
 //	PUT  /cache/batch      multipart/mixed body, one part per object;
@@ -39,7 +39,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yanang007/gobuildd/backend"
+	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 

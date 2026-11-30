@@ -21,14 +21,14 @@ What sort of entry an object is, such as a package index or a compiled package, 
 **Protocol package**:
 A public package under `protocol/` that implements an interface defined by the Go toolchain, not by gobuildd: the GOCACHEPROG protocol, the `-toolexec` arguments, or the GOCACHE disk format and its entry kinds. Protocol packages import nothing else from gobuildd, and their API is unstable.
 
-**Backend**:
+**Cache backend**:
 One place objects can be stored and looked up, such as the local disk or a remote server.
 
 **Chain**:
-An ordered list of backends consulted in turn. The first backend is always the local disk, because `go` needs every hit as a file on disk.
+An ordered list of cache backends consulted in turn. The first cache backend is always the local disk, because `go` needs every hit as a file on disk.
 
 **Batch**:
-A set of objects carried by one request, in either direction. Every backend call and every request on the wire is a batch; a single object is a batch of one.
+A set of objects carried by one request, in either direction. Every cache backend call and every request on the wire is a batch; a single object is a batch of one.
 
 **Upload queue**:
 The client's collection of objects stored locally but not yet uploaded. It groups them into batches by count, size and delay, and slows go's puts down when too much is waiting.
@@ -37,16 +37,16 @@ The client's collection of objects stored locally but not yet uploaded. It group
 An operator-chosen name for a client machine or repository, sent with every request so that the server's metrics and logs can tell clients apart.
 
 **Hit**:
-The first backend in a chain that holds the requested action ID, together with the object it holds.
+The first cache backend in a chain that holds the requested action ID, together with the object it holds.
 
 **Fill**:
-Copying a hit back into the backends ahead of it in the chain, so the next lookup finds it sooner.
+Copying a hit back into the cache backends ahead of it in the chain, so the next lookup finds it sooner.
 
 **Host GOCACHE**:
 The server machine's own Go build cache, which the server shares with clients instead of keeping a separate store.
 
 **Cache dir**:
-The directory that holds the local backend, used by both client and server. It is private to gobuildd by default.
+The directory that holds the local cache backend, used by both client and server. It is private to gobuildd by default.
 
 **Shared mode**:
 Running with the host GOCACHE as the cache dir, so that `go` and gobuildd read and write the same cache. In this mode the dir must already have been initialized by `go`.
