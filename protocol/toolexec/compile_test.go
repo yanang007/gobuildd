@@ -680,3 +680,36 @@ func TestFormatTrimpathRoundTrip(t *testing.T) {
 		t.Fatalf("FormatTrimpath = %q, want %q", got, v)
 	}
 }
+
+func TestCheckCompileInRootAcceptsAPlannedCommand(t *testing.T) {
+	cmd := []string{
+		"-o", "out/_pkg_.a", "-trimpath", "${INPUT_ROOT}/src/0=>example.com/p;/client/src=>example.com/p",
+		"-p", "example.com/p", "-lang=go1.25", "-complete", "-buildid", "a/a", "-goversion", "go1.25.12",
+		"-c=4", "-nolocalimports", "-importcfg", "importcfg", "-embedcfg", "embedcfg",
+		"-pgoprofile=files/0/default.pgo", "-asmhdr", "out/go_asm.h", "-dwarf=false", "-pack",
+		"src/0/a.go", "src/0/b.go",
+	}
+	if err := toolexec.CheckCompileInRoot(cmd); err != nil {
+		t.Fatalf("a planned command was refused: %v", err)
+	}
+}
+
+func TestCheckCompileInRootRefusesPathsOutsideTheRoot(t *testing.T) {
+	base := []string{"-p", "p", "-trimpath", "${INPUT_ROOT}/src/0=>p", "-importcfg", "importcfg"}
+	for name, extra := range map[string][]string{
+		"absolute output":       {"-o", "/home/srv/.cache/go-build/ab/abc-d", "src/0/a.go"},
+		"windows output":        {"-o", `C:\Users\srv\AppData\Local\go-build\x`, "src/0/a.go"},
+		"escaping output":       {"-o", "../other-action/_pkg_.a", "src/0/a.go"},
+		"absolute source":       {"-o", "out/a.a", "/etc/passwd"},
+		"absolute input flag":   {"-o", "out/a.a", "-embedcfg=/srv/secret.json", "src/0/a.go"},
+		"path flag":             {"-o", "out/a.a", "-cpuprofile", "out/cpu.prof", "src/0/a.go"},
+		"second object":         {"-o", "out/a.a", "-linkobj", "out/a.o", "src/0/a.go"},
+		"import dir":            {"-o", "out/a.a", "-I", "/srv", "src/0/a.go"},
+		"placeholder in source": {"-o", "out/a.a", "${INPUT_ROOT}/../x.go"},
+		"unknown flag":          {"-o", "out/a.a", "-newflag", "src/0/a.go"},
+	} {
+		if err := toolexec.CheckCompileInRoot(append(append([]string{}, base...), extra...)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

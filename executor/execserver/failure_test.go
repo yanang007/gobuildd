@@ -1,0 +1,268 @@
+package execserver_test
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/executor/execserver"
+)
+
+const fakeVersion = "compile version go0.0.0-fake"
+
+// buildFakeCompile builds testdata/fakecompile as a binary named compile.
+func buildFakeCompile(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "compile")
+	if runtime.GOOS == "windows" {
+		path += ".exe"
+	}
+	if out, err := exec.Command("go", "build", "-o", path, "./testdata/fakecompile").CombinedOutput(); err != nil {
+		t.Fatalf("build fakecompile: %v\n%s", err, out)
+	}
+	return path
+}
+
+type fakeRig struct {
+	runner *execserver.Runner
+	adm    *execserver.Admission
+	action executor.Action
+}
+
+// newFakeRig returns a runner whose only toolchain is the fake compile,
+// behaving as mode, with capacity cpu=2 and a demand of cpu=1.
+func newFakeRig(t *testing.T, compile, mode string) fakeRig {
+	return newFakeRigDemand(t, compile, mode, "")
+}
+
+// newFakeRigDemand is newFakeRig with demand rules.
+func newFakeRigDemand(t *testing.T, compile, mode, rules string) fakeRig {
+	t.Helper()
+	tools := execserver.NewToolchains()
+	if err := tools.Add(fakeVersion, compile); err != nil {
+		t.Fatal(err)
+	}
+	cas, err := executor.OpenCAS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := []byte("package p\n")
+	dg := executor.ComputeDigest(src)
+	if err := cas.Put(dg, bytes.NewReader(src)); err != nil {
+		t.Fatal(err)
+	}
+	adm := execserver.NewAdmission(execserver.Resources{"cpu": 2})
+	demand, err := execserver.ParseDemand(rules, execserver.Resources{"cpu": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := execserver.NewRunner(execserver.NewBlobs(nil, cas), tools, execserver.RunnerOptions{
+		Root: t.TempDir(), Env: []string{"FAKECOMPILE=" + mode}, Admission: adm, Demand: demand,
+	})
+	return fakeRig{runner: runner, adm: adm, action: executor.Action{
+		Command:   []string{"-o", "out/_pkg_.a", "src/0/p.go"},
+		Toolchain: fakeVersion,
+		Inputs:    []executor.File{{Path: "src/0/p.go", Digest: dg, Size: int64(len(src))}},
+		Outputs:   []string{"out/_pkg_.a"},
+	}}
+}
+
+func TestRunnerReportsSignalKillAsExecFailed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no signals; a killed process looks like an exit code")
+	}
+	rig := newFakeRig(t, buildFakeCompile(t), "kill")
+	res, err := rig.runner.Run(context.Background(), rig.action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != executor.StatusExecFailed || !res.Fallback {
+		t.Fatalf("got %q fallback %v, want exec_failed with fallback", res.Status, res.Fallback)
+	}
+}
+
+func TestRunnerReportsCompileThatCannotStartAsExecFailed(t *testing.T) {
+	compile := buildFakeCompile(t)
+	rig := newFakeRig(t, compile, "")
+	if err := os.Remove(compile); err != nil {
+		t.Fatal(err)
+	}
+	res, err := rig.runner.Run(context.Background(), rig.action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != executor.StatusExecFailed || !res.Fallback {
+		t.Fatalf("got %q fallback %v, want exec_failed with fallback", res.Status, res.Fallback)
+	}
+}
+
+func TestRunnerReportsNonZeroExitAsCompileError(t *testing.T) {
+	rig := newFakeRig(t, buildFakeCompile(t), "")
+	res, err := rig.runner.Run(context.Background(), rig.action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != executor.StatusCompileError || res.Fallback || res.ExitCode != 3 {
+		t.Fatalf("got %q fallback %v exit %d, want compile_error exit 3 without fallback", res.Status, res.Fallback, res.ExitCode)
+	}
+}
+
+func TestRunnerCancelKillsCompileAndReleasesEverything(t *testing.T) {
+	rig := newFakeRig(t, buildFakeCompile(t), "sleep")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		rig.runner.Run(ctx, rig.action)
+		close(done)
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for rig.adm.InUse()["cpu"] != 1 || rig.runner.Status().Actions != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("compile did not start: %+v", rig.runner.Status())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after cancel")
+	}
+	if st := rig.runner.Status(); st.InUse["cpu"] != 0 || st.Actions != 0 {
+		t.Fatalf("after cancel: %+v, want nothing in use and no action dir", st)
+	}
+}
+
+func TestRunnerRejectsDemandAboveCapacity(t *testing.T) {
+	rig := newFakeRigDemand(t, buildFakeCompile(t), "", `^example\.com/big$=>cpu=3`)
+	big := rig.action
+	big.Platform = map[string]string{executor.PropPackage: "example.com/big"}
+	res, err := rig.runner.Run(context.Background(), big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != executor.StatusRejectedResources || !res.Fallback {
+		t.Fatalf("got %q fallback %v, want rejected_resources with fallback", res.Status, res.Fallback)
+	}
+}
+
+func TestRunnerAnswersQueueTimeoutBeforeTheClientGivesUp(t *testing.T) {
+	rig := newFakeRig(t, buildFakeCompile(t), "")
+	hold, err := rig.adm.Acquire(context.Background(), execserver.Resources{"cpu": 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold()
+	timed := rig.action
+	timed.Timeout = 200 * time.Millisecond
+	start := time.Now()
+	res, err := rig.runner.Run(context.Background(), timed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != executor.StatusQueueTimeout || !res.Fallback {
+		t.Fatalf("got %q fallback %v, want queue_timeout with fallback", res.Status, res.Fallback)
+	}
+	if took := time.Since(start); took >= timed.Timeout {
+		t.Errorf("answered after %v, not before the client's %v timeout", took, timed.Timeout)
+	}
+}
+
+func TestRunnerRefusesAnOutputThatIsAnInput(t *testing.T) {
+	rig := newFakeRig(t, buildFakeCompile(t), "")
+	a := rig.action
+	a.Outputs = []string{a.Inputs[0].Path}
+	res, err := rig.runner.Run(context.Background(), a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != executor.StatusInternalError || !res.Fallback {
+		t.Fatalf("got %q fallback %v, want a refusal with fallback", res.Status, res.Fallback)
+	}
+}
+
+func TestStagedInputsAreCopiesNotLinks(t *testing.T) {
+	// A compile writing to a staged input must not change the CAS blob.
+	rig := newFakeRig(t, buildFakeCompile(t), "sleep")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { rig.runner.Run(ctx, rig.action); close(done) }()
+	defer func() { cancel(); <-done }()
+	var staged string
+	deadline := time.Now().Add(10 * time.Second)
+	for staged == "" {
+		matches, _ := filepath.Glob(filepath.Join(rig.runner.Root(), "action-*", "src", "0", "p.go"))
+		if len(matches) == 1 {
+			staged = matches[0]
+		} else if time.Now().After(deadline) {
+			t.Fatal("action did not stage its input")
+		} else {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if err := os.WriteFile(staged, []byte("tampered"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	blob, ok := rig.runner.BlobPath(rig.action.Inputs[0].Digest)
+	if !ok {
+		t.Fatal("blob gone")
+	}
+	if got, _ := os.ReadFile(blob); string(got) != "package p\n" {
+		t.Fatalf("CAS blob changed through the staged input: %q", got)
+	}
+}
+
+func TestRunnerRefusesACommandNamingHostPaths(t *testing.T) {
+	rig := newFakeRig(t, buildFakeCompile(t), "")
+	for _, cmd := range [][]string{
+		{"-o", "/srv/gocache/ab/abc-d", "src/0/p.go"},
+		{"-o", "out/_pkg_.a", "-importcfg", "/etc/passwd", "src/0/p.go"},
+		{"-o", "out/_pkg_.a", "-cpuprofile", "/tmp/x", "src/0/p.go"},
+	} {
+		a := rig.action
+		a.Command = cmd
+		res, err := rig.runner.Run(context.Background(), a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Status != executor.StatusInternalError || !res.Fallback || !strings.Contains(res.Message, "input root") && !strings.Contains(res.Message, "names files") {
+			t.Errorf("%q: got %q fallback %v %q, want a refusal with fallback", cmd, res.Status, res.Fallback, res.Message)
+		}
+		if st := rig.runner.Status(); st.Actions != 0 {
+			t.Errorf("%q: compile was staged", cmd)
+		}
+	}
+}
+
+func TestWindowsCrashExitIsExecFailed(t *testing.T) {
+	// compile prints its diagnostics on stdout; a Windows exit with no
+	// output at all is a crash or a kill, not a compile error.
+	for _, c := range []struct {
+		code   int
+		output string
+		want   string
+	}{
+		{1, "", executor.StatusExecFailed},           // TerminateProcess(…, 1), as taskkill /F does
+		{-1073741571, "", executor.StatusExecFailed}, // 0xC00000FD stack overflow
+		{-1073741801, "", executor.StatusExecFailed}, // 0xC0000017 out of memory
+		{2, "p.go:1:1: syntax error", executor.StatusCompileError},
+		{1, "p.go:1:1: undefined: x", executor.StatusCompileError},
+	} {
+		if got := execserver.ExitStatus("windows", c.code, []byte(c.output), nil); got != c.want {
+			t.Errorf("windows exit %d with output %q = %q, want %q", c.code, c.output, got, c.want)
+		}
+	}
+	if got := execserver.ExitStatus("linux", 1, nil, nil); got != executor.StatusCompileError {
+		t.Errorf("linux exit 1 = %q, want compile_error", got)
+	}
+	if got := execserver.ExitStatus("linux", -1, nil, nil); got != executor.StatusExecFailed {
+		t.Errorf("linux signal = %q, want exec_failed", got)
+	}
+}

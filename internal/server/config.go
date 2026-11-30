@@ -34,6 +34,14 @@ type Config struct {
 	// ExecCASBytes caps the scratch CAS; least recently used blobs are
 	// evicted beyond it.
 	ExecCASBytes envconf.Count `env:"GOBUILDD_EXEC_CAS_BYTES"`
+	// ExecResources is the capacity in abstract units, e.g. cpu=32,mem=64;
+	// empty means cpu=<number of CPUs>.
+	ExecResources string `env:"GOBUILDD_EXEC_RESOURCES"`
+	// ExecDemand maps import paths to demand: regex=>name=n,…;regex=>….
+	ExecDemand string `env:"GOBUILDD_EXEC_DEMAND"`
+	// ExecDefaultDemand is the demand of a package no rule matches; empty
+	// means one unit of every dimension.
+	ExecDefaultDemand string `env:"GOBUILDD_EXEC_DEFAULT_DEMAND"`
 }
 
 // DefaultExecCASBytes is the default scratch CAS cap, 10 GiB.

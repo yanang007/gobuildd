@@ -85,11 +85,12 @@ func (c *Client) Upload(ctx context.Context, digest executor.Digest, r io.Reader
 // Execute runs an action and returns its result.
 func (c *Client) Execute(ctx context.Context, action executor.Action) (executor.Result, error) {
 	req := executor.ExecuteRequest{
-		Command:   action.Command,
-		Env:       action.Env,
-		Outputs:   action.Outputs,
-		Toolchain: action.Toolchain,
-		Platform:  action.Platform,
+		Command:       action.Command,
+		Env:           action.Env,
+		Outputs:       action.Outputs,
+		Toolchain:     action.Toolchain,
+		Platform:      action.Platform,
+		TimeoutMillis: action.Timeout.Milliseconds(),
 	}
 	for _, f := range action.Inputs {
 		req.Inputs = append(req.Inputs, executor.WireFile{

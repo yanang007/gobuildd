@@ -124,7 +124,9 @@ func (d *Dispatcher) Try(args, env []string, stdout, stderr io.Writer) Outcome {
 		executor.PropVersion: version,
 		executor.PropGOOS:    envx.Get(env, "GOOS"),
 		executor.PropGOARCH:  envx.Get(env, "GOARCH"),
+		executor.PropPackage: toolexec.MatchImportPath(ev.ImportPath),
 	}
+	p.action.Timeout = d.cfg.Timeout
 
 	ctx, cancel := context.WithTimeout(context.Background(), d.cfg.Timeout)
 	defer cancel()
@@ -132,6 +134,13 @@ func (d *Dispatcher) Try(args, env []string, stdout, stderr io.Writer) Outcome {
 	if err != nil {
 		return Outcome{Reason: "error: " + err.Error()}
 	}
+	return d.finish(p, res, stdout, stderr)
+}
+
+// finish obeys the server's result: it writes the outputs and replays the
+// compile's own output when the compile ran remotely, and asks for a local
+// compile when the server allows fallback.
+func (d *Dispatcher) finish(p *dispatchPlan, res executor.Result, stdout, stderr io.Writer) Outcome {
 	switch {
 	case res.Status == "" && res.ExitCode == 0:
 		if err := p.writeOutputs(res.Outputs); err != nil {

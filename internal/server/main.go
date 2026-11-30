@@ -103,10 +103,53 @@ func newExecutor(cfg Config, host *disk.Cache) (http.Handler, error) {
 	if tools.Len() == 0 {
 		log.Printf("gobuildd-server: WARNING: executor found no toolchains; install Go or set GOBUILDD_EXEC_GOROOTS")
 	}
+	adm, demand, err := execAdmission(cfg)
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("gobuildd-server: executor capacity %s", adm.Capacity())
 	blobs := execserver.NewBlobs(host, cas)
-	runner := execserver.NewRunner(blobs, tools, execserver.RunnerOptions{Root: actions, MaxOutputInline: 1 << 20})
+	runner := execserver.NewRunner(blobs, tools, execserver.RunnerOptions{
+		Root: actions, MaxOutputInline: 1 << 20, Admission: adm, Demand: demand,
+	})
 	log.Printf("gobuildd-server: executor on, scratch %s (cap %d bytes)", dir, int64(cfg.ExecCASBytes))
 	return execserver.NewHandler(runner, blobs, cfg.Token), nil
+}
+
+// execAdmission parses the capacity and demand settings. Every demand must
+// name only dimensions of the capacity.
+func execAdmission(cfg Config) (*execserver.Admission, *execserver.Demand, error) {
+	capSpec := cfg.ExecResources
+	if strings.TrimSpace(capSpec) == "" {
+		capSpec = fmt.Sprintf("cpu=%d", runtime.NumCPU())
+	}
+	capacity, err := execserver.ParseResources(capSpec)
+	if err != nil || len(capacity) == 0 {
+		return nil, nil, fmt.Errorf("GOBUILDD_EXEC_RESOURCES: %v", orEmpty(err))
+	}
+	def := execserver.Resources{}
+	if strings.TrimSpace(cfg.ExecDefaultDemand) == "" {
+		for k := range capacity {
+			def[k] = 1
+		}
+	} else if def, err = execserver.ParseResources(cfg.ExecDefaultDemand); err != nil {
+		return nil, nil, fmt.Errorf("GOBUILDD_EXEC_DEFAULT_DEMAND: %w", err)
+	}
+	demand, err := execserver.ParseDemand(cfg.ExecDemand, def)
+	if err != nil {
+		return nil, nil, fmt.Errorf("GOBUILDD_EXEC_DEMAND: %w", err)
+	}
+	if err := demand.Check(capacity); err != nil {
+		return nil, nil, err
+	}
+	return execserver.NewAdmission(capacity), demand, nil
+}
+
+func orEmpty(err error) any {
+	if err == nil {
+		return "no dimensions"
+	}
+	return err
 }
 
 // hostLayout locates the default toolchain install places from the
