@@ -5,7 +5,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,15 +16,22 @@ import (
 // Layout of the input root (ADR 0010). Every path in a dispatched action is
 // relative to it, with "/" separators.
 //
-//	src/<i>/...      files under the i-th -trimpath prefix
-//	deps/<n>/<base>  archives named by importcfg packagefile entries
-//	importcfg        the rewritten importcfg
-//	out/<base>       the files compile writes
+//	src/<i>/...       files under the i-th -trimpath prefix
+//	deps/<n>/<base>   archives named by importcfg packagefile entries
+//	files/<n>/<base>  other inputs outside every -trimpath prefix
+//	importcfg         the rewritten importcfg
+//	embedcfg          the rewritten embedcfg
+//	out/<base>        the files compile writes
 const (
-	dirSrc  = "src"
-	dirDeps = "deps"
-	dirOut  = "out"
+	dirSrc   = "src"
+	dirDeps  = "deps"
+	dirFiles = "files"
+	dirOut   = "out"
 )
+
+// inputFlags are the compile flags whose value is a file compile reads as
+// is, with no paths inside.
+var inputFlags = map[string]bool{"-symabis": true, "-pgoprofile": true, "-coveragecfg": true}
 
 // valueFlags are the compile flags whose values carry no path and pass
 // through unchanged. Any other flag with a value makes a compile
@@ -82,6 +88,18 @@ func plan(args []string) (*dispatchPlan, error) {
 	}
 
 	added := map[string]bool{}
+	nfiles := 0
+	// remoteOf maps a local input outside the sources to the input root:
+	// under its -trimpath rule when it has one, so compile sees the same
+	// trimmed path, else under files/.
+	remoteOf := func(local string) string {
+		if r, ok := underRule(local, c.Trimpath); ok {
+			return r
+		}
+		r := path.Join(dirFiles, strconv.Itoa(nfiles), filepath.Base(local))
+		nfiles++
+		return r
+	}
 	addFile := func(remote, local string) error {
 		if added[remote] {
 			return nil
@@ -106,14 +124,26 @@ func plan(args []string) (*dispatchPlan, error) {
 			p.sources = append(p.sources, sourceMap{remote: remote, local: v})
 			return remote, addFile(remote, v)
 		case "-trimpath":
-			return toolexec.FormatTrimpath(remoteRules), nil
-		case "-o":
+			// The local rules stay after the remote ones: //line directives in
+			// generated files (cover, cgo) name client paths, which must trim
+			// as they would locally.
+			return toolexec.FormatTrimpath(append(remoteRules, c.Trimpath...)), nil
+		case "-o", "-asmhdr":
 			remote := dirOut + "/" + filepath.Base(v)
+			if _, dup := p.outputs[remote]; dup {
+				return "", fmt.Errorf("two outputs named %s", filepath.Base(v))
+			}
 			p.outputs[remote] = v
 			p.action.Outputs = append(p.action.Outputs, remote)
 			return remote, nil
 		case "-importcfg":
 			return "importcfg", p.addImportcfg(v, addFile)
+		case "-embedcfg":
+			return "embedcfg", p.addEmbedcfg(v, remoteOf, addFile)
+		}
+		if inputFlags[flag] {
+			remote := remoteOf(v)
+			return remote, addFile(remote, v)
 		}
 		if valueFlags[flag] {
 			return v, nil
@@ -157,6 +187,35 @@ func (p *dispatchPlan) addImportcfg(local string, addFile func(remote, local str
 	return nil
 }
 
+// addEmbedcfg reads the embedcfg at local, maps each embedded file to the
+// input root, and adds the rewritten embedcfg as a generated input.
+func (p *dispatchPlan) addEmbedcfg(local string, remoteOf func(string) string, addFile func(remote, local string) error) error {
+	cfg, err := toolexec.ReadEmbedcfg(local)
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(cfg.Files))
+	for name := range cfg.Files {
+		names = append(names, name)
+	}
+	sort.Strings(names) // a stable mapping gives a stable embedcfg digest
+	for _, name := range names {
+		remote := remoteOf(cfg.Files[name])
+		if err := addFile(remote, cfg.Files[name]); err != nil {
+			return err
+		}
+		cfg.Files[name] = remote
+	}
+	data, err := cfg.Bytes()
+	if err != nil {
+		return err
+	}
+	dg := executor.ComputeDigest(data)
+	p.blobs[digestKey(dg)] = blob{data: data, size: int64(len(data))}
+	p.action.Inputs = append(p.action.Inputs, executor.File{Path: "embedcfg", Digest: dg, Size: int64(len(data))})
+	return nil
+}
+
 // inputByPath returns the input at remote path rel.
 func (p *dispatchPlan) inputByPath(rel string) executor.File {
 	for _, in := range p.action.Inputs {
@@ -189,7 +248,8 @@ func underRule(local string, rules []toolexec.TrimpathRule) (string, bool) {
 		if !ok {
 			continue
 		}
-		rest = strings.TrimLeft(filepath.ToSlash(rest), "/")
+		// compile treats a backslash as a separator on every OS (objabi.hasPathPrefix).
+		rest = strings.TrimLeft(strings.ReplaceAll(rest, `\`, "/"), "/")
 		if rest == "" || strings.HasPrefix(rest, "../") {
 			return "", false
 		}
@@ -198,37 +258,33 @@ func underRule(local string, rules []toolexec.TrimpathRule) (string, bool) {
 	return "", false
 }
 
-// cutPathPrefix reports whether prefix is a path prefix of s, treating "/"
-// and "\" alike and, on Windows, ignoring case, as compile does.
+// cutPathPrefix reports whether prefix is a path prefix of s and returns
+// the rest. It mirrors hasPathPrefix in cmd/internal/objabi, which compile
+// uses for -trimpath: "/" and "\" are alike, ASCII case is ignored on every
+// OS, and s must end or continue with a separator right after prefix, so a
+// prefix that itself ends in a separator matches no file.
 func cutPathPrefix(s, prefix string) (string, bool) {
 	if len(prefix) > len(s) {
 		return "", false
 	}
 	for i := 0; i < len(prefix); i++ {
-		a, b := s[i], prefix[i]
-		if a == '\\' {
-			a = '/'
-		}
-		if b == '\\' {
-			b = '/'
-		}
-		if runtime.GOOS == "windows" {
-			a, b = lower(a), lower(b)
-		}
-		if a != b {
+		if fold(s[i]) != fold(prefix[i]) {
 			return "", false
 		}
 	}
 	rest := s[len(prefix):]
-	if rest != "" && rest[0] != '/' && rest[0] != '\\' && !strings.HasSuffix(prefix, "/") && !strings.HasSuffix(prefix, `\`) {
+	if rest != "" && rest[0] != '/' && rest[0] != '\\' {
 		return "", false
 	}
 	return rest, true
 }
 
-func lower(c byte) byte {
-	if 'A' <= c && c <= 'Z' {
+func fold(c byte) byte {
+	switch {
+	case 'A' <= c && c <= 'Z':
 		return c + 'a' - 'A'
+	case c == '\\':
+		return '/'
 	}
 	return c
 }

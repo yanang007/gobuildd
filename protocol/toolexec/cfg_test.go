@@ -62,7 +62,7 @@ func TestImportcfgRoundTrip(t *testing.T) {
 
 func TestEmbedcfgRoundTrip(t *testing.T) {
 	raw := map[string]any{
-		"Patterns": map[string]string{"hello.txt": "hello.txt"},
+		"Patterns": map[string][]string{"hello.txt": {"hello.txt"}},
 		"Files":    map[string]string{"hello.txt": winHello, "dir/a.txt": "/src/dir/a.txt"},
 	}
 	data, err := json.Marshal(raw)
@@ -81,7 +81,7 @@ func TestEmbedcfgRoundTrip(t *testing.T) {
 	if cfg.Files["hello.txt"] != winHello {
 		t.Fatalf("Files[hello.txt] = %q", cfg.Files["hello.txt"])
 	}
-	if cfg.Patterns["hello.txt"] != "hello.txt" {
+	if got := cfg.Patterns["hello.txt"]; len(got) != 1 || got[0] != "hello.txt" {
 		t.Fatalf("Patterns[hello.txt] = %q", cfg.Patterns["hello.txt"])
 	}
 
