@@ -9,3 +9,5 @@
 **Who sets GOFLAGS.** gobuildd never injects `-toolexec` into `GOFLAGS` on its own; the user sets it. The one exception is the go preset of `gobuildd trace exec` (`--go`), which appends `-toolexec=<gobuildd> toolexec` to the `GOFLAGS` of the command it runs, unless `GOFLAGS` already has a `-toolexec`. Enabling the preset is the user's opt-in, and it changes only that command's environment, which its go commands inherit.
 
 **Not now.** Rewriting arguments or replacing execution (remote compilation, source instrumentation) would need a different `-V=full` and a separate decision. The event model keeps room for an execution hook later, but none is built.
+
+_Superseded for `compile` by [ADR 0010](0010-remote-compile-dispatch.md): toolexec may dispatch the compile of selected packages to an executor. It keeps `-V=full` unchanged, produces byte-identical output, never writes to the tool's stderr and keeps the zero-cost path when dispatch is off. Source instrumentation remains out of scope._
