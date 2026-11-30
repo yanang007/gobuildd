@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Remote compile dispatch: `gobuildd toolexec` sends the `compile` of the packages matched by `GOBUILDD_DISPATCH_PACKAGES` to an executor in `gobuildd-server` (`GOBUILDD_EXEC=1`), so large packages no longer run small CI runners out of memory. Dispatched output is byte-identical to a local compile and shares its cache entries; any failure compiles locally. Every compile shape is covered: tests, cgo, embed, assembly, `-cover`, PGO and cross-compiled targets. Client settings: `GOBUILDD_EXEC_URL`, `GOBUILDD_DISPATCH_TIMEOUT`, `GOBUILDD_EXEC_DEBUG_RECORD`. Server settings: `GOBUILDD_EXEC_DIR`, `GOBUILDD_EXEC_CAS_BYTES`, `GOBUILDD_EXEC_GOROOTS`, `GOBUILDD_EXEC_DEFAULT_GOROOTS`, `GOBUILDD_EXEC_RESOURCES`, `GOBUILDD_EXEC_DEMAND`, `GOBUILDD_EXEC_DEFAULT_DEMAND`. Tool spans carry `gobuildd.dispatch`, the `gobuildd prog` stats line gains `dispatch=` and `fallback=`, and the server exports `gobuildd_exec_*` metrics. The public `executor` package holds the protocol. See the README and `docs/adr/0010-remote-compile-dispatch.md`.
+
 ### Changed
 
 - **Breaking (Go API):** the cache backend packages are renamed: `backend` is `cache`, `backend/disk` is `cache/disk`, `backend/remote` is `cache/remote`, `backend/breaker` is `cache/breaker`, and the top-level `chain` is `cache/chain`. The behaviour is unchanged. See `docs/adr/0010-remote-compile-dispatch.md`.
