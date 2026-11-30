@@ -1,0 +1,80 @@
+package execserver_test
+
+import (
+	"bytes"
+	"context"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/executor/execserver"
+	"github.com/yanang007/gobuildd/executor/remote"
+	"github.com/yanang007/gobuildd/internal/wire"
+)
+
+func TestNoToolchainWarnsOncePerVersionWithNodeTag(t *testing.T) {
+	cas, err := executor.OpenCAS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobs := execserver.NewBlobs(nil, cas)
+	runner := execserver.NewRunner(blobs, execserver.NewToolchains(), execserver.RunnerOptions{Root: t.TempDir()})
+	var logs bytes.Buffer
+	h := execserver.NewHandler(runner, blobs, "", execserver.WithLogger(log.New(&logs, "", 0)))
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	hc := &http.Client{Transport: wire.NodeTagTransport("ci-linux/big", nil)}
+	client := remote.New(srv.URL, "", hc)
+
+	action := executor.Action{
+		Command:   []string{"-o", "out/_pkg_.a", "p.go"},
+		Outputs:   []string{"out/_pkg_.a"},
+		Toolchain: "compile version go1.99.1",
+		Platform:  map[string]string{executor.PropTool: executor.ToolCompile},
+	}
+	for range 2 {
+		res, err := client.Execute(context.Background(), action)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Status != executor.StatusNoToolchain || !res.Fallback {
+			t.Fatalf("got %q fallback %v, want no_toolchain with fallback", res.Status, res.Fallback)
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("want one warning line, got %d:\n%s", len(lines), logs.String())
+	}
+	for _, want := range []string{"go1.99.1", "node_tag=ci-linux/big", "install"} {
+		if !strings.Contains(lines[0], want) {
+			t.Errorf("warning %q lacks %q", lines[0], want)
+		}
+	}
+}
+
+func TestCleanActionsRemovesLeftovers(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"action-1/src/0", "action-2"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o777); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "action-1", "src", "0", "a.go"), []byte("x"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	n, err := execserver.CleanActions(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Errorf("removed %d, want 2", n)
+	}
+	if entries, _ := os.ReadDir(root); len(entries) != 0 {
+		t.Errorf("left %d entries", len(entries))
+	}
+}

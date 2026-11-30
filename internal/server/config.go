@@ -25,9 +25,19 @@ type Config struct {
 	// ExecDir holds the scratch CAS and the action directories; empty means
 	// "exec" under the cache dir's parent.
 	ExecDir string `env:"GOBUILDD_EXEC_DIR"`
-	// ExecGoroots lists the GOROOTs whose compile the executor registers.
+	// ExecGoroots lists GOROOT globs searched for toolchains, after the
+	// default ones unless ExecDefaultGoroots is off.
 	ExecGoroots []string `env:"GOBUILDD_EXEC_GOROOTS" envSeparator:","`
+	// ExecDefaultGoroots searches the default GOROOT globs (mise, ~/sdk,
+	// GOMODCACHE toolchains, /usr/local/go). "0" turns it off.
+	ExecDefaultGoroots envconf.Flag `env:"GOBUILDD_EXEC_DEFAULT_GOROOTS" envDefault:"1"`
+	// ExecCASBytes caps the scratch CAS; least recently used blobs are
+	// evicted beyond it.
+	ExecCASBytes envconf.Count `env:"GOBUILDD_EXEC_CAS_BYTES"`
 }
+
+// DefaultExecCASBytes is the default scratch CAS cap, 10 GiB.
+const DefaultExecCASBytes = 10 << 30
 
 // ConfigFromEnv reads Config from the environment and resolves the cache
 // dir.
@@ -35,6 +45,7 @@ func ConfigFromEnv() (Config, error) {
 	cfg := Config{
 		PushInterval: envconf.Duration(DefaultPushInterval),
 		BatchLimits:  envconf.BatchLimits{BatchItems: DefaultMaxBatchItems, BatchBytes: DefaultMaxBatchBytes},
+		ExecCASBytes: DefaultExecCASBytes,
 	}
 	if err := envconf.Parse(&cfg); err != nil {
 		return cfg, err
