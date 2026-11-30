@@ -3,7 +3,6 @@ package execserver
 import (
 	"fmt"
 	"maps"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -24,24 +23,34 @@ func NewToolchains() *Toolchains {
 	return &Toolchains{byID: map[string]string{}}
 }
 
-// Register probes compilePath with -V=full and records it under that key. It
-// rejects a tool whose base name is not "compile", so only a compiler is
-// ever run.
+// Register probes compilePath with -V=full and records it under that key.
 func (r *Toolchains) Register(compilePath string) error {
 	if !isCompile(compilePath) {
 		return fmt.Errorf("toolchain %q is not a compile tool", compilePath)
 	}
-	out, err := exec.Command(compilePath, "-V=full").Output()
+	v, err := ProbeCompile(compilePath)
 	if err != nil {
 		return fmt.Errorf("probe %q: %w", compilePath, err)
 	}
-	key := strings.TrimSpace(string(out))
+	return r.Add(v, compilePath)
+}
+
+// Add records compilePath under the -V=full key version. It rejects a tool
+// whose base name is not "compile", so only a compiler is ever run. An
+// existing entry for the same version is kept.
+func (r *Toolchains) Add(version, compilePath string) error {
+	if !isCompile(compilePath) {
+		return fmt.Errorf("toolchain %q is not a compile tool", compilePath)
+	}
+	key := strings.TrimSpace(version)
 	if key == "" {
-		return fmt.Errorf("probe %q: empty -V=full output", compilePath)
+		return fmt.Errorf("toolchain %q: empty version", compilePath)
 	}
 	r.mu.Lock()
-	r.byID[key] = compilePath
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	if _, ok := r.byID[key]; !ok {
+		r.byID[key] = compilePath
+	}
 	return nil
 }
 

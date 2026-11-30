@@ -43,7 +43,6 @@ func Main() error {
 	if cfg.Token == "" {
 		log.Printf("gobuildd-server: WARNING: GOBUILDD_TOKEN is not set; /cache/* accepts unauthenticated reads and writes")
 	}
-	log.Printf("gobuildd-server: serving %s, refusing kinds %s, listening on http://%s", cache.Dir(), gocache.Set(cfg.SkipKinds), ln.Addr())
 	var h http.Handler = New(chain.New(cache), WithToken(cfg.Token), WithSkipKinds(gocache.Set(cfg.SkipKinds)),
 		WithBatchLimits(int(cfg.BatchItems), int64(cfg.BatchBytes)))
 	if cfg.Exec {
@@ -56,17 +55,18 @@ func Main() error {
 		mux.Handle("/", h)
 		h = mux
 	}
+	log.Printf("gobuildd-server: serving %s, refusing kinds %s, listening on http://%s", cache.Dir(), gocache.Set(cfg.SkipKinds), ln.Addr())
 	return serveWithMetrics(ln, m, h)
 }
 
 // newExecutor builds the executor handler: blobs from the host GOCACHE and a
-// scratch CAS, and the compile of each configured GOROOT.
+// size-capped scratch CAS, and the toolchains found under the GOROOT globs.
 func newExecutor(cfg Config, host *disk.Cache) (http.Handler, error) {
 	dir := cfg.ExecDir
 	if dir == "" {
 		dir = filepath.Join(filepath.Dir(host.Dir()), "gobuildd-exec")
 	}
-	cas, err := executor.OpenCAS(filepath.Join(dir, "cas"))
+	cas, err := executor.OpenCASLimit(filepath.Join(dir, "cas"), int64(cfg.ExecCASBytes))
 	if err != nil {
 		return nil, err
 	}
@@ -74,30 +74,61 @@ func newExecutor(cfg Config, host *disk.Cache) (http.Handler, error) {
 	if err := os.MkdirAll(actions, 0o777); err != nil {
 		return nil, err
 	}
-	tools := execserver.NewToolchains()
-	for _, root := range cfg.ExecGoroots {
-		root = strings.TrimSpace(root)
-		if root == "" {
-			continue
-		}
-		compile := filepath.Join(root, "pkg", "tool", runtime.GOOS+"_"+runtime.GOARCH, "compile")
-		if runtime.GOOS == "windows" {
-			compile += ".exe"
-		}
-		if err := tools.Register(compile); err != nil {
-			return nil, fmt.Errorf("GOBUILDD_EXEC_GOROOTS: %w", err)
+	if n, err := execserver.CleanActions(actions); err != nil {
+		return nil, fmt.Errorf("clean %s: %w", actions, err)
+	} else if n > 0 {
+		log.Printf("gobuildd-server: executor: removed %d leftover action directories", n)
+	}
+
+	var patterns []string
+	if cfg.ExecDefaultGoroots {
+		patterns = execserver.DefaultPatterns(hostLayout())
+	}
+	for _, p := range cfg.ExecGoroots {
+		if p = strings.TrimSpace(p); p != "" {
+			patterns = append(patterns, p)
 		}
 	}
-	for version, path := range tools.Keys() {
-		log.Printf("gobuildd-server: executor toolchain %s: %s", version, path)
+	found, errs := execserver.Discover(patterns, runtime.GOOS, runtime.GOARCH, execserver.ProbeCompile)
+	for _, err := range errs {
+		log.Printf("gobuildd-server: executor: %v", err)
+	}
+	tools := execserver.NewToolchains()
+	for _, f := range found {
+		if err := tools.Add(f.Version, f.Compile); err != nil {
+			return nil, err
+		}
+		log.Printf("gobuildd-server: executor toolchain %s: %s", f.Version, f.Compile)
 	}
 	if tools.Len() == 0 {
-		log.Printf("gobuildd-server: WARNING: executor has no toolchains; set GOBUILDD_EXEC_GOROOTS")
+		log.Printf("gobuildd-server: WARNING: executor found no toolchains; install Go or set GOBUILDD_EXEC_GOROOTS")
 	}
 	blobs := execserver.NewBlobs(host, cas)
 	runner := execserver.NewRunner(blobs, tools, execserver.RunnerOptions{Root: actions, MaxOutputInline: 1 << 20})
-	log.Printf("gobuildd-server: executor on, scratch %s", dir)
+	log.Printf("gobuildd-server: executor on, scratch %s (cap %d bytes)", dir, int64(cfg.ExecCASBytes))
 	return execserver.NewHandler(runner, blobs, cfg.Token), nil
+}
+
+// hostLayout locates the default toolchain install places from the
+// server's environment.
+func hostLayout() execserver.Layout {
+	home, _ := os.UserHomeDir()
+	l := execserver.Layout{
+		Home:         home,
+		LocalAppData: os.Getenv("LOCALAPPDATA"),
+		MiseData:     os.Getenv("MISE_DATA_DIR"),
+		GOMODCACHE:   os.Getenv("GOMODCACHE"),
+	}
+	if l.GOMODCACHE == "" {
+		gopath := os.Getenv("GOPATH")
+		if gopath == "" && home != "" {
+			gopath = filepath.Join(home, "go")
+		}
+		if gopath != "" {
+			l.GOMODCACHE = filepath.Join(filepath.SplitList(gopath)[0], "pkg", "mod")
+		}
+	}
+	return l
 }
 
 // serveWithMetrics serves cache on ln wrapped with /healthz and metrics per

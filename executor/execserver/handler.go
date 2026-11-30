@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"sync"
 
 	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/internal/wire"
@@ -20,12 +21,24 @@ type Handler struct {
 	runner *Runner
 	blobs  *Blobs
 	mux    *http.ServeMux
+	log    *log.Logger
+	warned sync.Map // -V=full -> struct{}: no_toolchain already logged
 }
+
+// HandlerOption configures NewHandler.
+type HandlerOption func(*Handler)
+
+// WithLogger sends the handler's log lines to l instead of the standard
+// logger.
+func WithLogger(l *log.Logger) HandlerOption { return func(h *Handler) { h.log = l } }
 
 // NewHandler returns the HTTP handler for the executor routes. A non-empty
 // token is required on every route, as on /cache/*.
-func NewHandler(runner *Runner, blobs *Blobs, token string) *Handler {
-	h := &Handler{runner: runner, blobs: blobs, mux: http.NewServeMux()}
+func NewHandler(runner *Runner, blobs *Blobs, token string, opts ...HandlerOption) *Handler {
+	h := &Handler{runner: runner, blobs: blobs, mux: http.NewServeMux(), log: log.Default()}
+	for _, o := range opts {
+		o(h)
+	}
 	h.mux.Handle(executor.RouteMissing, wire.RequireToken(token, http.HandlerFunc(h.missing)))
 	h.mux.Handle(executor.RouteBlob, wire.RequireToken(token, http.HandlerFunc(h.putBlob)))
 	h.mux.Handle(executor.RouteGetBlob, wire.RequireToken(token, http.HandlerFunc(h.getBlob)))
@@ -114,8 +127,11 @@ func (h *Handler) execute(w http.ResponseWriter, r *http.Request) {
 		res = executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}
 	}
 	if res.Status == executor.StatusNoToolchain {
-		log.Printf("gobuildd-server: executor: %s; install that Go version on this host%s",
-			res.Message, nodeTagSuffix(r))
+		// One line per version: every compile of a build would repeat it.
+		if _, dup := h.warned.LoadOrStore(req.Toolchain, struct{}{}); !dup {
+			h.log.Printf("gobuildd-server: WARNING: executor: no toolchain for %q%s; install that Go version on this host",
+				req.Toolchain, nodeTagSuffix(r))
+		}
 	}
 	resp := executor.ExecuteResponse{
 		Status:   res.Status,
