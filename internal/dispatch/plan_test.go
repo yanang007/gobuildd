@@ -1,12 +1,14 @@
 package dispatch
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
 // layout writes a fake package dir and work dir like go's, and returns the
@@ -48,13 +50,24 @@ func TestPlanRewritesPathsUnderInputRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plan: %v", err)
 	}
-	cmd := strings.Join(p.action.Command, " ")
-	if strings.Contains(cmd, src) || strings.Contains(cmd, `\`) {
-		t.Errorf("command still has local paths: %s", cmd)
+	var trim string
+	var rest []string
+	for i, a := range p.action.Command {
+		if i > 0 && p.action.Command[i-1] == "-trimpath" {
+			trim = a
+			continue
+		}
+		rest = append(rest, a)
 	}
-	wantTrim := "${INPUT_ROOT}/src/0=>example.com/p;${INPUT_ROOT}/src/1=>"
-	if !strings.Contains(cmd, "-trimpath "+wantTrim) {
-		t.Errorf("trimpath not rewritten; command %s", cmd)
+	cmd := strings.Join(rest, " ")
+	if strings.Contains(cmd, src) || strings.Contains(cmd, `\`) {
+		t.Errorf("command still has local paths outside -trimpath: %s", cmd)
+	}
+	// The remote rules come first; the local ones follow for //line paths in
+	// generated files.
+	wantTrim := "${INPUT_ROOT}/src/0=>example.com/p;${INPUT_ROOT}/src/1=>;" + src + "=>example.com/p;"
+	if !strings.HasPrefix(trim, wantTrim) {
+		t.Errorf("-trimpath = %q, want prefix %q", trim, wantTrim)
 	}
 	for _, rel := range []string{"src/0/a.go", "src/0/b.go", "importcfg"} {
 		if !strings.Contains(cmd, rel) {
@@ -94,16 +107,59 @@ func TestPlanRejectsSourceOutsideTrimpath(t *testing.T) {
 	}
 }
 
-func TestPlanRejectsUnsupportedInput(t *testing.T) {
+func TestPlanRejectsUnsupportedFlag(t *testing.T) {
 	args, _, work := layout(t)
-	cfg := filepath.Join(work, "embedcfg")
-	if err := os.WriteFile(cfg, []byte(`{"Patterns":{},"Files":{}}`), 0o666); err != nil {
+	args = append([]string{"-cpuprofile", filepath.Join(work, "cpu.prof")}, args...)
+	if _, err := plan(args); err == nil || !strings.Contains(err.Error(), "-cpuprofile") {
+		t.Fatalf("err = %v, want unsupported -cpuprofile", err)
+	}
+}
+
+func TestPlanMapsEmbedcfgAndAsmFiles(t *testing.T) {
+	args, src, work := layout(t)
+	if err := os.WriteFile(filepath.Join(src, "hello.txt"), []byte("hi"), 0o666); err != nil {
 		t.Fatal(err)
 	}
-	args = append([]string{"-embedcfg", cfg}, args...)
-	if _, err := plan(args); err == nil || !strings.Contains(err.Error(), "-embedcfg") {
-		t.Fatalf("err = %v, want unsupported -embedcfg", err)
+	cfg := `{"Patterns":{"hello.txt":["hello.txt"]},"Files":{"hello.txt":` + jsonString(filepath.Join(src, "hello.txt")) + `}}`
+	write := func(p, s string) {
+		if err := os.WriteFile(p, []byte(s), 0o666); err != nil {
+			t.Fatal(err)
+		}
 	}
+	write(filepath.Join(work, "embedcfg"), cfg)
+	write(filepath.Join(work, "symabis"), "def x\n")
+	prof := filepath.Join(t.TempDir(), "pgo.preprofile")
+	write(prof, "profile")
+	args = append([]string{
+		"-embedcfg", filepath.Join(work, "embedcfg"),
+		"-symabis", filepath.Join(work, "symabis"),
+		"-pgoprofile=" + prof,
+		"-asmhdr", filepath.Join(work, "go_asm.h"),
+	}, args...)
+	p, err := plan(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := map[string]bool{}
+	for _, in := range p.action.Inputs {
+		paths[in.Path] = true
+	}
+	for _, want := range []string{"embedcfg", "src/0/hello.txt", "src/1/symabis", "files/0/pgo.preprofile"} {
+		if !paths[want] {
+			t.Errorf("inputs lack %s; got %v", want, paths)
+		}
+	}
+	if got := string(p.blobs[digestKey(p.inputByPath("embedcfg").Digest)].data); !strings.Contains(got, `"hello.txt":"src/0/hello.txt"`) {
+		t.Errorf("embedcfg not rewritten: %s", got)
+	}
+	if strings.Join(p.action.Outputs, ",") != "out/go_asm.h,out/_pkg_.a" {
+		t.Errorf("outputs = %v", p.action.Outputs)
+	}
+}
+
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }
 
 func TestPlanRejectsMissingTrimpath(t *testing.T) {
@@ -122,5 +178,27 @@ func TestMapOutputRestoresLocalSourcePaths(t *testing.T) {
 	want := filepath.Join(src, "a.go") + ":3:12: undefined: x\n"
 	if got != want {
 		t.Fatalf("mapOutput = %q, want %q", got, want)
+	}
+}
+
+func TestUnderRuleMatchesLikeCompile(t *testing.T) {
+	rules := []toolexec.TrimpathRule{
+		{Prefix: `C:\w\b001\`, Replacement: "example.com/p"}, // trailing separator: matches nothing
+		{Prefix: `C:\w\b001`, Replacement: ""},
+		{Prefix: `/src/P`, Replacement: "example.com/q"},
+	}
+	for _, c := range []struct {
+		local, want string
+		ok          bool
+	}{
+		{`C:\w\b001\_testmain.go`, "src/1/_testmain.go", true},
+		{`c:/W/B001/x.go`, "src/1/x.go", true}, // separators and case fold
+		{`/src/p/a/b.go`, "src/2/a/b.go", true},
+		{`/src/pkg/a.go`, "", false}, // not a path prefix
+	} {
+		got, ok := underRule(c.local, rules)
+		if got != c.want || ok != c.ok {
+			t.Errorf("underRule(%q) = %q, %v; want %q, %v", c.local, got, ok, c.want, c.ok)
+		}
 	}
 }

@@ -85,8 +85,8 @@ func (c Importcfg) Bytes() []byte {
 
 // Embedcfg is a parsed embedcfg file: the patterns and the files they embed.
 type Embedcfg struct {
-	Patterns map[string]string
-	Files    map[string]string
+	Patterns map[string][]string // //go:embed pattern -> the files it matched
+	Files    map[string]string   // embedded file name -> path on disk
 }
 
 // ReadEmbedcfg reads and parses an embedcfg file.
@@ -110,12 +110,20 @@ func ParseEmbedcfg(data []byte) (Embedcfg, error) {
 
 // Write writes the embedcfg back as JSON.
 func (c Embedcfg) Write(path string) error {
-	data, err := json.Marshal(c)
+	data, err := c.Bytes()
 	if err != nil {
 		return err
 	}
-	data = append(data, '\n')
 	return os.WriteFile(path, data, 0o644)
+}
+
+// Bytes returns the embedcfg as JSON, in the format Write uses.
+func (c Embedcfg) Bytes() ([]byte, error) {
+	data, err := json.Marshal(c)
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
 }
 
 // MatchImportPath returns the import path used for dispatch matching:
