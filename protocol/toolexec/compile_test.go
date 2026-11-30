@@ -652,3 +652,31 @@ func assertShape(t *testing.T, shape string, args []string, c toolexec.Compile) 
 		t.Error("no sources")
 	}
 }
+
+func TestRewriteCompileArgsKeepsForm(t *testing.T) {
+	args := []string{"-o", "a.a", "-pgoprofile=p.prof", "-pack", "-dwarf=false", "-p", "x", "main.go"}
+	got, err := toolexec.RewriteCompileArgs(args, func(flag, v string) (string, error) {
+		if flag == "-p" {
+			return v, nil
+		}
+		return "R(" + v + ")", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"-o", "R(a.a)", "-pgoprofile=R(p.prof)", "-pack", "-dwarf=R(false)", "-p", "x", "R(main.go)"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+}
+
+func TestFormatTrimpathRoundTrip(t *testing.T) {
+	v := `C:\src=>example.com/p;C:\work\b001=>`
+	c, err := toolexec.ParseCompile([]string{"-trimpath", v, "x.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := toolexec.FormatTrimpath(c.Trimpath); got != v {
+		t.Fatalf("FormatTrimpath = %q, want %q", got, v)
+	}
+}

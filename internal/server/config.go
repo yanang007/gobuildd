@@ -19,6 +19,14 @@ type Config struct {
 	// SkipKinds lists the kinds refused on put.
 	envconf.SkipKindsEnv
 	envconf.BatchLimits
+
+	// Exec turns on the executor for remote compile dispatch (ADR 0010).
+	Exec envconf.Flag `env:"GOBUILDD_EXEC"`
+	// ExecDir holds the scratch CAS and the action directories; empty means
+	// "exec" under the cache dir's parent.
+	ExecDir string `env:"GOBUILDD_EXEC_DIR"`
+	// ExecGoroots lists the GOROOTs whose compile the executor registers.
+	ExecGoroots []string `env:"GOBUILDD_EXEC_GOROOTS" envSeparator:","`
 }
 
 // ConfigFromEnv reads Config from the environment and resolves the cache
