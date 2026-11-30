@@ -56,7 +56,12 @@ func TestDiscoverFindsEveryDefaultLayout(t *testing.T) {
 }
 
 func TestDiscoverResolvesDuplicatesDeterministically(t *testing.T) {
-	base := t.TempDir()
+	// Discover reports resolved paths; the temp dir may not be one (macOS
+	// /var is /private/var, Windows may give an 8.3 short name).
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	a := filepath.Join(base, "a", "go")
 	b := filepath.Join(base, "b", "go")
 	fakeRoot(t, b, "go1.25.12")
