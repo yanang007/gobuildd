@@ -7,6 +7,7 @@ package dispatch
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/yanang007/gobuildd/executor/remote"
 	"github.com/yanang007/gobuildd/internal/envconf"
 	"github.com/yanang007/gobuildd/internal/envx"
+	"github.com/yanang007/gobuildd/internal/execrecord"
 	"github.com/yanang007/gobuildd/internal/rules"
 	"github.com/yanang007/gobuildd/internal/wire"
 	"github.com/yanang007/gobuildd/protocol/toolexec"
@@ -39,6 +41,9 @@ type Config struct {
 	Token    string
 	NodeTag  string
 	Timeout  time.Duration
+	// RecordDir is GOBUILDD_EXEC_DEBUG_RECORD: when set, every action that
+	// ran remotely is recorded there for replay.
+	RecordDir string
 }
 
 // ConfigFromEnv reads Config from env. It returns ok=false when
@@ -61,6 +66,7 @@ func ConfigFromEnv(env []string) (cfg Config, ok bool, err error) {
 	}
 	cfg.Token = envx.Get(env, "GOBUILDD_TOKEN")
 	cfg.NodeTag = envx.Get(env, "GOBUILDD_NODE_TAG")
+	cfg.RecordDir = envx.Get(env, "GOBUILDD_EXEC_DEBUG_RECORD")
 	cfg.Timeout = DefaultTimeout
 	if s := envx.Get(env, "GOBUILDD_DISPATCH_TIMEOUT"); s != "" {
 		var d envconf.Duration
@@ -92,8 +98,24 @@ type Outcome struct {
 	Handled  bool
 	ExitCode int
 	// Reason is empty for a remote compile, "local" when the package is not
-	// selected, and otherwise the fallback reason.
+	// selected, and otherwise the fallback reason: a short code, with a
+	// detail after ":" for some (no_toolchain:go1.25.12, unknown_flag:-B).
 	Reason string
+	// Err, when set, explains the fallback or a recording failure, for the
+	// warnings log.
+	Err error
+}
+
+// Decision is the gobuildd.dispatch span attribute value and the spool
+// record: "remote", "local" or "fallback:<reason>".
+func (o Outcome) Decision() string {
+	switch {
+	case o.Handled:
+		return "remote"
+	case o.Reason == "local":
+		return "local"
+	}
+	return "fallback:" + o.Reason
 }
 
 // Try dispatches the tool invocation args when it is a selected compile.
@@ -103,19 +125,20 @@ func (d *Dispatcher) Try(args, env []string, stdout, stderr io.Writer) Outcome {
 	if ev.Tool != executor.ToolCompile || ev.VersionProbe {
 		return Outcome{Reason: "local"}
 	}
-	if !d.selected(toolexec.MatchImportPath(ev.ImportPath)) {
+	pkg := toolexec.MatchImportPath(ev.ImportPath)
+	if !d.selected(pkg) {
 		return Outcome{Reason: "local"}
 	}
 	if d.cfg.URL == "" {
-		return Outcome{Reason: "no_executor_url"}
+		return Outcome{Reason: "no_url"}
 	}
 	p, err := plan(ev.Args)
 	if err != nil {
-		return Outcome{Reason: "not_dispatchable: " + err.Error()}
+		return Outcome{Reason: planReason(err), Err: err}
 	}
 	version, err := versionFull(args[0], env)
 	if err != nil {
-		return Outcome{Reason: "version: " + err.Error()}
+		return Outcome{Reason: "version_probe", Err: err}
 	}
 	p.action.Toolchain = version
 	p.action.Env = allowedEnv(env)
@@ -124,7 +147,7 @@ func (d *Dispatcher) Try(args, env []string, stdout, stderr io.Writer) Outcome {
 		executor.PropVersion: version,
 		executor.PropGOOS:    envx.Get(env, "GOOS"),
 		executor.PropGOARCH:  envx.Get(env, "GOARCH"),
-		executor.PropPackage: toolexec.MatchImportPath(ev.ImportPath),
+		executor.PropPackage: pkg,
 	}
 	p.action.Timeout = d.cfg.Timeout
 
@@ -132,9 +155,19 @@ func (d *Dispatcher) Try(args, env []string, stdout, stderr io.Writer) Outcome {
 	defer cancel()
 	res, err := d.run(ctx, p)
 	if err != nil {
-		return Outcome{Reason: "error: " + err.Error()}
+		return Outcome{Reason: "network", Err: err}
 	}
-	return d.finish(p, res, stdout, stderr)
+	var recErr error
+	if d.cfg.RecordDir != "" && (res.Status == "" || res.Status == executor.StatusCompileError) {
+		if err := execrecord.Write(d.cfg.RecordDir, p.action, p.recordBlobs(), res); err != nil {
+			recErr = fmt.Errorf("record action: %w", err)
+		}
+	}
+	out := d.finish(p, res, stdout, stderr)
+	if out.Err == nil {
+		out.Err = recErr
+	}
+	return out
 }
 
 // finish obeys the server's result: it writes the outputs and replays the
@@ -144,15 +177,40 @@ func (d *Dispatcher) finish(p *dispatchPlan, res executor.Result, stdout, stderr
 	switch {
 	case res.Status == "" && res.ExitCode == 0:
 		if err := p.writeOutputs(res.Outputs); err != nil {
-			return Outcome{Reason: "write_output: " + err.Error()}
+			return Outcome{Reason: "write_output", Err: err}
 		}
 	case res.Status == executor.StatusCompileError && !res.Fallback:
 	default:
-		return Outcome{Reason: fallbackReason(res)}
+		var err error
+		if res.Message != "" {
+			err = errors.New(res.Message)
+		}
+		return Outcome{Reason: fallbackReason(res, p.action.Toolchain), Err: err}
 	}
 	stdout.Write(p.mapOutput(res.Stdout))
 	stderr.Write(p.mapOutput(res.Stderr))
 	return Outcome{Handled: true, ExitCode: res.ExitCode}
+}
+
+// planReason is the fallback reason for a refused compile plan.
+func planReason(err error) string {
+	detail := func(base error) string {
+		rest := strings.TrimPrefix(err.Error(), base.Error())
+		return strings.Trim(strings.TrimSpace(rest), `"`)
+	}
+	switch {
+	case errors.Is(err, toolexec.ErrUnknownFlag):
+		return "unknown_flag:" + detail(toolexec.ErrUnknownFlag)
+	case errors.Is(err, errUnsupportedFlag):
+		return "unsupported_flag:" + detail(errUnsupportedFlag)
+	case errors.Is(err, toolexec.ErrResponseFile):
+		return "response_file"
+	case errors.Is(err, toolexec.ErrNoTrimpath):
+		return "no_trimpath"
+	case errors.Is(err, errOutsideTrimpath):
+		return "outside_trimpath"
+	}
+	return "not_dispatchable"
 }
 
 func (d *Dispatcher) selected(importPath string) bool {
@@ -204,6 +262,21 @@ func (d *Dispatcher) upload(ctx context.Context, p *dispatchPlan) error {
 		}
 	}
 	return nil
+}
+
+// recordBlobs returns every input blob of the plan, for the recorder.
+func (p *dispatchPlan) recordBlobs() []execrecord.Blob {
+	out := make([]execrecord.Blob, 0, len(p.blobs))
+	for key, b := range p.blobs {
+		dg, _ := executor.DecodeDigest(key)
+		out = append(out, execrecord.Blob{Digest: dg, Open: func() (io.ReadCloser, error) {
+			if b.local == "" {
+				return io.NopCloser(bytes.NewReader(b.data)), nil
+			}
+			return os.Open(b.local)
+		}})
+	}
+	return out
 }
 
 func uploadBlob(ctx context.Context, e executor.Executor, dg executor.Digest, b blob) error {
@@ -270,9 +343,12 @@ func allowedEnv(env []string) []string {
 	return out
 }
 
-func fallbackReason(res executor.Result) string {
-	if res.Status == "" {
+func fallbackReason(res executor.Result, version string) string {
+	switch res.Status {
+	case "":
 		return fmt.Sprintf("exit_%d", res.ExitCode)
+	case executor.StatusNoToolchain:
+		return res.Status + ":" + executor.GoVersion(version)
 	}
 	return res.Status
 }

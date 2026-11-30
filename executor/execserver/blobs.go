@@ -31,16 +31,31 @@ func NewBlobs(host *disk.Cache, cas *executor.CAS) *Blobs {
 	return &Blobs{host: host, cas: cas}
 }
 
+// Where a blob was found, for the input bytes metric.
+const (
+	SourceGOCACHE = "gocache"
+	SourceCAS     = "cas"
+	SourceUpload  = "upload"
+)
+
 // Path returns the absolute path of the blob with digest dg and whether it
 // was found, checking the host GOCACHE first and then the scratch CAS.
 func (b *Blobs) Path(dg executor.Digest) (string, bool) {
+	p, _, ok := b.PathSource(dg)
+	return p, ok
+}
+
+// PathSource is Path that also reports where the blob was found:
+// SourceGOCACHE or SourceCAS.
+func (b *Blobs) PathSource(dg executor.Digest) (path, source string, ok bool) {
 	if b.host != nil {
 		p := b.host.OutputFile(dg)
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
-			return p, true
+			return p, SourceGOCACHE, true
 		}
 	}
-	return b.cas.Path(dg)
+	path, ok = b.cas.Path(dg)
+	return path, SourceCAS, ok
 }
 
 // Has reports whether a blob with digest dg is available.

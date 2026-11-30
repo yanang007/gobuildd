@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,7 +103,7 @@ func TestPlanRejectsSourceOutsideTrimpath(t *testing.T) {
 		t.Fatal(err)
 	}
 	args = append(args, other)
-	if _, err := plan(args); err == nil || !strings.Contains(err.Error(), "outside -trimpath") {
+	if _, err := plan(args); err == nil || !errors.Is(err, errOutsideTrimpath) {
 		t.Fatalf("err = %v, want a source outside -trimpath", err)
 	}
 }

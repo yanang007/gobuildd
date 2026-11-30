@@ -83,6 +83,7 @@ func (h spanHook) After(ev toolexec.Event, res toolexec.Result) error {
 	add(tracing.PackageAttr, ev.ImportPath)
 	add(tracing.ActionIDAttr, ev.ActionID)
 	add(tracing.OutputAttr, strings.Join(ev.Outputs, " "))
+	add(tracing.DispatchAttr, res.Dispatch)
 	attrs = append(attrs, tracing.Attr{Key: tracing.ToolExitCodeAttr, Value: tracing.Int(int64(res.ExitCode))})
 	if cfg.Rusage {
 		attrs = append(attrs, tracing.UsageAttrs(res.Usage)...)

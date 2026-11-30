@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -50,6 +51,13 @@ var valueFlags = map[string]bool{
 	"-dwarfbasentries": true, "-errorurl": true, "-h": true, "-m": true,
 	"-t": true, "-v": true,
 }
+
+// Reasons plan reports a compile as not dispatchable, besides those of
+// toolexec.ParseCompile.
+var (
+	errOutsideTrimpath = errors.New("source outside -trimpath")
+	errUnsupportedFlag = errors.New("unsupported flag")
+)
 
 // blob is one input's content source: a local file, or bytes the client
 // generated (a rewritten importcfg).
@@ -119,7 +127,7 @@ func plan(args []string) (*dispatchPlan, error) {
 		case "":
 			remote, ok := underRule(v, c.Trimpath)
 			if !ok {
-				return "", fmt.Errorf("source %s is outside -trimpath", filepath.Base(v))
+				return "", fmt.Errorf("%w: %s", errOutsideTrimpath, filepath.Base(v))
 			}
 			p.sources = append(p.sources, sourceMap{remote: remote, local: v})
 			return remote, addFile(remote, v)
@@ -148,7 +156,7 @@ func plan(args []string) (*dispatchPlan, error) {
 		if valueFlags[flag] {
 			return v, nil
 		}
-		return "", fmt.Errorf("unsupported flag %s", flag)
+		return "", fmt.Errorf("%w %s", errUnsupportedFlag, flag)
 	})
 	if err != nil {
 		return nil, err

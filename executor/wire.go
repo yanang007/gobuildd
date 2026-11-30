@@ -3,6 +3,7 @@ package executor
 import (
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -122,3 +123,19 @@ func DecodeDigest(s string) (Digest, error) {
 
 // DigestLen is the length of a sha256 digest in bytes.
 const DigestLen = 32
+
+// goVersionRE is what GoVersion accepts as a metric label: a Go version and
+// an optional experiment suffix, at most 64 bytes.
+var goVersionRE = regexp.MustCompile(`^go[0-9][0-9A-Za-z.+_-]{0,40}( X:[0-9A-Za-z,_-]{1,20})?$`)
+
+// GoVersion returns the version in a `compile -V=full` string ("compile
+// version go1.25.12" -> "go1.25.12"). The string comes from the client, so
+// anything that does not look like a Go version is "invalid", which keeps
+// metric label values few and short.
+func GoVersion(versionFull string) string {
+	v := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(versionFull), "compile version "))
+	if goVersionRE.MatchString(v) {
+		return v
+	}
+	return "invalid"
+}

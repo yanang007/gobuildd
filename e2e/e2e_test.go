@@ -30,6 +30,9 @@ import (
 // built once for all e2e tests.
 var gobuilddBin, serverBin string
 
+// recordDir is GOBUILDD_EXEC_DEBUG_RECORD for every dispatched e2e build.
+var recordDir string
+
 // echoArgsEnv, when set, makes the test binary a fake tool that prints its
 // arguments as a JSON array and exits.
 const echoArgsEnv = "GOBUILDD_E2E_ECHO_ARGS"
@@ -58,6 +61,12 @@ func TestMain(m *testing.M) {
 			os.RemoveAll(dir)
 			os.Exit(1)
 		}
+	}
+	// Round-1 dispatch runs record their actions for the cross-platform
+	// replay (#75). CI sets GOBUILDD_E2E_RECORD to keep them as an artifact.
+	recordDir = os.Getenv("GOBUILDD_E2E_RECORD")
+	if recordDir == "" {
+		recordDir = filepath.Join(dir, "record")
 	}
 	code := m.Run()
 	os.RemoveAll(dir)
