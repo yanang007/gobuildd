@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/yanang007/gobuildd/executor"
 )
@@ -36,6 +38,10 @@ type RunnerOptions struct {
 	Env []string
 	// MaxOutputInline caps inline stdout/stderr bytes; 0 means no cap.
 	MaxOutputInline int
+	// Admission, when set, bounds the resources running actions use; each
+	// action's demand comes from Demand by its package.
+	Admission *Admission
+	Demand    *Demand
 }
 
 // NewRunner returns a Runner over blobs and tools.
@@ -45,6 +51,18 @@ func NewRunner(blobs *Blobs, tools *Toolchains, opts RunnerOptions) *Runner {
 
 // Root returns the runner's root directory.
 func (r *Runner) Root() string { return r.opts.Root }
+
+// Status reports the admission state and how many action directories exist.
+func (r *Runner) Status() executor.StatusResponse {
+	st := executor.StatusResponse{Capacity: map[string]int64{}, InUse: map[string]int64{}}
+	if a := r.opts.Admission; a != nil {
+		st.Capacity, st.InUse, st.Queue = a.Capacity(), a.InUse(), a.QueueLen()
+	}
+	if entries, err := os.ReadDir(r.opts.Root); err == nil {
+		st.Actions = len(entries)
+	}
+	return st
+}
 
 // Run stages action in its own directory, runs the registered compile with
 // an allowlisted environment, collects the outputs and removes the
@@ -65,9 +83,16 @@ func (r *Runner) Run(ctx context.Context, action executor.Action) (executor.Resu
 			return badPath(in.Path), nil
 		}
 	}
+	inputs := make(map[string]bool, len(action.Inputs))
+	for _, in := range action.Inputs {
+		inputs[in.Path] = true
+	}
 	for _, rel := range action.Outputs {
 		if !localPath(rel) {
 			return badPath(rel), nil
+		}
+		if inputs[rel] {
+			return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: "output is also an input: " + rel}, nil
 		}
 	}
 
@@ -84,6 +109,14 @@ func (r *Runner) Run(ctx context.Context, action executor.Action) (executor.Resu
 			Fallback: false, // the client uploads and retries; see the handler
 			Message:  "missing inputs: " + strings.Join(missing, ", "),
 		}, nil
+	}
+
+	if r.opts.Admission != nil {
+		release, res, ok := r.admit(ctx, action)
+		if !ok {
+			return res, nil
+		}
+		defer release()
 	}
 
 	dir, err := os.MkdirTemp(r.opts.Root, "action-*")
@@ -110,6 +143,7 @@ func (r *Runner) Run(ctx context.Context, action executor.Action) (executor.Resu
 
 	args := substituteCommand(action.Command, dir)
 	cmd := exec.CommandContext(ctx, compilePath, args...)
+	cmd.WaitDelay = 5 * time.Second // a dropped client kills compile; do not hang on its pipes
 	cmd.Dir = dir
 	cmd.Env = append(append([]string(nil), r.opts.Env...), action.Env...)
 	cmd.Env = append(cmd.Env, "PWD="+dir) // os.Getwd prefers $PWD when it names the cwd
@@ -163,7 +197,10 @@ func (r *Runner) StageCommand(action executor.Action, root string) ([]string, er
 	return substituteCommand(action.Command, root), nil
 }
 
-// stageInputs links or copies each input into dir at its relative path.
+// stageInputs copies each input into dir at its relative path. A copy, not
+// a hard link: compile must not be able to write through an input into the
+// host GOCACHE or the scratch CAS, and a copy also outlives a CAS eviction
+// or a GOCACHE trim while the action runs.
 func (r *Runner) stageInputs(dir string, inputs []executor.File) error {
 	for _, in := range inputs {
 		src, ok := r.blobs.Path(in.Digest)
@@ -174,7 +211,7 @@ func (r *Runner) stageInputs(dir string, inputs []executor.File) error {
 		if err := os.MkdirAll(filepath.Dir(dest), 0o777); err != nil {
 			return err
 		}
-		if err := linkOrCopy(src, dest); err != nil {
+		if err := copyFile(src, dest); err != nil {
 			return err
 		}
 	}
@@ -208,16 +245,44 @@ func substituteCommand(command []string, root string) []string {
 	return out
 }
 
-// linkOrCopy hardlinks src to dest, falling back to a copy across devices.
-func linkOrCopy(src, dest string) error {
-	if err := os.Link(src, dest); err == nil {
-		return nil
-	}
-	data, err := os.ReadFile(src)
+// copyFile copies src to a new file dest.
+func copyFile(src, dest string) error {
+	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(dest, data, 0o666)
+	defer in.Close()
+	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// admit waits for the action's demand. When it cannot run, ok is false and
+// res says why, with fallback allowed. The wait ends a little before the
+// client's own timeout, so the client still gets the answer.
+func (r *Runner) admit(ctx context.Context, action executor.Action) (release func(), res executor.Result, ok bool) {
+	qctx := ctx
+	if action.Timeout > 0 {
+		var cancel context.CancelFunc
+		qctx, cancel = context.WithTimeout(ctx, action.Timeout*9/10)
+		defer cancel()
+	}
+	demand := r.opts.Demand.For(action.Platform[executor.PropPackage])
+	release, err := r.opts.Admission.Acquire(qctx, demand)
+	switch {
+	case err == nil:
+		return release, executor.Result{}, true
+	case errors.Is(err, ErrRejected):
+		return nil, executor.Result{Status: executor.StatusRejectedResources, Fallback: true, Message: err.Error()}, false
+	default:
+		return nil, executor.Result{Status: executor.StatusQueueTimeout, Fallback: true, Message: err.Error()}, false
+	}
 }
 
 // firstLine returns s up to its first newline.
@@ -270,3 +335,6 @@ func CleanActions(root string) (int, error) {
 	}
 	return n, nil
 }
+
+// BlobPath returns where the runner's blobs hold digest dg.
+func (r *Runner) BlobPath(dg executor.Digest) (string, bool) { return r.blobs.Path(dg) }
