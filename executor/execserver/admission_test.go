@@ -172,11 +172,12 @@ func TestParseResources(t *testing.T) {
 }
 
 func TestDemandRulesFirstMatchWinsWithDefault(t *testing.T) {
-	d, err := execserver.ParseDemand(`^example\.com/big$=>cpu=8,mem=32;^example\.com/=>cpu=2`, res(t, "cpu=1,mem=1"))
+	d, err := execserver.ParseDemand(`!^example\.com/local$=>cpu=99; =>cpu=4;^example\.com/big$=>cpu=8,mem=32;^example\.com/=>cpu=2`, res(t, "cpu=1,mem=1"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for pkg, want := range map[string]string{
+		"example.com/local": "cpu=1,mem=1",
 		"example.com/big":   "cpu=8,mem=32",
 		"example.com/small": "cpu=2",
 		"other.org/x":       "cpu=1,mem=1",

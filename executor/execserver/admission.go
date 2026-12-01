@@ -206,13 +206,17 @@ func ParseDemand(s string, def Resources) (*Demand, error) {
 			return nil, fmt.Errorf("demand rule %q: %w", entry, err)
 		}
 		patterns = append(patterns, pat)
-		d.values = append(d.values, r)
+		// Empty patterns are omitted from the parsed list and its demand values.
+		if pat != "" {
+			d.values = append(d.values, r)
+		}
 	}
-	parsed, err := rules.Parse(strings.Join(patterns, ","))
-	if err != nil {
+	if err := d.rules.UnmarshalText([]byte(strings.Join(patterns, ","))); err != nil {
 		return nil, err
 	}
-	d.rules = parsed
+	if len(d.rules) == 0 {
+		d.values = nil
+	}
 	return d, nil
 }
 

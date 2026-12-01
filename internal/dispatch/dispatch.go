@@ -36,39 +36,34 @@ const DefaultTimeout = 10 * time.Minute
 
 // Config is the client's dispatch environment.
 type Config struct {
-	Packages rules.Rules
-	URL      string // GOBUILDD_EXEC_URL, defaulting to GOBUILDD_URL
-	Token    string
-	NodeTag  string
+	Packages rules.Rules `env:"GOBUILDD_DISPATCH_PACKAGES"`
+	URL      string      `env:"GOBUILDD_EXEC_URL"` // GOBUILDD_EXEC_URL, defaulting to GOBUILDD_URL
+	Token    string      `env:"GOBUILDD_TOKEN"`
+	NodeTag  string      `env:"GOBUILDD_NODE_TAG"`
 	Timeout  time.Duration
 	// RecordDir is GOBUILDD_EXEC_DEBUG_RECORD: when set, every action that
 	// ran remotely is recorded there for replay.
-	RecordDir string
+	RecordDir string `env:"GOBUILDD_EXEC_DEBUG_RECORD"`
 }
 
 // ConfigFromEnv reads Config from env. It returns ok=false when
 // GOBUILDD_DISPATCH_PACKAGES is empty.
 func ConfigFromEnv(env []string) (cfg Config, ok bool, err error) {
-	v := envx.Get(env, PackagesEnv)
-	if strings.TrimSpace(v) == "" {
+	if strings.TrimSpace(envx.Get(env, PackagesEnv)) == "" {
 		return Config{}, false, nil
 	}
-	cfg.Packages, err = rules.Parse(v)
-	if err != nil {
-		return Config{}, false, fmt.Errorf("%s: %w", PackagesEnv, err)
+	values := envx.Map(env)
+	if err := envconf.ParseFromMap(&cfg, values); err != nil {
+		return Config{}, false, err
 	}
 	if len(cfg.Packages) == 0 {
 		return Config{}, false, nil
 	}
-	cfg.URL = envx.Get(env, "GOBUILDD_EXEC_URL")
 	if cfg.URL == "" {
-		cfg.URL = envx.Get(env, "GOBUILDD_URL")
+		cfg.URL = values["GOBUILDD_URL"]
 	}
-	cfg.Token = envx.Get(env, "GOBUILDD_TOKEN")
-	cfg.NodeTag = envx.Get(env, "GOBUILDD_NODE_TAG")
-	cfg.RecordDir = envx.Get(env, "GOBUILDD_EXEC_DEBUG_RECORD")
 	cfg.Timeout = DefaultTimeout
-	if s := envx.Get(env, "GOBUILDD_DISPATCH_TIMEOUT"); s != "" {
+	if s := values["GOBUILDD_DISPATCH_TIMEOUT"]; s != "" {
 		var d envconf.Duration
 		if err := d.UnmarshalText([]byte(s)); err != nil {
 			return Config{}, false, fmt.Errorf("GOBUILDD_DISPATCH_TIMEOUT: %w", err)

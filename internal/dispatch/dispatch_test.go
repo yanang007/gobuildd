@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/yanang007/gobuildd/executor"
@@ -52,5 +53,41 @@ func TestRunObeysServerFallback(t *testing.T) {
 		if !c.fallback && (out.ExitCode != 2 || !bytes.Contains(stderr.Bytes(), []byte("a.go:1: bad"))) {
 			t.Errorf("compile_error: exit %d stderr %q", out.ExitCode, stderr.String())
 		}
+	}
+}
+
+func TestConfigFromEnvDispatchPackages(t *testing.T) {
+	cfg, enabled, err := ConfigFromEnv([]string{PackagesEnv + "= !^example/skip$, ^example/"})
+	if err != nil || !enabled {
+		t.Fatalf("enabled = %t, err = %v", enabled, err)
+	}
+	for _, tc := range []struct {
+		pkg      string
+		rule     string
+		negative bool
+	}{
+		{"example/skip", "!^example/skip$", true},
+		{"example/build", "^example/", false},
+	} {
+		i, ok := cfg.Packages.Match(tc.pkg)
+		if !ok || cfg.Packages[i].Raw != tc.rule || cfg.Packages[i].Neg != tc.negative {
+			t.Errorf("match for %q: index %d, ok %t, want rule %q", tc.pkg, i, ok, tc.rule)
+		}
+	}
+}
+
+func TestConfigFromEnvDisabledDispatch(t *testing.T) {
+	for _, value := range []string{"", " ", "none", " , "} {
+		env := []string{PackagesEnv + "=" + value, "GOBUILDD_DISPATCH_TIMEOUT=invalid"}
+		if _, enabled, err := ConfigFromEnv(env); enabled || err != nil {
+			t.Errorf("packages %q: enabled = %t, err = %v", value, enabled, err)
+		}
+	}
+}
+
+func TestConfigFromEnvInvalidDispatchPackage(t *testing.T) {
+	_, _, err := ConfigFromEnv([]string{PackagesEnv + "=^example/,![bad"})
+	if err == nil || !strings.Contains(err.Error(), PackagesEnv) || !strings.Contains(err.Error(), "![bad") {
+		t.Errorf("err = %v, want %s and ![bad", err, PackagesEnv)
 	}
 }

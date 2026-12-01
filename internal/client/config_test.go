@@ -21,13 +21,52 @@ func TestConfigSkipsIndexByDefault(t *testing.T) {
 	}
 }
 
+func TestConfigDefaultSkipCommands(t *testing.T) {
+	t.Setenv("GOBUILDD_DIR", t.TempDir())
+	t.Setenv("GOBUILDD_SHARE", "")
+	t.Setenv("GOBUILDD_SKIP_COMMANDS", "")
+	cfg, err := client.ConfigFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		command  string
+		matches  bool
+		negative bool
+	}{
+		{"go list ./...", true, false},
+		{"go list -e -export=true -deps=true ./...", true, true},
+		{"go list -compiled=true -export=false", true, true},
+		{"go list -e -compiled=false -export=false", true, false},
+		{"go build ./...", false, false},
+	} {
+		i, ok := cfg.SkipCommands.Match(tc.command)
+		if ok != tc.matches || ok && cfg.SkipCommands[i].Neg != tc.negative {
+			t.Errorf("skip commands for %q: index %d, match %t", tc.command, i, ok)
+		}
+	}
+}
+
+func TestConfigDisablesSkipCommands(t *testing.T) {
+	t.Setenv("GOBUILDD_DIR", t.TempDir())
+	t.Setenv("GOBUILDD_SHARE", "")
+	t.Setenv("GOBUILDD_SKIP_COMMANDS", "none")
+	cfg, err := client.ConfigFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.SkipCommands.Match("go list ./..."); ok {
+		t.Error("disabled skip commands matched go list")
+	}
+}
+
 func TestConfigRejectsABadSkipCommand(t *testing.T) {
 	t.Setenv("GOBUILDD_DIR", t.TempDir())
 	t.Setenv("GOBUILDD_SHARE", "")
-	t.Setenv("GOBUILDD_SKIP_COMMANDS", "[bad")
+	t.Setenv("GOBUILDD_SKIP_COMMANDS", "^go list,![bad")
 	_, err := client.ConfigFromEnv()
-	if err == nil || !strings.Contains(err.Error(), "GOBUILDD_SKIP_COMMANDS") {
-		t.Errorf("err = %v, want one naming GOBUILDD_SKIP_COMMANDS", err)
+	if err == nil || !strings.Contains(err.Error(), "GOBUILDD_SKIP_COMMANDS") || !strings.Contains(err.Error(), "![bad") {
+		t.Errorf("err = %v, want GOBUILDD_SKIP_COMMANDS and ![bad", err)
 	}
 }
 

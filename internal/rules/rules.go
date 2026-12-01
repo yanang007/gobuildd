@@ -29,32 +29,29 @@ type Rule struct {
 // "none" and an empty value parse to.
 type Rules []Rule
 
-// Parse parses a rule list. "none" and an empty or blank value return nil.
-// A regex compile error names the failing rule as written, prefix included.
-func Parse(v string) (Rules, error) {
-	v = strings.TrimSpace(v)
+// UnmarshalText replaces the rule list. An empty value or "none" clears it.
+// An invalid pattern names the failing rule and leaves the list unchanged.
+func (r *Rules) UnmarshalText(text []byte) error {
+	v := strings.TrimSpace(string(text))
 	if v == "" || v == "none" {
-		return nil, nil
+		*r = nil
+		return nil
 	}
 	var rs Rules
-	for _, part := range strings.Split(v, ",") {
+	for part := range strings.SplitSeq(v, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
-		neg := false
-		pattern := part
-		if strings.HasPrefix(part, "!") {
-			neg = true
-			pattern = part[1:]
-		}
+		pattern, neg := strings.CutPrefix(part, "!")
 		re, err := regexp.Compile(pattern)
 		if err != nil {
-			return nil, fmt.Errorf("invalid pattern %q: %w", part, err)
+			return fmt.Errorf("invalid pattern %q: %w", part, err)
 		}
 		rs = append(rs, Rule{Neg: neg, Re: re, Raw: part})
 	}
-	return rs, nil
+	*r = rs
+	return nil
 }
 
 // Match returns the index of the first rule whose pattern matches s.

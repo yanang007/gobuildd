@@ -21,6 +21,7 @@ import (
 	"github.com/yanang007/gobuildd/internal/bundler"
 	"github.com/yanang007/gobuildd/internal/dispatch"
 	"github.com/yanang007/gobuildd/internal/procx"
+	"github.com/yanang007/gobuildd/internal/rules"
 	"github.com/yanang007/gobuildd/internal/tracing"
 	"github.com/yanang007/gobuildd/protocol/cacheprog"
 	"github.com/yanang007/gobuildd/protocol/gocache"
@@ -45,8 +46,8 @@ type Options struct {
 	// SkipCommands is the parsed GOBUILDD_SKIP_COMMANDS value. When the parent
 	// process command line matches a rule, the session bypasses the remote
 	// backend (local disk still serves both get and put). The zero value
-	// skips nothing. See skipcmd.go.
-	SkipCommands skipRules
+	// skips nothing.
+	SkipCommands rules.Rules
 
 	// DrainTimeout bounds how long close waits for pending uploads; the ones
 	// still running after it are dropped. Zero means DefaultDrainTimeout.
@@ -197,12 +198,13 @@ func (s *session) applySkipCommand() {
 		return
 	}
 	cmd := strings.Join(p.Command(runtime.GOOS), " ")
-	if !matchSkipCommand(rules, cmd) {
+	i, ok := rules.Match(cmd)
+	if !ok || rules[i].Neg {
 		return
 	}
 	// Replace the chain with a local-only one.
 	s.opts.Chain = chain.New(s.opts.Chain.Local())
-	s.tr.setAttr(tracing.Attr{Key: "gobuildd.skip_command", Value: tracing.String(matchedRule(rules, cmd))})
+	s.tr.setAttr(tracing.Attr{Key: "gobuildd.skip_command", Value: tracing.String(rules[i].Raw)})
 }
 
 // withLocalOnly returns attrs, plus gobuildd.local_only when the session
