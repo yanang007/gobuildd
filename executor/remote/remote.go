@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/wire"
 )
 
@@ -70,7 +71,7 @@ func (c *Client) Upload(ctx context.Context, digest executor.Digest, r io.Reader
 		return err
 	}
 	httpReq.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := c.http.Do(httpReq)
+	resp, err := tracectx.Do(c.http, httpReq)
 	if err != nil {
 		return err
 	}
@@ -135,7 +136,7 @@ func (c *Client) download(ctx context.Context, dg executor.Digest) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.http.Do(httpReq)
+	resp, err := tracectx.Do(c.http, httpReq)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +167,7 @@ func (c *Client) postJSON(ctx context.Context, route string, req, resp any) erro
 		return err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	httpResp, err := c.http.Do(httpReq)
+	httpResp, err := tracectx.Do(c.http, httpReq)
 	if err != nil {
 		return err
 	}

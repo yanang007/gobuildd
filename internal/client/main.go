@@ -46,6 +46,8 @@ func RunToolexec(args []string) int {
 	var interceptors []tool.Interceptor
 	if traceOn {
 		interceptors = append(interceptors, toolexec.Observe(tooltrace.Hooks(inv.Env), warn))
+	} else {
+		ctx = upstreamContext(ctx)
 	}
 	if dispatchOn {
 		cfg, ok, err := dispatch.ConfigFromEnv(inv.Env)
@@ -92,11 +94,18 @@ func RunProg() error {
 	if tracingOn() {
 		opts.Trace, opts.TraceParent = progTrace()
 	} else if cfg.URL != "" {
-		if parent, _ := tracectx.FromEnv(); parent.IsValid() {
-			ctx = trace.ContextWithRemoteSpanContext(ctx, parent)
-		}
+		ctx = upstreamContext(ctx)
 	}
 	return Run(ctx, os.Stdin, os.Stdout, os.Stderr, opts)
+}
+
+// upstreamContext propagates TRACEPARENT on outgoing requests even when
+// local span recording is off.
+func upstreamContext(ctx context.Context) context.Context {
+	if parent, _ := tracectx.FromEnv(); parent.IsValid() {
+		return trace.ContextWithRemoteSpanContext(ctx, parent)
+	}
+	return ctx
 }
 
 // progTrace reads the tracing environment for prog spans. Tracing fails

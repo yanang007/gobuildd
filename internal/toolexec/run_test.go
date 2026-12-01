@@ -9,10 +9,47 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/yanang007/gobuildd/executor/tool"
 	"github.com/yanang007/gobuildd/internal/toolexec"
 )
+
+type failedSpanHook struct {
+	recordingHook
+	span trace.SpanContext
+}
+
+func (h *failedSpanHook) Before(context.Context, toolexec.Event) (context.Context, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return trace.ContextWithRemoteSpanContext(ctx, h.span), fmt.Errorf("tracing configuration failed")
+}
+
+func TestObserverCarriesSpanAndPreservesCallerLifetime(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+	defer cancel()
+	h := &failedSpanHook{span: trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}, Remote: true,
+	})}
+	next := func(toolCtx context.Context, _ tool.Invocation) tool.Result {
+		want, _ := ctx.Deadline()
+		if got, ok := toolCtx.Deadline(); !ok || !got.Equal(want) || toolCtx.Err() != nil {
+			t.Errorf("tool deadline %v, error %v, want live caller deadline %v", got, toolCtx.Err(), want)
+		}
+		if sc := trace.SpanContextFromContext(toolCtx); !sc.Equal(h.span) {
+			t.Errorf("tool span %v, want %v", sc, h.span)
+		}
+		cancel()
+		if toolCtx.Err() != context.Canceled {
+			t.Error("caller cancellation did not reach tool")
+		}
+		return tool.Result{}
+	}
+	tool.Chain(next, toolexec.Observe([]toolexec.Hook{h}, nil))(ctx, tool.Invocation{Args: []string{"compile"}})
+}
 
 func TestObserverSeesFinalFallbackResult(t *testing.T) {
 	h := &recordingHook{}
@@ -90,13 +127,13 @@ type recordingHook struct {
 	fail          func(phase string) error
 }
 
-func (h *recordingHook) Before(ev toolexec.Event) error {
+func (h *recordingHook) Before(ctx context.Context, ev toolexec.Event) (context.Context, error) {
 	h.before = append(h.before, ev)
 	ev.Args[0] = "mutated" // must not reach the tool or later hooks
 	if h.fail != nil {
-		return h.fail("before")
+		return ctx, h.fail("before")
 	}
-	return nil
+	return ctx, nil
 }
 
 func (h *recordingHook) After(ev toolexec.Event, res toolexec.Result) error {

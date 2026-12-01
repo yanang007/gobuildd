@@ -42,7 +42,7 @@ func runHooks(t *testing.T, env []string, ev toolexec.Event, res toolexec.Result
 	t.Helper()
 	var errs bytes.Buffer
 	for _, h := range tooltrace.Hooks(env) {
-		if err := h.Before(ev); err != nil {
+		if _, err := h.Before(t.Context(), ev); err != nil {
 			errs.WriteString(err.Error())
 		}
 		if err := h.After(ev, res); err != nil {

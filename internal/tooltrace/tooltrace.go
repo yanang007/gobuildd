@@ -3,8 +3,11 @@
 package tooltrace
 
 import (
+	"context"
 	"io"
 	"strings"
+
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/yanang007/gobuildd/internal/toolexec"
 	"github.com/yanang007/gobuildd/internal/tracectx"
@@ -14,7 +17,7 @@ import (
 // Hooks returns the toolexec hooks that spool a tool span for each tool run,
 // reading the trace environment from env (KEY=value pairs, as os.Environ).
 func Hooks(env []string) []toolexec.Hook {
-	return []toolexec.Hook{spanHook{env: env}}
+	return []toolexec.Hook{&spanHook{env: env}}
 }
 
 // SkipKey is the GOBUILDD_TRACE_SKIP key of a tool run: tool.<name> for
@@ -49,30 +52,44 @@ func WarnLog(env []string) io.Writer {
 	return tracing.WarnLog(cfg.SessionDirFor(cur.TraceID()))
 }
 
-// spanHook writes the span after the tool ends; the Result carries its
-// start and end, so Before keeps no state.
-type spanHook struct{ env []string }
+type spanHook struct {
+	env  []string
+	cfg  tracing.Config
+	span tracing.Span
+}
 
-func (spanHook) Before(toolexec.Event) error { return nil }
-
-// After records nothing for the -V=full probe, without a TRACEPARENT (a tool
-// span is never a root) or when GOBUILDD_TRACE_SKIP names the skip key.
-func (h spanHook) After(ev toolexec.Event, res toolexec.Result) error {
+// Before makes the tool span current for dispatch. A skipped tool keeps
+// its upstream parent, and a tool without a parent never starts a trace.
+func (h *spanHook) Before(ctx context.Context, ev toolexec.Event) (context.Context, error) {
 	if ev.VersionProbe {
-		return nil
+		return ctx, nil
 	}
-	parent, err := tracectx.FromEnviron(h.env)
-	if err != nil || !parent.IsValid() {
-		return err
+	parent := trace.SpanContextFromContext(ctx)
+	if !parent.IsValid() {
+		var err error
+		parent, err = tracectx.FromEnviron(h.env)
+		if err != nil || !parent.IsValid() {
+			return ctx, err
+		}
+		ctx = trace.ContextWithRemoteSpanContext(ctx, parent)
 	}
 	cfg, err := tracing.ConfigFromEnviron(h.env, WarnLog(h.env))
 	if err != nil {
-		return err
+		return ctx, err
 	}
 	if cfg.Skip(SkipKey(ev)) {
+		return ctx, nil
+	}
+	h.cfg = cfg
+	h.span = cfg.NewSpan(parent, SpanName(ev))
+	return trace.ContextWithSpanContext(ctx, tracing.Context(h.span, parent.TraceFlags())), nil
+}
+
+func (h *spanHook) After(ev toolexec.Event, res toolexec.Result) error {
+	s := h.span
+	if !s.SpanID.IsValid() {
 		return nil
 	}
-	s := cfg.NewSpan(parent, SpanName(ev))
 	s.Start, s.End = res.Start, res.End
 	attrs := []tracing.Attr{{Key: tracing.ToolAttr, Value: tracing.String(ev.Tool)}}
 	add := func(key, value string) {
@@ -85,10 +102,10 @@ func (h spanHook) After(ev toolexec.Event, res toolexec.Result) error {
 	add(tracing.OutputAttr, strings.Join(ev.Outputs, " "))
 	add(tracing.DispatchAttr, res.Dispatch)
 	attrs = append(attrs, tracing.Attr{Key: tracing.ToolExitCodeAttr, Value: tracing.Int(int64(res.ExitCode))})
-	if cfg.Rusage {
+	if h.cfg.Rusage {
 		attrs = append(attrs, tracing.UsageAttrs(res.Usage)...)
 	}
 	s.Attrs = tracing.MergeAttrs(s.Attrs, attrs...)
 	s.Status = tracing.ExitStatus(res.ExitCode, res.Err)
-	return cfg.Record(s)
+	return h.cfg.Record(s)
 }

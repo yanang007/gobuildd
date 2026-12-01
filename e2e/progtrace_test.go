@@ -49,7 +49,9 @@ func spoolSpans(t *testing.T, dir string) []exportedSpan {
 	}
 	var spans []exportedSpan
 	for _, e := range entries {
-		spans = append(spans, readExported(t, filepath.Join(dir, e.Name()))...)
+		if strings.HasSuffix(e.Name(), ".json") {
+			spans = append(spans, readExported(t, filepath.Join(dir, e.Name()))...)
+		}
 	}
 	return spans
 }

@@ -8,6 +8,8 @@ import (
 	"io"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/yanang007/gobuildd/executor/tool"
 	"github.com/yanang007/gobuildd/internal/envx"
 	"github.com/yanang007/gobuildd/protocol/toolexec"
@@ -18,8 +20,9 @@ type Event = toolexec.Event
 
 // Hook observes copies of the event and result. A wrapper process runs a
 // single invocation, so a hook may keep state between Before and After.
+// Before can attach an active span to the context used by the next step.
 type Hook interface {
-	Before(ev Event) error
+	Before(ctx context.Context, ev Event) (context.Context, error)
 	After(ev Event, res Result) error
 }
 
@@ -35,7 +38,15 @@ func Observe(hooks []Hook, warn io.Writer) tool.Interceptor {
 	return func(ctx context.Context, inv tool.Invocation, next tool.Next) tool.Result {
 		ev := toolexec.Parse(inv.Args, envx.Get(inv.Env, "TOOLEXEC_IMPORTPATH"))
 		for _, h := range hooks {
-			callHook(warn, "before", func() error { return h.Before(copyEvent(ev)) })
+			callHook(warn, "before", func() error {
+				child, err := h.Before(ctx, copyEvent(ev))
+				if child != nil {
+					if span := trace.SpanFromContext(child); span.SpanContext().IsValid() {
+						ctx = trace.ContextWithSpan(ctx, span)
+					}
+				}
+				return err
+			})
 		}
 		start := time.Now()
 		result := next(ctx, inv)
