@@ -19,6 +19,7 @@ import (
 
 	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/executor/remote"
+	"github.com/yanang007/gobuildd/executor/tool"
 	"github.com/yanang007/gobuildd/internal/envconf"
 	"github.com/yanang007/gobuildd/internal/envx"
 	"github.com/yanang007/gobuildd/internal/execrecord"
@@ -85,6 +86,33 @@ func New(cfg Config) *Dispatcher {
 	return &Dispatcher{cfg: cfg, exec: remote.New(cfg.URL, cfg.Token, hc)}
 }
 
+// Interceptor dispatches eligible invocations and runs the next step once
+// for local compiles and fallbacks. Decisions feed the go command's stats
+// spool. Diagnostics go only to warn, never to the tool's streams.
+func (d *Dispatcher) Interceptor(warn io.Writer, spoolPath string) tool.Interceptor {
+	if warn == nil {
+		warn = io.Discard
+	}
+	return func(ctx context.Context, inv tool.Invocation, next tool.Next) tool.Result {
+		out := d.Try(ctx, inv.Args, inv.Env, inv.Stdout, inv.Stderr)
+		decision := out.Decision()
+		if out.Err != nil {
+			fmt.Fprintf(warn, "gobuildd toolexec: dispatch %s: %v\n", decision, out.Err)
+		}
+		if decision != "local" {
+			if err := AppendRecord(spoolPath, decision); err != nil {
+				fmt.Fprintf(warn, "gobuildd toolexec: dispatch spool: %v\n", err)
+			}
+		}
+		if out.Handled {
+			return tool.Result{ExitCode: out.ExitCode, Dispatch: decision}
+		}
+		res := next(ctx, inv)
+		res.Dispatch = decision
+		return res
+	}
+}
+
 // Outcome is what a dispatch attempt did.
 type Outcome struct {
 	// Handled reports that the compile ran remotely (successfully or with a
@@ -115,7 +143,7 @@ func (o Outcome) Decision() string {
 
 // Try dispatches the tool invocation args when it is a selected compile.
 // stdout and stderr receive only the compile's own output.
-func (d *Dispatcher) Try(args, env []string, stdout, stderr io.Writer) Outcome {
+func (d *Dispatcher) Try(ctx context.Context, args, env []string, stdout, stderr io.Writer) Outcome {
 	ev := toolexec.Parse(args, envx.Get(env, "TOOLEXEC_IMPORTPATH"))
 	if ev.Tool != executor.ToolCompile || ev.VersionProbe {
 		return Outcome{Reason: "local"}
@@ -131,7 +159,7 @@ func (d *Dispatcher) Try(args, env []string, stdout, stderr io.Writer) Outcome {
 	if err != nil {
 		return Outcome{Reason: planReason(err), Err: err}
 	}
-	version, err := versionFull(args[0], env)
+	version, err := versionFull(ctx, args[0], env)
 	if err != nil {
 		return Outcome{Reason: "version_probe", Err: err}
 	}
@@ -146,7 +174,7 @@ func (d *Dispatcher) Try(args, env []string, stdout, stderr io.Writer) Outcome {
 	}
 	p.action.Timeout = d.cfg.Timeout
 
-	ctx, cancel := context.WithTimeout(context.Background(), d.cfg.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, d.cfg.Timeout)
 	defer cancel()
 	res, err := d.run(ctx, p)
 	if err != nil {
@@ -316,8 +344,8 @@ func (p *dispatchPlan) writeOutputs(outputs map[string][]byte) error {
 
 // versionFull runs `<compile> -V=full` locally; its output is the toolchain
 // match key and what go hashed into the action ID.
-func versionFull(compile string, env []string) (string, error) {
-	cmd := exec.Command(compile, "-V=full")
+func versionFull(ctx context.Context, compile string, env []string) (string, error) {
+	cmd := exec.CommandContext(ctx, compile, "-V=full")
 	cmd.Env = env
 	out, err := cmd.Output()
 	if err != nil {

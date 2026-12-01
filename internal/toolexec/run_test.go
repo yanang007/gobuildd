@@ -2,6 +2,7 @@ package toolexec_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -9,8 +10,31 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yanang007/gobuildd/executor/tool"
 	"github.com/yanang007/gobuildd/internal/toolexec"
 )
+
+func TestObserverSeesFinalFallbackResult(t *testing.T) {
+	h := &recordingHook{}
+	terminal := func(_ context.Context, inv tool.Invocation) tool.Result {
+		fmt.Fprint(inv.Stdout, "native")
+		return tool.Result{ExitCode: 23}
+	}
+	fallback := func(ctx context.Context, inv tool.Invocation, next tool.Next) tool.Result {
+		res := next(ctx, inv)
+		res.Dispatch = "fallback:network"
+		return res
+	}
+	var stdout bytes.Buffer
+	run := tool.Chain(terminal, toolexec.Observe([]toolexec.Hook{h}, nil), fallback)
+	res := run(t.Context(), tool.Invocation{Args: []string{"compile", "p.go"}, Stdout: &stdout})
+	if stdout.String() != "native" || res.ExitCode != 23 || len(h.results) != 1 {
+		t.Fatalf("output %q, result %+v, observations %+v", stdout.String(), res, h.results)
+	}
+	if got := h.results[0]; got.Dispatch != "fallback:network" || got.ExitCode != 23 {
+		t.Errorf("observed %+v", got)
+	}
+}
 
 // fakeToolEnv makes the test binary act as a tool: it echoes stdin to
 // stdout, writes its arguments to stderr, and exits with the code in
@@ -27,33 +51,34 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// toolRun is the outcome of running the fake tool through toolexec.Run.
+// toolRun is the outcome of running the fake tool through the execution chain.
 type toolRun struct {
 	code           int
 	stdout, stderr string
 }
 
-func runFakeTool(t *testing.T, args []string, exit int, opts toolexec.Options) toolRun {
+func runFakeTool(t *testing.T, args []string, exit int, interceptors ...tool.Interceptor) toolRun {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	opts.Stdin = strings.NewReader("from stdin")
-	opts.Stdout = &stdout
-	opts.Stderr = &stderr
-	opts.Env = append(os.Environ(), fakeToolEnv+"=1", "FAKE_TOOL_MARK=seen", "FAKE_TOOL_EXIT="+strconv.Itoa(exit))
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	code := toolexec.Run(append([]string{exe}, args...), opts)
-	return toolRun{code, stdout.String(), stderr.String()}
+	inv := tool.Invocation{
+		Args:  append([]string{exe}, args...),
+		Stdin: strings.NewReader("from stdin"), Stdout: &stdout, Stderr: &stderr,
+		Env: append(os.Environ(), fakeToolEnv+"=1", "FAKE_TOOL_MARK=seen", "FAKE_TOOL_EXIT="+strconv.Itoa(exit)),
+	}
+	res := tool.Chain(tool.Native, interceptors...)(t.Context(), inv)
+	return toolRun{res.ExitCode, stdout.String(), stderr.String()}
 }
 
 func TestRunPassesToolIOAndExitCodeThrough(t *testing.T) {
-	for _, trace := range []bool{false, true} {
-		got := runFakeTool(t, []string{"-o", "x.a", "a.go"}, 3, toolexec.Options{Trace: trace})
+	for _, interceptors := range [][]tool.Interceptor{nil, {toolexec.Observe(nil, nil)}} {
+		got := runFakeTool(t, []string{"-o", "x.a", "a.go"}, 3, interceptors...)
 		want := toolRun{3, "from stdin", `args=["-o" "x.a" "a.go"] env=seen`}
 		if got != want {
-			t.Errorf("trace=%v: got %+v, want %+v", trace, got, want)
+			t.Errorf("got %+v, want %+v", got, want)
 		}
 	}
 }
@@ -85,7 +110,7 @@ func (h *recordingHook) After(ev toolexec.Event, res toolexec.Result) error {
 
 func TestTracedRunCallsHooksAroundTheTool(t *testing.T) {
 	h1, h2 := &recordingHook{}, &recordingHook{}
-	got := runFakeTool(t, []string{"-o", "x.a", "a.go"}, 2, toolexec.Options{Trace: true, Hooks: []toolexec.Hook{h1, h2}})
+	got := runFakeTool(t, []string{"-o", "x.a", "a.go"}, 2, toolexec.Observe([]toolexec.Hook{h1, h2}, nil))
 	if got.code != 2 || !strings.Contains(got.stderr, `args=["-o" "x.a" "a.go"]`) {
 		t.Fatalf("tool run changed by hooks: %+v", got)
 	}
@@ -107,19 +132,11 @@ func TestTracedRunCallsHooksAroundTheTool(t *testing.T) {
 	}
 }
 
-func TestUntracedRunCallsNoHooks(t *testing.T) {
-	h := &recordingHook{}
-	runFakeTool(t, nil, 0, toolexec.Options{Hooks: []toolexec.Hook{h}})
-	if len(h.before)+len(h.after) != 0 {
-		t.Fatalf("hooks called without tracing: %+v", h)
-	}
-}
-
 func TestHookErrorsAndPanicsAreWarningsNotToolOutput(t *testing.T) {
 	failing := &recordingHook{fail: func(phase string) error { return fmt.Errorf("%s broke", phase) }}
 	panicking := &recordingHook{fail: func(phase string) error { panic(phase + " exploded") }}
 	var warn bytes.Buffer
-	got := runFakeTool(t, []string{"a.go"}, 0, toolexec.Options{Trace: true, Hooks: []toolexec.Hook{failing, panicking}, Warn: &warn})
+	got := runFakeTool(t, []string{"a.go"}, 0, toolexec.Observe([]toolexec.Hook{failing, panicking}, &warn))
 	// go caches a tool's stderr and replays it on every cache hit, so hook
 	// warnings must never reach it.
 	if want := (toolRun{0, "from stdin", `args=["a.go"] env=seen`}); got != want {
@@ -137,7 +154,7 @@ func TestHookErrorsAndPanicsAreWarningsNotToolOutput(t *testing.T) {
 
 func TestTracedRunReadsImportPathFromEnv(t *testing.T) {
 	h := &recordingHook{}
-	opts := toolexec.Options{Trace: true, Hooks: []toolexec.Hook{h}}
+	opts := toolexec.Observe([]toolexec.Hook{h}, nil)
 	t.Setenv("TOOLEXEC_IMPORTPATH", "example.com/p [example.com/p.test]")
 	runFakeTool(t, nil, 0, opts)
 	if got := h.before[0].ImportPath; got != "example.com/p [example.com/p.test]" {
@@ -148,8 +165,9 @@ func TestTracedRunReadsImportPathFromEnv(t *testing.T) {
 func TestMissingToolIsReportedOnStderr(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	h := &recordingHook{}
-	code := toolexec.Run([]string{"/does/not/exist/compile"}, toolexec.Options{Trace: true, Hooks: []toolexec.Hook{h},
-		Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr})
+	run := tool.Chain(tool.Native, toolexec.Observe([]toolexec.Hook{h}, nil))
+	res := run(t.Context(), tool.Invocation{Args: []string{"/does/not/exist/compile"}, Stdout: &stdout, Stderr: &stderr})
+	code := res.ExitCode
 	if code == 0 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "gobuildd toolexec") {
 		t.Fatalf("code %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
@@ -160,7 +178,7 @@ func TestMissingToolIsReportedOnStderr(t *testing.T) {
 
 func TestTracedRunReportsTheToolsResourceUsage(t *testing.T) {
 	h := &recordingHook{}
-	runFakeTool(t, nil, 0, toolexec.Options{Trace: true, Hooks: []toolexec.Hook{h}})
+	runFakeTool(t, nil, 0, toolexec.Observe([]toolexec.Hook{h}, nil))
 	u := h.results[0].Usage
 	if u.PeakMemory <= 0 || u.User < 0 || u.System < 0 {
 		t.Fatalf("usage %+v, want non-zero peak memory and non-negative CPU times", u)

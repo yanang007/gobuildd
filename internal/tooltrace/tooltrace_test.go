@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gobuildd/internal/rusage"
+	"github.com/yanang007/gobuildd/executor/tool"
 	"github.com/yanang007/gobuildd/internal/toolexec"
 	"github.com/yanang007/gobuildd/internal/tooltrace"
 	"github.com/yanang007/gobuildd/internal/tracing"
@@ -37,7 +37,7 @@ func spooled(t *testing.T, dir string) []tracing.Span {
 }
 
 // runHooks runs the hooks for env around one tool invocation that ended as
-// res and returns the errors they reported, as toolexec.Run would log them.
+// res and returns the errors they reported, as the observing interceptor would log them.
 func runHooks(t *testing.T, env []string, ev toolexec.Event, res toolexec.Result) string {
 	t.Helper()
 	var errs bytes.Buffer
@@ -112,8 +112,8 @@ func TestCompileSpanIsChildOfTraceparentWithActionID(t *testing.T) {
 func TestFailedToolSpanHasErrorStatus(t *testing.T) {
 	dir := t.TempDir()
 	env := []string{"TRACEPARENT=" + parent, "GOBUILDD_TRACE_SESSION_DIR=" + dir}
-	runHooks(t, env, compile, toolexec.Result{Start: time.Now(), End: time.Now(), ExitCode: 2})
-	runHooks(t, env, compile, toolexec.Result{Start: time.Now(), End: time.Now(), ExitCode: 1, Err: errors.New("exec: not found")})
+	runHooks(t, env, compile, toolexec.Result{Start: time.Now(), End: time.Now(), Result: tool.Result{ExitCode: 2}})
+	runHooks(t, env, compile, toolexec.Result{Start: time.Now(), End: time.Now(), Result: tool.Result{ExitCode: 1, Err: errors.New("exec: not found")}})
 	spans := spooled(t, dir)
 	if len(spans) != 2 {
 		t.Fatalf("got %d spans, want 2", len(spans))
@@ -198,7 +198,7 @@ func TestMalformedTraceparentWarnsAndWritesNothing(t *testing.T) {
 
 func TestResourceUsageAttributesOnlyWithTraceRusage(t *testing.T) {
 	res := toolexec.Result{Start: time.Now(), End: time.Now(),
-		Usage: rusage.Usage{User: 1500 * time.Millisecond, System: 250 * time.Millisecond, PeakMemory: 64 << 20}}
+		Result: tool.Result{Usage: tool.Usage{User: 1500 * time.Millisecond, System: 250 * time.Millisecond, PeakMemory: 64 << 20}}}
 	keys := []string{"gobuildd.cpu.user", "gobuildd.cpu.system", "gobuildd.memory.peak"}
 
 	dir := t.TempDir()

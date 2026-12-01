@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/cache/remote"
+	"github.com/yanang007/gobuildd/executor/tool"
 	"github.com/yanang007/gobuildd/internal/dispatch"
 	"github.com/yanang007/gobuildd/internal/toolexec"
 	"github.com/yanang007/gobuildd/internal/tooltrace"
@@ -32,30 +32,31 @@ func tracingOn() bool { return os.Getenv(traceEnv) != "" }
 
 // RunToolexec runs one tool for go's -toolexec with the process's stdio and
 // returns its exit code. args are the tool and its arguments, untouched.
-// Without GOBUILDD_TRACE it reads no other config and only runs the tool
-// (ADR 0006).
+// With tracing and dispatch off, go's invocation goes directly to Native.
 func RunToolexec(args []string) int {
-	opts := toolexec.Options{
-		Trace:  tracingOn(),
-		Stdin:  os.Stdin,
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
+	ctx := context.Background()
+	inv := tool.Invocation{Args: args, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
+	traceOn, dispatchOn := tracingOn(), os.Getenv(dispatch.PackagesEnv) != ""
+	if len(args) == 0 || !traceOn && !dispatchOn {
+		return tool.Native(ctx, inv).ExitCode
 	}
-	if opts.Trace {
-		env := os.Environ()
-		opts.Hooks = tooltrace.Hooks(env)
-		opts.Warn = tooltrace.WarnLog(env)
+
+	inv.Env = os.Environ()
+	warn := tooltrace.WarnLog(inv.Env)
+	var interceptors []tool.Interceptor
+	if traceOn {
+		interceptors = append(interceptors, toolexec.Observe(tooltrace.Hooks(inv.Env), warn))
 	}
-	// One Getenv keeps the exec path free when dispatch is off (ADR 0010).
-	if os.Getenv(dispatch.PackagesEnv) != "" {
-		if opts.Warn == nil {
-			// Dispatch problems go to the trace session's warnings.log, if
-			// there is a session, even when tracing is off.
-			opts.Warn = tooltrace.WarnLog(os.Environ())
+	if dispatchOn {
+		cfg, ok, err := dispatch.ConfigFromEnv(inv.Env)
+		if err != nil {
+			fmt.Fprintf(warn, "gobuildd toolexec: dispatch disabled: %v\n", err)
+		} else if ok {
+			interceptors = append(interceptors, dispatch.New(cfg).Interceptor(warn, dispatch.SpoolPath(os.Getppid())))
 		}
-		opts.Dispatch = dispatcher(opts.Warn)
 	}
-	return toolexec.Run(args, opts)
+	run := tool.Chain(tool.Native, interceptors...)
+	return run(ctx, inv).ExitCode
 }
 
 // RunProg reads Config from the environment and serves one go command's
@@ -115,38 +116,4 @@ func progTrace() (tracing.Config, trace.SpanContext) {
 		fmt.Fprintln(os.Stderr, "gobuildd trace: warning:", err)
 	}
 	return cfg, parent
-}
-
-// dispatcher returns the toolexec dispatch hook. It appends each decision
-// to the dispatch spool of the go command for `gobuildd prog`'s stats line.
-// Problems, including a bad dispatch setting, go to warn, never to the
-// tool's stderr.
-func dispatcher(warn io.Writer) func(args, env []string, stdout, stderr io.Writer) (bool, int, string) {
-	return func(args, env []string, stdout, stderr io.Writer) (bool, int, string) {
-		cfg, ok, err := dispatch.ConfigFromEnv(env)
-		if err != nil {
-			warnf(warn, "dispatch disabled: %v", err)
-			return false, 0, ""
-		}
-		if !ok {
-			return false, 0, ""
-		}
-		out := dispatch.New(cfg).Try(args, env, stdout, stderr)
-		decision := out.Decision()
-		if out.Err != nil {
-			warnf(warn, "dispatch %s: %v", decision, out.Err)
-		}
-		if decision != "local" {
-			if err := dispatch.AppendRecord(dispatch.SpoolPath(os.Getppid()), decision); err != nil {
-				warnf(warn, "dispatch spool: %v", err)
-			}
-		}
-		return out.Handled, out.ExitCode, decision
-	}
-}
-
-func warnf(w io.Writer, format string, args ...any) {
-	if w != nil {
-		fmt.Fprintf(w, "gobuildd toolexec: "+format+"\n", args...)
-	}
 }

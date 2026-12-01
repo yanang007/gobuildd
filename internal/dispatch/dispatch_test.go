@@ -3,11 +3,15 @@ package dispatch
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/executor/tool"
 )
 
 // fakeExec answers every Execute with res and has every blob.
@@ -16,10 +20,33 @@ type fakeExec struct{ res executor.Result }
 func (f fakeExec) Execute(context.Context, executor.Action) (executor.Result, error) {
 	return f.res, nil
 }
+
 func (fakeExec) Missing(context.Context, []executor.Digest) ([]executor.Digest, error) {
 	return nil, nil
 }
 func (fakeExec) Upload(context.Context, executor.Digest, io.Reader) error { return nil }
+
+func TestDispatchInterceptorPassesPermittedFallbackToNativeOnce(t *testing.T) {
+	args, _, _ := layout(t)
+	env := []string{PackagesEnv + "=.", "TOOLEXEC_IMPORTPATH=example.com/p", "GOBUILDD_EXEC_URL=http://executor.invalid"}
+	cfg, ok, err := ConfigFromEnv(env)
+	if !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	remote := executor.Result{Status: executor.StatusExecFailed, Fallback: true, Stderr: []byte("remote failure")}
+	d := &Dispatcher{cfg: cfg, exec: fakeExec{remote}}
+	terminal := func(_ context.Context, inv tool.Invocation) tool.Result {
+		fmt.Fprint(inv.Stderr, "native error")
+		return tool.Result{ExitCode: 23}
+	}
+	run := tool.Chain(terminal, d.Interceptor(io.Discard, filepath.Join(t.TempDir(), "spool")))
+	compile := filepath.Join(runtime.GOROOT(), "pkg", "tool", runtime.GOOS+"_"+runtime.GOARCH, "compile")
+	var stderr bytes.Buffer
+	res := run(t.Context(), tool.Invocation{Args: append([]string{compile}, args...), Env: env, Stdout: io.Discard, Stderr: &stderr})
+	if stderr.String() != "native error" || res.ExitCode != 23 || res.Dispatch != "fallback:exec_failed" {
+		t.Fatalf("stderr %q, result %+v", stderr.String(), res)
+	}
+}
 
 func TestRunObeysServerFallback(t *testing.T) {
 	args, _, _ := layout(t)
