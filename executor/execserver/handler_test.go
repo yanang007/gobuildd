@@ -11,11 +11,51 @@ import (
 	"strings"
 	"testing"
 
+	"go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
 	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/executor/execserver"
 	"github.com/yanang007/gobuildd/executor/remote"
 	"github.com/yanang007/gobuildd/internal/wire"
 )
+
+func TestInvalidExecuteRequestsRecordOnlyTheAttempt(t *testing.T) {
+	record := tracetest.NewSpanRecorder()
+	provider := trace.NewTracerProvider(trace.WithSpanProcessor(record), trace.WithSampler(trace.AlwaysSample()))
+	handler := execserver.NewHandler(nil, nil, "token", execserver.WithTracer(provider.Tracer("test")))
+	for i, tc := range []struct{ body, name string }{
+		{`{`, "remote compile"},
+		{`{"platform":{"gobuildd.tool":"asm","gobuildd.package":"example.com/pkg"}}`, "remote compile example.com/pkg"},
+		{`{"platform":{"gobuildd.tool":"compile","gobuildd.package":"example.com/pkg"},"inputs":[{"digest":"bad"}]}`, "remote compile example.com/pkg"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/exec/execute", strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer token")
+		req.Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		spans := record.Ended()
+		if resp.Code != http.StatusBadRequest || len(spans) != i+1 {
+			t.Fatalf("request %s: HTTP %d, %d ended spans", tc.body, resp.Code, len(spans))
+		}
+		s := spans[i]
+		if s.Name() != tc.name || s.Parent().SpanID().String() != "00f067aa0ba902b7" {
+			t.Errorf("name %q, parent %v", s.Name(), s.Parent())
+		}
+		var result string
+		for _, a := range s.Attributes() {
+			if a.Key == "gobuildd.exec.result" {
+				result = a.Value.AsString()
+			}
+			if strings.HasSuffix(string(a.Key), "_ns") {
+				t.Errorf("invalid request recorded phase %q", a.Key)
+			}
+		}
+		if result != "invalid_request" {
+			t.Errorf("request %s: result %q", tc.body, result)
+		}
+	}
+}
 
 func TestNoToolchainWarnsOncePerVersionWithNodeTag(t *testing.T) {
 	cas, err := executor.OpenCAS(t.TempDir())

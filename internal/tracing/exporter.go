@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yanang007/gobuildd/internal/envconf"
 )
 
 // DefaultHTTPTimeout is the OTLP export timeout when
@@ -37,17 +39,9 @@ type HTTPExporter struct {
 // always sent as JSON.
 func HTTPExporterFromEnv(getenv func(string) string) (*HTTPExporter, error) {
 	get := func(name string) string {
-		if v := getenv("OTEL_EXPORTER_OTLP_TRACES_" + name); v != "" {
-			return v
-		}
-		return getenv("OTEL_EXPORTER_OTLP_" + name)
+		return envconf.OTLPTraceSetting(getenv, name)
 	}
-	endpoint := getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
-	if endpoint == "" {
-		if base := getenv("OTEL_EXPORTER_OTLP_ENDPOINT"); base != "" {
-			endpoint = strings.TrimSuffix(base, "/") + "/v1/traces"
-		}
-	}
+	endpoint := get("ENDPOINT")
 	if endpoint == "" {
 		return nil, nil
 	}

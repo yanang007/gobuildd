@@ -345,6 +345,10 @@ gobuildd-server
 
 `GET /exec/status` 返回容量、正在使用的资源、队列长度和动作目录数。
 
+**执行器追踪。** 在 `gobuildd-server` 的环境中设置 `OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318`，即可向 `/v1/traces` 导出。也可以用 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` 指定完整的追踪 URL，后者优先。默认不导出，设置 `OTEL_SDK_DISABLED=true` 可禁用导出。服务端在后台分批发送 OTLP/HTTP protobuf（`http/protobuf`），`OTEL_SERVICE_NAME` 默认为 `gobuildd-server`。客户端使用 OTLP/HTTP JSON 单独导出工具 span。
+
+对于每个携带有效且已采样的 W3C 父上下文的 Execute 请求，服务端可在该父 span 下记录一个 `remote compile <package>` span。展开客户端工具 span 即可看到各次尝试，包括返回 `missing_inputs` 的请求及其重试。`gobuildd.exec.result` 记录 `ok` 或执行状态。`gobuildd.exec.queue_ns`、`gobuildd.exec.stage_ns` 和 `gobuildd.exec.run_ns` 分别记录已开始的排队、输入准备和编译阶段的耗时，单位为纳秒。`no_toolchain` 在这些阶段开始前就已返回。
+
 ### 容器中的工具链
 
 镜像中没有 Go。用下面两种方式之一为它提供工具链，并把 `GOBUILDD_EXEC_GOROOTS` 设为它们的 GOROOT。执行器只需要每个工具链的 `pkg/tool` 目录。

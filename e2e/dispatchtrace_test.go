@@ -17,6 +17,11 @@ import (
 
 func tracedCompile(t *testing.T, address string, env ...string) []exportedSpan {
 	t.Helper()
+	return spoolSpans(t, runTracedCompile(t, address, env...))
+}
+
+func runTracedCompile(t *testing.T, address string, env ...string) string {
+	t.Helper()
 	dir, session := t.TempDir(), t.TempDir()
 	src := filepath.Join(dir, "p.go")
 	if err := os.WriteFile(src, []byte("package p\n"), 0o666); err != nil {
@@ -39,7 +44,7 @@ func tracedCompile(t *testing.T, address string, env ...string) []exportedSpan {
 	if info, err := os.Stat(filepath.Join(dir, "p.a")); err != nil || info.Size() == 0 {
 		t.Fatalf("missing compile output: %v", err)
 	}
-	return spoolSpans(t, session)
+	return session
 }
 
 func TestDispatchPropagatesUpstreamWhenToolSpanIsAbsent(t *testing.T) {
@@ -71,27 +76,15 @@ func TestDispatchPropagatesUpstreamWhenToolSpanIsAbsent(t *testing.T) {
 }
 
 func TestDispatchRequestsPropagateTheRecordedToolSpan(t *testing.T) {
-	upstream, err := url.Parse(startExecutor(t, freshGOCACHE(t)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	proxy := httputil.NewSingleHostReverseProxy(upstream)
 	type request struct{ route, parent, state string }
 	received := make(chan request, 16)
-	var firstMissing atomic.Bool
-	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	receiver := retryExecutor(t, startExecutor(t, freshGOCACHE(t)), func(r *http.Request) {
 		route := r.Method + " " + r.URL.Path
 		if strings.HasPrefix(r.URL.Path, "/exec/blob/") {
 			route = r.Method + " /exec/blob"
 		}
 		received <- request{route, r.Header.Get("traceparent"), r.Header.Get("tracestate")}
-		// Simulate eviction between the first missing-input query and Execute.
-		if route == "POST /exec/missing" && !firstMissing.Swap(true) {
-			fmt.Fprint(w, `{"missing":[]}`)
-			return
-		}
-		proxy.ServeHTTP(w, r)
-	}))
+	})
 	defer receiver.Close()
 	const upstreamParent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"
 	spans := tracedCompile(t, receiver.URL, "TRACEPARENT="+upstreamParent)
@@ -116,4 +109,25 @@ func TestDispatchRequestsPropagateTheRecordedToolSpan(t *testing.T) {
 	if got := strings.Join(routes, ","); got != wantRoutes {
 		t.Errorf("routes %q, want %q", got, wantRoutes)
 	}
+}
+
+// retryExecutor simulates eviction between the first missing-input query and Execute.
+func retryExecutor(t *testing.T, address string, observe func(*http.Request)) *httptest.Server {
+	t.Helper()
+	upstream, err := url.Parse(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(upstream)
+	var firstMissing atomic.Bool
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if observe != nil {
+			observe(r)
+		}
+		if r.URL.Path == "/exec/missing" && !firstMissing.Swap(true) {
+			fmt.Fprint(w, `{"missing":[]}`)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
 }

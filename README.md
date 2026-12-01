@@ -345,6 +345,10 @@ Inputs are looked up in the host GOCACHE first, by the sha256 that names its out
 
 `GET /exec/status` reports the capacity, the resources in use, the queue length and the number of action directories.
 
+**Executor tracing.** In the `gobuildd-server` environment, set `OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318` to export to `/v1/traces`, or set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to the full traces URL. The traces URL takes precedence. Export is off by default and `OTEL_SDK_DISABLED=true` disables it. The server sends OTLP/HTTP protobuf (`http/protobuf`) in background batches. `OTEL_SERVICE_NAME` defaults to `gobuildd-server`. The client exports its tool spans separately as OTLP/HTTP JSON.
+
+For each Execute request with a valid, sampled W3C parent, the server can record a `remote compile <package>` span under that parent. In a traced dispatch, expand the client tool span to see each attempt, including a `missing_inputs` response and its retry. `gobuildd.exec.result` holds `ok` or the execution status. `gobuildd.exec.queue_ns`, `gobuildd.exec.stage_ns` and `gobuildd.exec.run_ns` give the durations in nanoseconds for the phases that started. A `no_toolchain` attempt ends before any of these phases.
+
 ### Toolchains in a container
 
 The image has no Go. Give it toolchains in one of two ways, and set `GOBUILDD_EXEC_GOROOTS` to their GOROOTs. The executor needs only each toolchain's `pkg/tool` directory.

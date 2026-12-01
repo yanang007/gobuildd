@@ -80,6 +80,19 @@ func TestRunnerReportsMissingInputs(t *testing.T) {
 	}
 }
 
+func TestRunnerTimesStagingWhenActionDirectoryCannotBeCreated(t *testing.T) {
+	runner, _, _ := newRunner(t)
+	if err := os.Remove(runner.Root()); err != nil {
+		t.Fatal(err)
+	}
+	res, tm, err := runner.RunTimed(t.Context(), executor.Action{
+		Toolchain: versionFull(t), Command: []string{"-o", "out.a", "p.go"}, Outputs: []string{"out.a"},
+	})
+	if err != nil || res.Status != executor.StatusInternalError || !tm.Staged || tm.Ran {
+		t.Errorf("failed staging: result %+v, timing %+v, err %v", res, tm, err)
+	}
+}
+
 func TestRunnerCompilesAndTrimpathSubstitution(t *testing.T) {
 	runner, _, cas := newRunner(t)
 

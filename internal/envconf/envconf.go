@@ -6,6 +6,7 @@ package envconf
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
@@ -43,6 +44,21 @@ type BatchLimits struct {
 // Config documents what skipping means for it.
 type SkipKindsEnv struct {
 	SkipKinds KindSet `env:"GOBUILDD_SKIP_KINDS" envDefault:"index"`
+}
+
+// OTLPTraceSetting resolves an exporter setting for traces. A signal-specific
+// endpoint is a complete URL, while a generic endpoint is a base URL.
+func OTLPTraceSetting(getenv func(string) string, name string) string {
+	if v := getenv("OTEL_EXPORTER_OTLP_TRACES_" + name); v != "" {
+		return v
+	}
+	v := getenv("OTEL_EXPORTER_OTLP_" + name)
+	if name == "ENDPOINT" && v != "" {
+		if endpoint, err := url.JoinPath(v, "v1/traces"); err == nil {
+			return endpoint
+		}
+	}
+	return v
 }
 
 // Parse fills cfg from the environment. An unset or empty variable keeps

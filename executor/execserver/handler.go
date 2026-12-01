@@ -10,7 +10,11 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/wire"
 )
 
@@ -25,6 +29,7 @@ type Handler struct {
 	log    *log.Logger
 	warned sync.Map // -V=full -> struct{}: no_toolchain already logged
 	obs    Observer
+	tracer trace.Tracer
 }
 
 // ActionEvent describes one finished execute request, for metrics.
@@ -46,6 +51,11 @@ type Observer interface {
 
 // WithObserver sends the handler's events to o.
 func WithObserver(o Observer) HandlerOption { return func(h *Handler) { h.obs = o } }
+
+// WithTracer records remote Execute attempts with the server's tracer.
+func WithTracer(tracer trace.Tracer) HandlerOption {
+	return func(h *Handler) { h.tracer = tracer }
+}
 
 // HandlerOption configures NewHandler.
 type HandlerOption func(*Handler)
@@ -69,7 +79,9 @@ func NewHandler(runner *Runner, blobs *Blobs, token string, opts ...HandlerOptio
 	return h
 }
 
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.mux.ServeHTTP(w, r) }
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.mux.ServeHTTP(w, tracectx.ExtractHTTP(r))
+}
 
 func (h *Handler) missing(w http.ResponseWriter, r *http.Request) {
 	var req executor.MissingRequest
@@ -124,9 +136,22 @@ func (h *Handler) getBlob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) execute(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var span trace.Span
+	result := "invalid_request"
+	if parent := trace.SpanContextFromContext(ctx); h.tracer != nil && parent.IsValid() && parent.IsRemote() && parent.IsSampled() {
+		ctx, span = h.tracer.Start(ctx, "remote compile", trace.WithSpanKind(trace.SpanKindServer))
+		defer func() {
+			span.SetAttributes(attribute.String("gobuildd.exec.result", result))
+			span.End()
+		}()
+	}
 	var req executor.ExecuteRequest
 	if !decodeJSON(w, r, &req) {
 		return
+	}
+	if pkg := req.Platform[executor.PropPackage]; span != nil && pkg != "" {
+		span.SetName("remote compile " + pkg)
 	}
 	// The server runs only tools it has registered; in v1 that is compile.
 	if tool := req.Platform[executor.PropTool]; tool != executor.ToolCompile {
@@ -150,26 +175,9 @@ func (h *Handler) execute(w http.ResponseWriter, r *http.Request) {
 		action.Inputs = append(action.Inputs, executor.File{Path: f.Path, Digest: dg, Size: f.Size})
 	}
 
-	res, tm, err := h.runner.RunTimed(r.Context(), action)
+	res, tm, err := h.runner.RunTimed(ctx, action)
 	if err != nil {
 		res = executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}
-	}
-	if h.obs != nil {
-		result := res.Status
-		if result == "" {
-			result = "ok"
-		}
-		h.obs.Action(r, ActionEvent{
-			Tool:      req.Platform[executor.PropTool],
-			GoVersion: executor.GoVersion(req.Toolchain),
-			GOOS:      req.Platform[executor.PropGOOS],
-			GOARCH:    req.Platform[executor.PropGOARCH],
-			Result:    result,
-			Timing:    tm,
-		})
-		for source, n := range tm.Inputs {
-			h.obs.InputBytes(r, source, n)
-		}
 	}
 	if res.Status == executor.StatusNoToolchain {
 		// One line per version: every compile of a build would repeat it.
@@ -197,6 +205,34 @@ func (h *Handler) execute(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		resp.Outputs = append(resp.Outputs, executor.WireFile{Path: rel, Digest: executor.EncodeDigest(dg), Size: int64(len(data))})
+	}
+	result = resp.Status
+	if result == "" {
+		result = "ok"
+	}
+	if span != nil && span.IsRecording() {
+		if tm.Queued {
+			span.SetAttributes(attribute.Int64("gobuildd.exec.queue_ns", tm.Queue.Nanoseconds()))
+		}
+		if tm.Staged {
+			span.SetAttributes(attribute.Int64("gobuildd.exec.stage_ns", tm.Stage.Nanoseconds()))
+		}
+		if tm.Ran {
+			span.SetAttributes(attribute.Int64("gobuildd.exec.run_ns", tm.Run.Nanoseconds()))
+		}
+	}
+	if h.obs != nil {
+		h.obs.Action(r, ActionEvent{
+			Tool:      req.Platform[executor.PropTool],
+			GoVersion: executor.GoVersion(req.Toolchain),
+			GOOS:      req.Platform[executor.PropGOOS],
+			GOARCH:    req.Platform[executor.PropGOARCH],
+			Result:    result,
+			Timing:    tm,
+		})
+		for source, n := range tm.Inputs {
+			h.obs.InputBytes(r, source, n)
+		}
 	}
 	writeJSON(w, resp)
 }

@@ -151,34 +151,14 @@ func (r *Runner) run(ctx context.Context, action executor.Action, tm *Timing) (e
 		defer release()
 	}
 	stageStart := time.Now()
-
-	dir, err := os.MkdirTemp(r.opts.Root, "action-*")
-	if err != nil {
-		return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}, nil
-	}
-	defer os.RemoveAll(dir)
-	// compile makes relative sources absolute with its working directory,
-	// which the OS reports with symlinks resolved (macOS: /var is
-	// /private/var). The -trimpath prefix must name the same path, or the
-	// rewrite does not apply and the output names the action directory.
-	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = real
-	}
-
-	if tm.Inputs, err = r.stageInputs(dir, action.Inputs); err != nil {
-		return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}, nil
-	}
-	for _, rel := range action.Outputs {
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, filepath.FromSlash(rel))), 0o777); err != nil {
-			return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}, nil
-		}
-	}
-
-	args, err := stageCommand(action.Command, dir)
-	if err != nil {
-		return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}, nil
-	}
+	dir, args, err := r.stage(action, tm)
 	tm.Stage, tm.Staged = time.Since(stageStart), true
+	if dir != "" {
+		defer os.RemoveAll(dir)
+	}
+	if err != nil {
+		return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}, nil
+	}
 	cmd := exec.CommandContext(ctx, compilePath, args...)
 	cmd.WaitDelay = 5 * time.Second // a dropped client kills compile; do not hang on its pipes
 	cmd.Dir = dir
@@ -234,6 +214,34 @@ func (r *Runner) StageCommand(action executor.Action, root string) ([]string, er
 		return nil, fmt.Errorf("no toolchain for %q", firstLine(action.Toolchain))
 	}
 	return stageCommand(action.Command, root)
+}
+
+// stage returns the action directory as soon as it exists, even on failure,
+// so the caller can clean it up after timing the staging work.
+func (r *Runner) stage(action executor.Action, tm *Timing) (string, []string, error) {
+	dir, err := os.MkdirTemp(r.opts.Root, "action-*")
+	if err != nil {
+		return "", nil, err
+	}
+	// compile makes relative sources absolute with its working directory,
+	// which the OS reports with symlinks resolved (macOS: /var is
+	// /private/var). The -trimpath prefix must name the same path, or the
+	// rewrite does not apply and the output names the action directory.
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+
+	if tm.Inputs, err = r.stageInputs(dir, action.Inputs); err != nil {
+		return dir, nil, err
+	}
+	for _, rel := range action.Outputs {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, filepath.FromSlash(rel))), 0o777); err != nil {
+			return dir, nil, err
+		}
+	}
+
+	args, err := stageCommand(action.Command, dir)
+	return dir, args, err
 }
 
 // stageInputs copies each input into dir at its relative path. A copy, not

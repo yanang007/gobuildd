@@ -26,8 +26,16 @@ func readExported(t *testing.T, file string) []exportedSpan {
 		t.Fatal(err)
 	}
 	defer f.Close()
+	spans, err := decodeExported(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return spans
+}
+
+func decodeExported(r io.Reader) ([]exportedSpan, error) {
 	var out []exportedSpan
-	dec := json.NewDecoder(f)
+	dec := json.NewDecoder(r)
 	for {
 		var req struct {
 			ResourceSpans []struct {
@@ -49,9 +57,9 @@ func readExported(t *testing.T, file string) []exportedSpan {
 			} `json:"resourceSpans"`
 		}
 		if err := dec.Decode(&req); errors.Is(err, io.EOF) {
-			return out
+			return out, nil
 		} else if err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
 		for _, rs := range req.ResourceSpans {
 			for _, ss := range rs.ScopeSpans {
