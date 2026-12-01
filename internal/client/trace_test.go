@@ -341,6 +341,53 @@ func TestSkippedPutSpansAreNotLinked(t *testing.T) {
 	}
 }
 
+func TestTracedUploadDrainsAfterSessionContextIsCanceled(t *testing.T) {
+	remote, err := disk.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, _ := traced(t, client.Options{Chain: newChain(t, remote), Upload: bundler.Options{MaxDelay: time.Hour}})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := startWithContext(t, ctx, opts)
+	s.put("!<arch>\nobject")
+	s.read()
+	cancel() // the upload is still queued until close
+	if stats := s.close(); stats["upload_ok"] != "1" {
+		t.Errorf("queued upload should drain after cancel: %v", stats)
+	}
+}
+
+func TestStuckUploadSpoolsItsPropagatedSpanAtDrainTimeout(t *testing.T) {
+	remote := &blockingRemote{release: make(chan struct{}), started: make(chan context.Context, 1)}
+	release := sync.OnceFunc(func() { close(remote.release); remote.active.Wait() })
+	opts, dir := traced(t, client.Options{
+		Chain: newChain(t, remote), Upload: bundler.Options{MaxItems: 1}, DrainTimeout: 100 * time.Millisecond,
+	})
+	t.Cleanup(release)
+	s := start(t, opts)
+	s.put("!<arch>\nobject")
+	s.read()
+	sc := trace.SpanContextFromContext(<-remote.started)
+	if stats := s.close(); stats["upload_fail"] != "1" {
+		t.Fatalf("drain stats %v", stats)
+	}
+	spans := spooled(t, dir)
+	puts, uploads := named(spans, "cache put"), named(spans, "cache upload")
+	if len(puts) != 1 || len(uploads) != 1 {
+		t.Fatalf("want one put and one timed-out upload, got %v", spans)
+	}
+	u := uploads[0]
+	if u.TraceID != sc.TraceID() || u.SpanID != sc.SpanID() || len(u.Links) != 1 || u.Links[0].SpanID != puts[0].SpanID ||
+		u.Status.Code != tracing.StatusError || attr(u, "gobuildd.failed") != "1" || len(u.Events) != 1 {
+		t.Errorf("timeout span %+v for propagated context %v, put %s", u, sc, puts[0].SpanID)
+	}
+	release()
+	if n := len(named(spooled(t, dir), "cache upload")); n != 1 {
+		t.Errorf("spooled %d uploads after the backend returned", n)
+	}
+}
+
 func TestUploadSpanPerBatchLinksPutSpans(t *testing.T) {
 	refuse := gocache.SetOf(gocache.Index)
 	opts, dir := traced(t, client.Options{Chain: newChain(t, &kindRemote{refuse: refuse}), Upload: bundler.Options{MaxDelay: time.Hour}})

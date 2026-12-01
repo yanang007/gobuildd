@@ -28,7 +28,7 @@ import (
 // closed. It ignores ctx, like a backend stuck in a syscall would.
 type blockingRemote struct {
 	release chan struct{}
-	started chan struct{} // receives once per put that began
+	started chan context.Context // receives the context of each put that began
 	active  sync.WaitGroup
 }
 
@@ -36,11 +36,11 @@ func (b *blockingRemote) Get(_ context.Context, ids [][]byte) ([]backend.GetResu
 	return misses(ids), nil
 }
 
-func (b *blockingRemote) Put(_ context.Context, items []backend.PutItem) ([]error, error) {
+func (b *blockingRemote) Put(ctx context.Context, items []backend.PutItem) ([]error, error) {
 	b.active.Add(1)
 	defer b.active.Done()
 	readAll(items)
-	b.started <- struct{}{}
+	b.started <- ctx
 	<-b.release
 	return make([]error, len(items)), nil
 }
@@ -110,11 +110,16 @@ type response struct {
 
 func start(t *testing.T, opts client.Options) *session {
 	t.Helper()
+	return startWithContext(t, context.Background(), opts)
+}
+
+func startWithContext(t *testing.T, ctx context.Context, opts client.Options) *session {
+	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	s := &session{t: t, in: inW, out: json.NewDecoder(bufio.NewReader(outR)), stderr: &syncBuffer{}, done: make(chan error, 1)}
 	go func() {
-		err := client.Run(context.Background(), inR, outW, s.stderr, opts)
+		err := client.Run(ctx, inR, outW, s.stderr, opts)
 		outW.Close()
 		s.done <- err
 	}()
@@ -215,7 +220,7 @@ func chainIn(t *testing.T, dir string, remote backend.Backend) *chain.Chain {
 }
 
 func TestPutRespondsBeforeUploadFinishes(t *testing.T) {
-	remote := &blockingRemote{release: make(chan struct{}), started: make(chan struct{}, 1)}
+	remote := &blockingRemote{release: make(chan struct{}), started: make(chan context.Context, 1)}
 	s := start(t, client.Options{Chain: newChain(t, remote)})
 
 	id := s.put("object")
@@ -232,7 +237,7 @@ func TestPutRespondsBeforeUploadFinishes(t *testing.T) {
 }
 
 func TestDrainTimeoutDropsPendingUploads(t *testing.T) {
-	remote := &blockingRemote{release: make(chan struct{}), started: make(chan struct{}, 2)}
+	remote := &blockingRemote{release: make(chan struct{}), started: make(chan context.Context, 2)}
 	// Dropped uploads keep their local file open until the backend returns,
 	// which Windows refuses to delete; unblock them before removing the dir.
 	dir, err := os.MkdirTemp("", "gobuildd-prog-test")

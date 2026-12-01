@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -50,21 +51,26 @@ const (
 type tracer struct {
 	cfg     tracing.Config
 	session tracing.Span
-	ctx     trace.SpanContext // the session span, parent of every other
+	ctx     trace.SpanContext // session span, or incoming parent when the session is skipped
 
 	mu      sync.Mutex
 	spans   []tracing.Span
-	flushed bool // spans have been written; later ones are dropped
+	uploads map[trace.SpanID]uploadBatchSpan // started batches still awaiting their backend
+	flushed bool                             // spans have been written; later ones are dropped
 }
 
-// newTracer returns a tracer whose session span is a child of parent and
-// starts now, or nil when parent is invalid (no TRACEPARENT).
+// newTracer starts the session under parent unless its skip key is set.
+// An invalid parent disables recording.
 func newTracer(cfg tracing.Config, parent trace.SpanContext) *tracer {
 	if !parent.IsValid() {
 		return nil
 	}
-	sess := cfg.NewSpan(parent, spanSession.name)
-	return &tracer{cfg: cfg, session: sess, ctx: tracing.Context(sess, parent.TraceFlags())}
+	t := &tracer{cfg: cfg, ctx: parent, uploads: make(map[trace.SpanID]uploadBatchSpan)}
+	if !cfg.Skip(spanSession.skipKey) {
+		t.session = cfg.NewSpan(parent, spanSession.name)
+		t.ctx = tracing.Context(t.session, parent.TraceFlags())
+	}
+	return t
 }
 
 // addEvent appends an event to the session span. A nil tracer is a no-op.
@@ -110,13 +116,19 @@ func (t *tracer) newPutSpanID() trace.SpanID {
 	return tracing.NewSpanID()
 }
 
-// record adds a finished child span of kind k unless its skip key is
-// skipped.
-func (t *tracer) record(k spanKind, start time.Time, actionID []byte, status tracing.Status, attrs ...tracing.Attr) {
-	t.recordID(k, trace.SpanID{}, start, actionID, status, attrs...)
+// startGet reserves a span ID only if both possible outcomes are recorded.
+func (t *tracer) startGet(ctx context.Context) (context.Context, trace.SpanID) {
+	if t == nil {
+		return ctx, trace.SpanID{}
+	}
+	if t.cfg.Skip(spanGetHit.skipKey) || t.cfg.Skip(spanGetMiss.skipKey) {
+		return trace.ContextWithSpanContext(ctx, t.ctx), trace.SpanID{}
+	}
+	id := tracing.NewSpanID()
+	return trace.ContextWithSpanContext(ctx, t.ctx.WithSpanID(id).WithRemote(false)), id
 }
 
-// recordID is record with span ID id, or a new one when id is invalid.
+// recordID adds a finished child span unless its skip key is set.
 func (t *tracer) recordID(k spanKind, id trace.SpanID, start time.Time, actionID []byte, status tracing.Status, attrs ...tracing.Attr) {
 	if t == nil || t.cfg.Skip(k.skipKey) {
 		return
@@ -145,31 +157,59 @@ func actionIDAttr(actionID []byte) tracing.Attr {
 	return tracing.Attr{Key: tracing.ActionIDAttr, Value: tracing.String(tracing.ActionIDString(id))}
 }
 
-// recordUpload adds the span of one upload batch that started at start.
-// It sent sent, whose items ended with errs: nil when uploaded, a
-// *backend.RejectedError when skipped (the backend refused the kind), else
-// failed. Items of dropped were not sent because their kind was refused
-// while they were queued; they count as skipped. The span links to the put
-// span of every item and has an event per failed item.
-func (t *tracer) recordUpload(start time.Time, sent []queued, errs []error, dropped []queued) {
-	if t == nil || t.cfg.Skip(spanUpload.skipKey) {
-		return
+type uploadBatchSpan struct {
+	span    tracing.Span
+	sent    []queued
+	dropped int
+}
+
+// Register the batch before propagating its ID. Flush can then finish it
+// even when a backend ignores cancellation and outlives the session.
+func (t *tracer) startUpload(ctx context.Context, sent, dropped []queued) (context.Context, trace.SpanID) {
+	if t == nil {
+		return ctx, trace.SpanID{}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.flushed || t.cfg.Skip(spanUpload.skipKey) {
+		return trace.ContextWithSpanContext(ctx, t.ctx), trace.SpanID{}
 	}
 	s := t.cfg.NewSpan(t.ctx, spanUpload.name)
-	s.Start, s.End = start, time.Now()
-	skipped := int64(len(dropped))
-	for _, q := range dropped {
-		if q.putSpan.IsValid() {
-			s.Links = append(s.Links, tracing.Link{TraceID: s.TraceID, SpanID: q.putSpan})
+	for _, batch := range [][]queued{sent, dropped} {
+		for _, q := range batch {
+			if q.putSpan.IsValid() {
+				s.Links = append(s.Links, tracing.Link{TraceID: s.TraceID, SpanID: q.putSpan})
+			}
 		}
 	}
+	t.uploads[s.SpanID] = uploadBatchSpan{span: s, sent: sent, dropped: len(dropped)}
+	return trace.ContextWithSpanContext(ctx, tracing.Context(s, t.ctx.TraceFlags())), s.SpanID
+}
+
+func (t *tracer) finishUpload(id trace.SpanID, errs []error, drainErr error) {
+	if !id.IsValid() {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if b, ok := t.uploads[id]; ok {
+		t.spans = append(t.spans, b.end(errs, drainErr))
+		delete(t.uploads, id)
+	}
+}
+
+func (b uploadBatchSpan) end(errs []error, drainErr error) tracing.Span {
+	s := b.span
+	s.End = time.Now()
+	skipped := int64(b.dropped)
 	var uploaded, failed int64
-	for i, q := range sent {
-		if q.putSpan.IsValid() {
-			s.Links = append(s.Links, tracing.Link{TraceID: s.TraceID, SpanID: q.putSpan})
+	for i, q := range b.sent {
+		err := drainErr
+		if err == nil {
+			err = errs[i]
 		}
 		var rej *backend.RejectedError
-		switch err := errs[i]; {
+		switch {
 		case err == nil:
 			uploaded++
 		case errors.As(err, &rej):
@@ -186,11 +226,11 @@ func (t *tracer) recordUpload(start time.Time, sent []queued, errs []error, drop
 		}
 	}
 	s.Attrs = tracing.MergeAttrs(s.Attrs,
-		tracing.Attr{Key: batchSizeAttr, Value: tracing.Int(int64(len(sent) + len(dropped)))},
+		tracing.Attr{Key: batchSizeAttr, Value: tracing.Int(int64(len(b.sent) + b.dropped))},
 		tracing.Attr{Key: uploadedAttr, Value: tracing.Int(uploaded)},
 		tracing.Attr{Key: skippedAttr, Value: tracing.Int(skipped)},
 		tracing.Attr{Key: failedAttr, Value: tracing.Int(failed)})
-	t.add(s)
+	return s
 }
 
 func kindAttr(k gocache.Kind) tracing.Attr {
@@ -215,6 +255,10 @@ func (t *tracer) flush(errOut io.Writer) {
 	t.flushed = true
 	spans := t.spans
 	t.spans = nil
+	for _, batch := range t.uploads {
+		spans = append(spans, batch.end(nil, context.DeadlineExceeded))
+	}
+	t.uploads = nil
 	t.mu.Unlock()
 	sess := t.session
 	sess.End = time.Now()

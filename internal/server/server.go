@@ -15,6 +15,7 @@ import (
 
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/cache/disk"
+	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/wire"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
@@ -37,7 +38,9 @@ func New(c *chain.Chain, opts ...Option) http.Handler {
 	// deliberately left unauthenticated.
 	mux.Handle(wire.RouteGet, wire.RequireToken(s.token, http.HandlerFunc(s.get)))
 	mux.Handle(wire.RoutePut, wire.RequireToken(s.token, http.HandlerFunc(s.put)))
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, tracectx.ExtractHTTP(r))
+	})
 }
 
 // Option configures New.

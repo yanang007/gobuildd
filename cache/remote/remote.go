@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	backend "github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/wire"
 )
 
@@ -39,7 +40,7 @@ func (r *Remote) Get(ctx context.Context, actionIDs [][]byte) ([]backend.GetResu
 	if err != nil {
 		return nil, err
 	}
-	resp, err := r.client.Do(req)
+	resp, err := tracectx.Do(r.client, req)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +53,7 @@ func (r *Remote) Put(ctx context.Context, items []backend.PutItem) ([]error, err
 	if err != nil {
 		return nil, err
 	}
-	resp, err := r.client.Do(req)
+	resp, err := tracectx.Do(r.client, req)
 	if err != nil {
 		return nil, err
 	}

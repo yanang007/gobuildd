@@ -87,10 +87,15 @@ func RunProg() error {
 		// go is the parent of prog and of every toolexec it runs.
 		opts.DispatchSpool = dispatch.SpoolPath(os.Getppid())
 	}
+	ctx := context.Background()
 	if tracingOn() {
 		opts.Trace, opts.TraceParent = progTrace()
+	} else if cfg.URL != "" {
+		if parent, _ := tracectx.FromEnv(); parent.IsValid() {
+			ctx = trace.ContextWithRemoteSpanContext(ctx, parent)
+		}
 	}
-	return Run(context.Background(), os.Stdin, os.Stdout, os.Stderr, opts)
+	return Run(ctx, os.Stdin, os.Stdout, os.Stderr, opts)
 }
 
 // progTrace reads the tracing environment for prog spans. Tracing fails
