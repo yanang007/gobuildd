@@ -286,7 +286,7 @@ export GOBUILDD_EXEC_URL=http://exec.intranet:8080   # 默认取 GOBUILDD_URL
 
 | 变量                         | 默认值           | 含义 |
 | ---------------------------- | ---------------- | ---- |
-| `GOBUILDD_DISPATCH_PACKAGES` | 空（关闭）       | 逗号分隔的 RE2 规则，与每次编译的导入路径匹配，语法与 `GOBUILDD_SKIP_COMMANDS` 相同：`!` 前缀表示反向规则，第一条匹配的规则生效，`none` 表示关闭。导入路径是去掉 ` [p.test]` 后缀的 `TOOLEXEC_IMPORTPATH`，因此 `^example\.com/big$` 匹配包本身及其内部测试编译，`^example\.com/big(_test)?$` 还匹配外部测试包，`example\.com/big\.test` 是测试主程序。为空时 toolexec 保持零开销的 exec 路径。 |
+| `GOBUILDD_DISPATCH_PACKAGES` | 空（关闭）       | 逗号分隔的 RE2 规则，与每次编译的导入路径匹配，语法与 `GOBUILDD_SKIP_COMMANDS` 相同：`!` 前缀表示反向规则，第一条匹配的规则生效，`none` 表示关闭。导入路径是去掉 ` [p.test]` 后缀的 `TOOLEXEC_IMPORTPATH`，因此 `^example\.com/big$` 匹配包本身及其内部测试编译，`^example\.com/big(_test)?$` 还匹配外部测试包，`example\.com/big\.test` 是测试主程序。为空时 toolexec 保持零开销的 exec 路径。规则无效时，`gobuildd prog` 在启动时报错并指出该变量。 |
 | `GOBUILDD_EXEC_URL`          | `GOBUILDD_URL`   | 执行器的基础 URL。`GOBUILDD_TOKEN` 和 `GOBUILDD_NODE_TAG` 与缓存一样随请求发送。 |
 | `GOBUILDD_DISPATCH_TIMEOUT`  | `10m`            | 一次编译排队加运行的总时长。客户端把它发给服务端，服务端在其 90% 时回答 `queue_timeout`，于是客户端改为本地编译，而不是一直等待。 |
 | `GOBUILDD_EXEC_DEBUG_RECORD` | 未设置           | 执行器调试输出的目录。每个在远端运行过的动作都会连同全部输入 blob 和结果记录在这里，足以在一台空服务端上重放。记录出错时写入 trace 会话的 `warnings.log`。 |
@@ -340,7 +340,7 @@ gobuildd-server
 | `GOBUILDD_EXEC_GOROOTS` | 空 | 逗号分隔的 GOROOT glob，用于查找工具链，例如 `/opt/go/*`。 |
 | `GOBUILDD_EXEC_DEFAULT_GOROOTS` | `1` | 同时查找默认位置：mise 安装目录、`~/sdk/go*`、`GOMODCACHE` 中的 `GOTOOLCHAIN` 模块（`golang.org/toolchain@v0.0.1-go*`）和 `/usr/local/go`。设为 `0` 关闭。 |
 | `GOBUILDD_EXEC_RESOURCES` | `cpu=<CPU 数>` | 容量：`name=n,…`。 |
-| `GOBUILDD_EXEC_DEMAND` | 空 | 把导入路径映射到需求的规则，`regex=>name=n,…;regex=>…`。模式使用共享的规则语法，第一条匹配的规则生效。模式中的 `,` 或 `;` 写作 `\x2c` 或 `\x3b`。 |
+| `GOBUILDD_EXEC_DEMAND` | 空 | 把导入路径映射到需求的规则，`regex=>name=n,…;regex=>…`。模式使用共享的规则语法，第一条匹配的规则生效；`none` 表示没有规则。模式中的 `,` 或 `;` 写作 `\x2c` 或 `\x3b`。 |
 | `GOBUILDD_EXEC_DEFAULT_DEMAND` | 每个维度一个单位 | 没有规则匹配的包的需求。每个需求只能使用容量中已有的维度。 |
 
 `GET /exec/status` 返回容量、正在使用的资源、队列长度和动作目录数。

@@ -286,7 +286,7 @@ export GOBUILDD_EXEC_URL=http://exec.intranet:8080   # defaults to GOBUILDD_URL
 
 | Variable                     | Default          | Meaning |
 | ---------------------------- | ---------------- | ------- |
-| `GOBUILDD_DISPATCH_PACKAGES` | empty (off)      | Comma-separated RE2 rules matched against each compile's import path, with the same syntax as `GOBUILDD_SKIP_COMMANDS`: a `!` prefix makes a rule negative, the first match wins, `none` disables. The import path is `TOOLEXEC_IMPORTPATH` with its ` [p.test]` suffix removed, so `^example\.com/big$` matches the package and its internal test compile, `^example\.com/big(_test)?$` also matches the external test package, and `example\.com/big\.test` is the test main. Empty keeps toolexec's zero-cost exec path. |
+| `GOBUILDD_DISPATCH_PACKAGES` | empty (off)      | Comma-separated RE2 rules matched against each compile's import path, with the same syntax as `GOBUILDD_SKIP_COMMANDS`: a `!` prefix makes a rule negative, the first match wins, `none` disables. The import path is `TOOLEXEC_IMPORTPATH` with its ` [p.test]` suffix removed, so `^example\.com/big$` matches the package and its internal test compile, `^example\.com/big(_test)?$` also matches the external test package, and `example\.com/big\.test` is the test main. Empty keeps toolexec's zero-cost exec path. An invalid rule fails `gobuildd prog` at startup, naming the variable. |
 | `GOBUILDD_EXEC_URL`          | `GOBUILDD_URL`   | The executor's base URL. `GOBUILDD_TOKEN` and `GOBUILDD_NODE_TAG` are sent as for the cache. |
 | `GOBUILDD_DISPATCH_TIMEOUT`  | `10m`            | Total time for queueing and running one compile. The client sends it to the server, which answers `queue_timeout` at 90% of it, so the client compiles locally instead of waiting. |
 | `GOBUILDD_EXEC_DEBUG_RECORD` | unset            | A directory for exec debug output. Every action that ran remotely is recorded there with all its input blobs and its result, which is enough to replay it against an empty server. Recording problems go to the trace session's `warnings.log`. |
@@ -340,7 +340,7 @@ Inputs are looked up in the host GOCACHE first, by the sha256 that names its out
 | `GOBUILDD_EXEC_GOROOTS` | empty | Comma-separated GOROOT globs searched for toolchains, for example `/opt/go/*`. |
 | `GOBUILDD_EXEC_DEFAULT_GOROOTS` | `1` | Also search the default places: mise installs, `~/sdk/go*`, `GOTOOLCHAIN` modules in `GOMODCACHE` (`golang.org/toolchain@v0.0.1-go*`) and `/usr/local/go`. `0` turns this off. |
 | `GOBUILDD_EXEC_RESOURCES` | `cpu=<number of CPUs>` | Capacity: `name=n,…`. |
-| `GOBUILDD_EXEC_DEMAND` | empty | Rules mapping import paths to demand, `regex=>name=n,…;regex=>…`. The patterns use the shared rule syntax and the first match wins. Write a `,` or `;` in a pattern as `\x2c` or `\x3b`. |
+| `GOBUILDD_EXEC_DEMAND` | empty | Rules mapping import paths to demand, `regex=>name=n,…;regex=>…`. The patterns use the shared rule syntax and the first match wins; `none` means no rules. Write a `,` or `;` in a pattern as `\x2c` or `\x3b`. |
 | `GOBUILDD_EXEC_DEFAULT_DEMAND` | one unit of every dimension | Demand of a package no rule matches. Every demand must name only dimensions of the capacity. |
 
 `GET /exec/status` reports the capacity, the resources in use, the queue length and the number of action directories.

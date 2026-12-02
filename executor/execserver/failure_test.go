@@ -43,7 +43,7 @@ func newFakeRig(t *testing.T, compile, mode string) fakeRig {
 }
 
 // newFakeRigDemand is newFakeRig with demand rules.
-func newFakeRigDemand(t *testing.T, compile, mode, rules string) fakeRig {
+func newFakeRigDemand(t *testing.T, compile, mode, spec string) fakeRig {
 	t.Helper()
 	tools := execserver.NewToolchains()
 	if err := tools.Add(fakeVersion, compile); err != nil {
@@ -59,10 +59,7 @@ func newFakeRigDemand(t *testing.T, compile, mode, rules string) fakeRig {
 		t.Fatal(err)
 	}
 	adm := execserver.NewAdmission(execserver.Resources{"cpu": 2})
-	demand, err := execserver.ParseDemand(rules, execserver.Resources{"cpu": 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	demand := execserver.NewDemand(demandRules(t, spec), execserver.Resources{"cpu": 1})
 	runner := execserver.NewRunner(execserver.NewBlobs(nil, cas), tools, execserver.RunnerOptions{
 		Root: t.TempDir(), Env: []string{"FAKECOMPILE=" + mode}, Admission: adm, Demand: demand,
 	})

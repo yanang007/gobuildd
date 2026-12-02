@@ -5,6 +5,7 @@ import (
 
 	"github.com/yanang007/gobuildd/internal/bundler"
 	"github.com/yanang007/gobuildd/internal/envconf"
+	"github.com/yanang007/gobuildd/internal/rules"
 	"github.com/yanang007/gobuildd/internal/wire"
 )
 
@@ -25,8 +26,8 @@ type Config struct {
 	envconf.SkipKindsEnv
 	// SkipCommands lists regex rules that, when matched against the parent
 	// process command line, cause the session to bypass the remote backend.
-	// "none" disables. See skipcmd.go for the rule format.
-	SkipCommands skipRules `env:"GOBUILDD_SKIP_COMMANDS" envDefault:"!^go list .*-(export|compiled)(=true)?( |$),^go list( |$)"`
+	// "none" disables. The rule language is package rules.
+	SkipCommands rules.Rules[struct{}] `env:"GOBUILDD_SKIP_COMMANDS" envDefault:"!^go list .*-(export|compiled)(=true)?( |$),^go list( |$)"`
 	envconf.BatchLimits
 	SmallMax      envconf.Count    `env:"GOBUILDD_UPLOAD_SMALL_MAX"`
 	BatchDelay    envconf.Duration `env:"GOBUILDD_UPLOAD_BATCH_DELAY"`
