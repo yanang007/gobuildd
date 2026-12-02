@@ -49,7 +49,13 @@ type SkipKindsEnv struct {
 // the field's envDefault or preset value. A value that fails to parse is an
 // error naming the variable.
 func Parse(cfg any) error {
-	err := env.Parse(cfg)
+	return ParseMap(cfg, nil)
+}
+
+// ParseMap is Parse reading from values instead of the process environment.
+// A nil map reads the process environment.
+func ParseMap(cfg any, values map[string]string) error {
+	err := env.ParseWithOptions(cfg, env.Options{Environment: values})
 	var agg env.AggregateError
 	if !errors.As(err, &agg) {
 		return err

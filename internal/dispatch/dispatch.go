@@ -36,7 +36,9 @@ const DefaultTimeout = 10 * time.Minute
 
 // Config is the client's dispatch environment.
 type Config struct {
-	Packages rules.Rules
+	// Packages is GOBUILDD_DISPATCH_PACKAGES, decoded once by the env parser
+	// in ConfigFromEnv.
+	Packages rules.Rules[struct{}]
 	URL      string // GOBUILDD_EXEC_URL, defaulting to GOBUILDD_URL
 	Token    string
 	NodeTag  string
@@ -49,14 +51,18 @@ type Config struct {
 // ConfigFromEnv reads Config from env. It returns ok=false when
 // GOBUILDD_DISPATCH_PACKAGES is empty.
 func ConfigFromEnv(env []string) (cfg Config, ok bool, err error) {
-	v := envx.Get(env, PackagesEnv)
-	if strings.TrimSpace(v) == "" {
+	if strings.TrimSpace(envx.Get(env, PackagesEnv)) == "" {
 		return Config{}, false, nil
 	}
-	cfg.Packages, err = rules.Parse(v)
-	if err != nil {
-		return Config{}, false, fmt.Errorf("%s: %w", PackagesEnv, err)
+	// Only the package rules are decoded by the env parser for now; the
+	// other fields move to it with the dispatch config unification (#144).
+	var decoded struct {
+		Packages rules.Rules[struct{}] `env:"GOBUILDD_DISPATCH_PACKAGES"`
 	}
+	if err := envconf.ParseMap(&decoded, envx.Map(env)); err != nil {
+		return Config{}, false, err
+	}
+	cfg.Packages = decoded.Packages
 	if len(cfg.Packages) == 0 {
 		return Config{}, false, nil
 	}
@@ -214,8 +220,8 @@ func planReason(err error) string {
 }
 
 func (d *Dispatcher) selected(importPath string) bool {
-	i, ok := d.cfg.Packages.Match(importPath)
-	return ok && !d.cfg.Packages[i].Neg
+	_, ok := d.cfg.Packages.Select(importPath)
+	return ok
 }
 
 // run uploads the missing inputs and executes, uploading once more and

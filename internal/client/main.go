@@ -65,6 +65,10 @@ func RunProg() error {
 	if err != nil {
 		return err
 	}
+	spool, err := progDispatchSpool(os.Environ())
+	if err != nil {
+		return err
+	}
 	cache, err := disk.New(cfg.Dir)
 	if err != nil {
 		return err
@@ -82,15 +86,28 @@ func RunProg() error {
 		DrainTimeout:  time.Duration(cfg.DrainTimeout),
 		Upload:        cfg.upload(),
 		UploadTimeout: time.Duration(cfg.UploadTimeout),
-	}
-	if os.Getenv(dispatch.PackagesEnv) != "" {
-		// go is the parent of prog and of every toolexec it runs.
-		opts.DispatchSpool = dispatch.SpoolPath(os.Getppid())
+		DispatchSpool: spool,
 	}
 	if tracingOn() {
 		opts.Trace, opts.TraceParent = progTrace()
 	}
 	return Run(context.Background(), os.Stdin, os.Stdout, os.Stderr, opts)
+}
+
+// progDispatchSpool returns the go command's dispatch spool path, or "" when
+// dispatch is off. Prog starts once per build, so it validates the dispatch
+// rules here: a bad GOBUILDD_DISPATCH_PACKAGES fails the build at startup,
+// naming the variable. The per-tool hook still fails open.
+func progDispatchSpool(env []string) (string, error) {
+	_, ok, err := dispatch.ConfigFromEnv(env)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", nil
+	}
+	// go is the parent of prog and of every toolexec it runs.
+	return dispatch.SpoolPath(os.Getppid()), nil
 }
 
 // progTrace reads the tracing environment for prog spans. Tracing fails

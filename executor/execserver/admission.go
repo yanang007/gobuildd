@@ -45,6 +45,17 @@ func ParseResources(s string) (Resources, error) {
 	return r, nil
 }
 
+// UnmarshalText parses text as ParseResources does, so Resources can be the
+// value of a demand rule.
+func (r *Resources) UnmarshalText(text []byte) error {
+	p, err := ParseResources(string(text))
+	if err != nil {
+		return err
+	}
+	*r = p
+	return nil
+}
+
 // String formats r as "name=n,…" in name order.
 func (r Resources) String() string {
 	names := slices.Sorted(maps.Keys(r))
@@ -178,42 +189,15 @@ func (a *Admission) startLocked() {
 // GOBUILDD_SKIP_COMMANDS, ADR 0009); a "!" rule or no match gives the
 // default.
 type Demand struct {
-	rules  rules.Rules
-	values []Resources
-	def    Resources
+	rules rules.Rules[Resources]
+	def   Resources
 }
 
-// ParseDemand parses "regex=>name=n,…;regex=>…". Each entry is split at its
-// last "=>". A pattern cannot hold ";" or ",": write \x3b or \x2c.
-func ParseDemand(s string, def Resources) (*Demand, error) {
-	d := &Demand{def: def}
-	var patterns []string
-	for entry := range strings.SplitSeq(s, ";") {
-		entry = strings.TrimSpace(entry)
-		if entry == "" {
-			continue
-		}
-		j := strings.LastIndex(entry, "=>")
-		if j < 0 {
-			return nil, fmt.Errorf("demand rule %q: want regex=>name=n,…", entry)
-		}
-		pat := strings.TrimSpace(entry[:j])
-		if strings.Contains(pat, ",") {
-			return nil, fmt.Errorf("demand rule %q: write a comma in the pattern as \\x2c", entry)
-		}
-		r, err := ParseResources(entry[j+len("=>"):])
-		if err != nil {
-			return nil, fmt.Errorf("demand rule %q: %w", entry, err)
-		}
-		patterns = append(patterns, pat)
-		d.values = append(d.values, r)
-	}
-	parsed, err := rules.Parse(strings.Join(patterns, ","))
-	if err != nil {
-		return nil, err
-	}
-	d.rules = parsed
-	return d, nil
+// NewDemand returns the demand given by rs, a decoded
+// "regex=>name=n,…;regex=>…" list (GOBUILDD_EXEC_DEMAND), with def for a
+// package no positive rule matches.
+func NewDemand(rs rules.Rules[Resources], def Resources) *Demand {
+	return &Demand{rules: rs, def: def}
 }
 
 // For returns the demand of the compile of importPath.
@@ -221,8 +205,8 @@ func (d *Demand) For(importPath string) Resources {
 	if d == nil {
 		return nil
 	}
-	if i, ok := d.rules.Match(importPath); ok && !d.rules[i].Neg {
-		return d.values[i]
+	if r, ok := d.rules.Select(importPath); ok {
+		return r.Value
 	}
 	return d.def
 }
@@ -231,16 +215,20 @@ func (d *Demand) For(importPath string) Resources {
 // Demand above a capacity is allowed here; such a package is rejected per
 // action, with fallback.
 func (d *Demand) Check(capacity Resources) error {
-	all := append([]Resources{d.def}, d.values...)
-	for i, r := range all {
+	check := func(where string, r Resources) error {
 		for k := range r {
 			if _, ok := capacity[k]; !ok {
-				where := "the default demand"
-				if i > 0 {
-					where = "demand rule " + d.rules[i-1].Raw
-				}
 				return fmt.Errorf("%s names %q, which is not in the capacity %s", where, k, capacity)
 			}
+		}
+		return nil
+	}
+	if err := check("the default demand", d.def); err != nil {
+		return err
+	}
+	for _, r := range d.rules {
+		if err := check("demand rule "+r.Raw, r.Value); err != nil {
+			return err
 		}
 	}
 	return nil
