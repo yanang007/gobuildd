@@ -140,10 +140,7 @@ func execAdmission(cfg Config) (*execserver.Admission, *execserver.Demand, error
 	} else if def, err = execserver.ParseResources(cfg.ExecDefaultDemand); err != nil {
 		return nil, nil, fmt.Errorf("GOBUILDD_EXEC_DEFAULT_DEMAND: %w", err)
 	}
-	demand, err := execserver.ParseDemand(cfg.ExecDemand, def)
-	if err != nil {
-		return nil, nil, fmt.Errorf("GOBUILDD_EXEC_DEMAND: %w", err)
-	}
+	demand := execserver.NewDemand(cfg.ExecDemand, def)
 	if err := demand.Check(capacity); err != nil {
 		return nil, nil, err
 	}

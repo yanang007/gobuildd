@@ -5,7 +5,9 @@ import (
 	"os"
 	"time"
 
+	"github.com/yanang007/gobuildd/executor/execserver"
 	"github.com/yanang007/gobuildd/internal/envconf"
+	"github.com/yanang007/gobuildd/internal/rules"
 )
 
 // Config is the environment of `gobuildd-server`.
@@ -38,7 +40,7 @@ type Config struct {
 	// empty means cpu=<number of CPUs>.
 	ExecResources string `env:"GOBUILDD_EXEC_RESOURCES"`
 	// ExecDemand maps import paths to demand: regex=>name=n,…;regex=>….
-	ExecDemand string `env:"GOBUILDD_EXEC_DEMAND"`
+	ExecDemand rules.Rules[execserver.Resources] `env:"GOBUILDD_EXEC_DEMAND"`
 	// ExecDefaultDemand is the demand of a package no rule matches; empty
 	// means one unit of every dimension.
 	ExecDefaultDemand string `env:"GOBUILDD_EXEC_DEFAULT_DEMAND"`

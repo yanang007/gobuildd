@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Go API (unstable):** `protocol/toolexec` runs tools through an interceptor chain: `Invocation`, `Handler`, `Interceptor`, `Chain`, the pass-through terminal `Exec` (ctx cancellation, a bounded wait delay, and shell exit codes: the child's code, 128+N on signal N, 127 not found, 126 not executable, 1 other start failure), `ProcessHook` and `Run`, the main of a `-toolexec` program. The package imports only the standard library, which a test enforces. `examples/noop-toolexec` is the smallest `-toolexec` program built on it. `gobuildd toolexec` behaves as before. See `docs/adr/0011-toolexec-interceptor-chain.md`.
 
+### Changed
+
+- An invalid `GOBUILDD_DISPATCH_PACKAGES` now fails `gobuildd prog` at startup with an error naming the variable and the bad rule. Before, it was only a warning in the trace session's `warnings.log`, and every compile ran locally. The per-tool toolexec hook still fails open.
+- `GOBUILDD_EXEC_DEMAND` accepts `none` for no rules, like the other rule variables. One parser now decodes `GOBUILDD_SKIP_COMMANDS`, `GOBUILDD_DISPATCH_PACKAGES` and `GOBUILDD_EXEC_DEMAND`, and an invalid value names the variable and the failing rule.
+
 ## [0.9.0] - 2026-12-02
 
 ### Added

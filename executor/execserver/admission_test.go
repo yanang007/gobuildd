@@ -3,10 +3,12 @@ package execserver_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/yanang007/gobuildd/executor/execserver"
+	"github.com/yanang007/gobuildd/internal/rules"
 )
 
 func admission(t *testing.T, capacity string) *execserver.Admission {
@@ -25,6 +27,26 @@ func res(t *testing.T, s string) execserver.Resources {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// demandRules decodes s as GOBUILDD_EXEC_DEMAND rules.
+func demandRules(t *testing.T, s string) rules.Rules[execserver.Resources] {
+	t.Helper()
+	var rs rules.Rules[execserver.Resources]
+	if err := rs.UnmarshalText([]byte(s)); err != nil {
+		t.Fatal(err)
+	}
+	return rs
+}
+
+func TestDemandCheckNamesTheRule(t *testing.T) {
+	d := execserver.NewDemand(demandRules(t, `^a$=>cpu=1;^b$=>gpu=1`), res(t, "cpu=1"))
+	if err := d.Check(res(t, "cpu=4")); err == nil || !strings.Contains(err.Error(), "demand rule ^b$") {
+		t.Errorf("Check err = %v, want one naming demand rule ^b$", err)
+	}
+	if err := execserver.NewDemand(nil, res(t, "mem=1")).Check(res(t, "cpu=4")); err == nil || !strings.Contains(err.Error(), "default demand") {
+		t.Errorf("Check err = %v, want one naming the default demand", err)
+	}
 }
 
 // acquireAsync starts an Acquire and reports its result on the returned
@@ -172,11 +194,9 @@ func TestParseResources(t *testing.T) {
 }
 
 func TestDemandRulesFirstMatchWinsWithDefault(t *testing.T) {
-	d, err := execserver.ParseDemand(`^example\.com/big$=>cpu=8,mem=32;^example\.com/=>cpu=2`, res(t, "cpu=1,mem=1"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := execserver.NewDemand(demandRules(t, `!^example\.com/local$=>cpu=99;^example\.com/big$=>cpu=8,mem=32;^example\.com/=>cpu=2`), res(t, "cpu=1,mem=1"))
 	for pkg, want := range map[string]string{
+		"example.com/local": "cpu=1,mem=1",
 		"example.com/big":   "cpu=8,mem=32",
 		"example.com/small": "cpu=2",
 		"other.org/x":       "cpu=1,mem=1",
