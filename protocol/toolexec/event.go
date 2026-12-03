@@ -1,9 +1,3 @@
-// Package toolexec parses the arguments go passes to a -toolexec program
-// (see `go help build`) into an Event: the tool, its import path, the files
-// it writes and its action ID. It does not run tools.
-//
-// The API is unstable: it may change in any release, and the package may
-// move to its own module.
 package toolexec
 
 import (
