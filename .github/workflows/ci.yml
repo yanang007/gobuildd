@@ -69,3 +69,16 @@ jobs:
         env:
           GOBUILDD_REPLAY_DIR: ${{ runner.temp }}/replay
           GOBUILDD_REPLAY_WANT_OS: linux,windows,darwin
+
+  # Data race check. -race needs cgo, so it runs on Linux only, where the
+  # runner has a C compiler.
+  race:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: go test -count=1 -race -timeout=30m ./...
+        env:
+          CGO_ENABLED: "1"
