@@ -133,8 +133,8 @@ func progTrace() (tracing.Config, trace.SpanContext) {
 // to the dispatch spool of the go command for `gobuildd prog`'s stats line.
 // Problems, including a bad dispatch setting, go to warn, never to the
 // tool's stderr.
-func dispatcher(warn io.Writer) func(args, env []string, stdout, stderr io.Writer) (bool, int, string) {
-	return func(args, env []string, stdout, stderr io.Writer) (bool, int, string) {
+func dispatcher(warn io.Writer) func(ev *toolexec.Event, env []string, stdout, stderr io.Writer) (bool, int, string) {
+	return func(ev *toolexec.Event, env []string, stdout, stderr io.Writer) (bool, int, string) {
 		cfg, ok, err := dispatch.ConfigFromEnv(env)
 		if err != nil {
 			warnf(warn, "dispatch disabled: %v", err)
@@ -143,7 +143,7 @@ func dispatcher(warn io.Writer) func(args, env []string, stdout, stderr io.Write
 		if !ok {
 			return false, 0, ""
 		}
-		out := dispatch.New(cfg).Try(args, env, stdout, stderr)
+		out := dispatch.New(cfg).Try(ev, env, stdout, stderr)
 		decision := out.Decision()
 		if out.Err != nil {
 			warnf(warn, "dispatch %s: %v", decision, out.Err)

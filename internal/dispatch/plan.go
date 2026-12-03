@@ -30,31 +30,11 @@ const (
 	dirOut   = "out"
 )
 
-// inputFlags are the compile flags whose value is a file compile reads as
-// is, with no paths inside.
-var inputFlags = map[string]bool{"-symabis": true, "-pgoprofile": true, "-coveragecfg": true}
-
-// valueFlags are the compile flags whose values carry no path and pass
-// through unchanged. Any other flag with a value makes a compile
-// non-dispatchable in v1, so a path the client cannot map never reaches the
-// executor.
-var valueFlags = map[string]bool{
-	"-p": true, "-lang": true, "-buildid": true, "-goversion": true, "-c": true,
-	"-d": true, "-spectre": true, "-gendwarfinl": true, "-importmap": true,
-	"-installsuffix": true,
-	// optional-value booleans passed as -name=value
-	"-complete": true, "-nolocalimports": true, "-pack": true, "-std": true,
-	"-dwarf": true, "-race": true, "-msan": true, "-asan": true, "-shared": true,
-	"-dynlink": true, "-linkshared": true, "-e": true, "-l": true, "-N": true,
-	"-S": true, "-w": true, "-W": true, "-wb": true, "-smallframes": true,
-	"-clobberdead": true, "-clobberdeadreg": true, "-dwarflocationlists": true,
-	"-dwarfbasentries": true, "-errorurl": true, "-h": true, "-m": true,
-	"-t": true, "-v": true,
-}
-
 // Reasons plan reports a compile as not dispatchable, besides those of
 // toolexec.ParseCompile.
 var (
+	errNotCompile      = errors.New("not a compile")
+	errNoTrimpath      = errors.New("missing -trimpath")
 	errOutsideTrimpath = errors.New("source outside -trimpath")
 	errUnsupportedFlag = errors.New("unsupported flag")
 )
@@ -77,20 +57,28 @@ type dispatchPlan struct {
 
 type sourceMap struct{ remote, local string }
 
-// plan maps a compile invocation's arguments onto the input root. It fails
-// with a reason the caller records as the fallback reason when the compile
-// cannot be dispatched.
-func plan(args []string) (*dispatchPlan, error) {
-	c, err := toolexec.ParseCompile(args)
+// plan maps a compile invocation onto the input root, using the compile
+// view cached on ev. It fails with a reason the caller records as the
+// fallback reason when the compile cannot be dispatched.
+func plan(ev *toolexec.Event) (*dispatchPlan, error) {
+	c, err := ev.Compile()
 	if err != nil {
 		return nil, err
 	}
+	if c == nil {
+		return nil, errNotCompile
+	}
+	// Without -trimpath the output embeds absolute paths (ADR 0010).
+	if len(c.Trimpath) == 0 {
+		return nil, errNoTrimpath
+	}
+	args := ev.Args
 	p := &dispatchPlan{blobs: map[string]blob{}, outputs: map[string]string{}}
 
 	remoteRules := make([]toolexec.TrimpathRule, len(c.Trimpath))
 	for i, r := range c.Trimpath {
 		remoteRules[i] = toolexec.TrimpathRule{
-			Prefix:      "${INPUT_ROOT}/" + dirSrc + "/" + strconv.Itoa(i) + trailingSep(r.Prefix),
+			Prefix:      executor.InputRootPlaceholder + "/" + dirSrc + "/" + strconv.Itoa(i) + trailingSep(r.Prefix),
 			Replacement: r.Replacement,
 		}
 	}
@@ -149,13 +137,20 @@ func plan(args []string) (*dispatchPlan, error) {
 		case "-embedcfg":
 			return "embedcfg", p.addEmbedcfg(v, remoteOf, addFile)
 		}
-		if inputFlags[flag] {
-			remote := remoteOf(v)
-			return remote, addFile(remote, v)
+		if kind, known := toolexec.CompileFlagKind(flag); known {
+			switch kind {
+			case toolexec.FlagInput:
+				// a file compile reads as is, with no paths inside
+				remote := remoteOf(v)
+				return remote, addFile(remote, v)
+			case toolexec.FlagValue, toolexec.FlagOptional:
+				// no path inside: passes through unchanged
+				return v, nil
+			}
 		}
-		if valueFlags[flag] {
-			return v, nil
-		}
+		// Anything else (a FlagPath flag, whose files the input root does not
+		// map, or a bool flag given a value) falls back, so a path the
+		// client cannot map never reaches the executor.
 		return "", fmt.Errorf("%w %s", errUnsupportedFlag, flag)
 	})
 	if err != nil {
@@ -251,19 +246,11 @@ func (p *dispatchPlan) mapOutput(b []byte) []byte {
 // underRule returns the input-root path of local under the first -trimpath
 // rule whose prefix contains it, the way compile applies rewrites.
 func underRule(local string, rules []toolexec.TrimpathRule) (string, bool) {
-	for i, r := range rules {
-		rest, ok := r.CutPathPrefix(local)
-		if !ok {
-			continue
-		}
-		// compile treats a backslash as a separator on every OS (objabi.hasPathPrefix).
-		rest = strings.TrimLeft(strings.ReplaceAll(rest, `\`, "/"), "/")
-		if rest == "" || strings.HasPrefix(rest, "../") {
-			return "", false
-		}
-		return path.Join(dirSrc, strconv.Itoa(i), rest), true
+	i, rest, ok := toolexec.MatchTrimpath(rules, local)
+	if !ok {
+		return "", false
 	}
-	return "", false
+	return path.Join(dirSrc, strconv.Itoa(i), rest), true
 }
 
 // trailingSep keeps a trailing separator of a local prefix on its remote

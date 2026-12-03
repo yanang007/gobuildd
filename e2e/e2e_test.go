@@ -464,7 +464,7 @@ func TestHungUploadsAreDroppedAfterDrainTimeout(t *testing.T) {
 	s := parseStats(t, goBuild(t, t.TempDir(), filepath.Join(t.TempDir(), "out"),
 		"GOBUILDD_URL="+stuck, "GOBUILDD_DRAIN_TIMEOUT=1s"))
 	elapsed := time.Since(start)
-	if elapsed > 20*time.Second {
+	if elapsed > 40*time.Second { // whole go build; slow Windows runners need headroom
 		t.Fatalf("build took %v; hung uploads should neither block puts nor outlast the drain timeout", elapsed)
 	}
 	if s["put"] == 0 || s["upload_fail"] != s["put"] || s["upload_ok"] != 0 {

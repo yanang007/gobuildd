@@ -32,7 +32,7 @@ func TestRunObeysServerFallback(t *testing.T) {
 		{executor.Result{Status: executor.StatusNoToolchain, Fallback: true}, true},
 		{executor.Result{Status: executor.StatusCompileError, ExitCode: 2, Stderr: []byte("src/0/a.go:1: bad\n")}, false},
 	} {
-		p, err := plan(args)
+		p, err := planArgs(args)
 		if err != nil {
 			t.Fatal(err)
 		}

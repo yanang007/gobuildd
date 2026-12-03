@@ -14,14 +14,7 @@ import (
 	"time"
 
 	"github.com/yanang007/gobuildd/executor"
-	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
-
-// InputRootPlaceholder is the literal the client writes in an absolute
-// -trimpath prefix; only the server fills it in, and only inside -trimpath
-// (ADR 0010). It is never expanded anywhere else, so a source file or flag
-// value cannot smuggle in a server path.
-const InputRootPlaceholder = "${INPUT_ROOT}"
 
 // Runner runs one compile action in its own directory under Root.
 type Runner struct {
@@ -110,7 +103,7 @@ func (r *Runner) run(ctx context.Context, action executor.Action, tm *Timing) (e
 	// The command comes from the client: it may name only files inside the
 	// action directory, so compile cannot read or write host files such as
 	// the host GOCACHE, the scratch CAS or another action's directory.
-	if err := toolexec.CheckCompileInRoot(action.Command); err != nil {
+	if err := executor.CheckCompileInRoot(action.Command); err != nil {
 		return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: "refused command: " + err.Error()}, nil
 	}
 	inputs := make(map[string]bool, len(action.Inputs))
@@ -174,7 +167,7 @@ func (r *Runner) run(ctx context.Context, action executor.Action, tm *Timing) (e
 		}
 	}
 
-	args, err := stageCommand(action.Command, dir)
+	args, err := stageCommand(compileEvent(action.Command), dir)
 	if err != nil {
 		return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}, nil
 	}
@@ -227,13 +220,13 @@ func (r *Runner) run(ctx context.Context, action executor.Action, tm *Timing) (e
 }
 
 // StageCommand returns the compile command line as it would run in root,
-// with ${INPUT_ROOT} filled into -trimpath only. It is exported so a test
+// with executor.InputRootPlaceholder filled into -trimpath only. It is exported so a test
 // can assert the substitution without running compile.
 func (r *Runner) StageCommand(action executor.Action, root string) ([]string, error) {
 	if _, ok := r.tools.Lookup(action.Toolchain); !ok {
 		return nil, fmt.Errorf("no toolchain for %q", firstLine(action.Toolchain))
 	}
-	return stageCommand(action.Command, root)
+	return stageCommand(compileEvent(action.Command), root)
 }
 
 // stageInputs copies each input into dir at its relative path. A copy, not
