@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Go API (unstable):** `protocol/toolexec` runs tools through an interceptor chain: `Invocation`, `Handler`, `Interceptor`, `Chain`, the pass-through terminal `Exec` (ctx cancellation, a bounded wait delay, and shell exit codes: the child's code, 128+N on signal N, 127 not found, 126 not executable, 1 other start failure), `ProcessHook` and `Run`, the main of a `-toolexec` program. The package imports only the standard library, which a test enforces. `examples/noop-toolexec` is the smallest `-toolexec` program built on it. `gobuildd toolexec` behaves as before. See `docs/adr/0011-toolexec-interceptor-chain.md`.
 - **Go API (unstable):** `protocol/toolexec` exports the compile flag table as `FlagKind` (`FlagBool`, `FlagValue`, `FlagOptional`, `FlagInput`, `FlagOutput`, `FlagPath`) with `CompileFlagKind`, and the `-trimpath` matching compile applies as `MatchTrimpath`. `Event.Compile()` returns the compile view of a compile event: `Parse` leaves it unparsed, the first call parses the arguments with `ParseCompile`, and later calls and copies made by `Event.Clone` share the cached result (or error). `Event.Clone` copies an event deeply.
+- **Go API (unstable):** `executor/tracing` and `executor/rusage` are the tool span and resource usage interceptors for the `protocol/toolexec` chain. They depend only on the OpenTelemetry API, and the tracing interceptor receives its `TracerProvider` from the program that builds the chain. `gobuildd toolexec` now runs each tool through tracing, dispatch, rusage and `Exec`, in that order, adding each interceptor only when it is enabled; with none enabled the tool goes straight to `Exec`.
 
 ### Changed
 
@@ -18,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - An invalid `GOBUILDD_DISPATCH_PACKAGES` now fails `gobuildd prog` at startup with an error naming the variable and the bad rule. Before, it was only a warning in the trace session's `warnings.log`, and every compile ran locally. The per-tool toolexec hook still fails open.
 - `GOBUILDD_EXEC_DEMAND` accepts `none` for no rules, like the other rule variables. One parser now decodes `GOBUILDD_SKIP_COMMANDS`, `GOBUILDD_DISPATCH_PACKAGES` and `GOBUILDD_EXEC_DEMAND`, and an invalid value names the variable and the failing rule.
+- Tool spans record only what happened to the tool. `gobuildd.exit_code` is set only when the tool exited by itself, to its real code. A tool that could not be started or was killed by a signal no longer gets `gobuildd.exit_code` 1: the attribute is left out, and the span has status error. Its description is the start error, or the signal followed on the next line by any separate error of the run (such as a wait error), and the wrapper prints the same text on stderr, where it used to print only the error and drop the signal. The wrapper's own exit code is unchanged.
+- `GOBUILDD_TRACE_RUSAGE=0` and `GOBUILDD_TRACE_RUSAGE=false` now leave resource usage off. Before, any non-empty value turned it on.
 
 ### Removed
 

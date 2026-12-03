@@ -67,7 +67,8 @@ func traced(t *testing.T, opts client.Options, skip ...string) (client.Options, 
 	return opts, dir
 }
 
-// spooled returns every span spooled in session dir dir.
+// spooled returns every span in the finished spool files of session dir
+// dir, skipping its other files such as warnings.log.
 func spooled(t *testing.T, dir string) []tracing.Span {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -76,6 +77,9 @@ func spooled(t *testing.T, dir string) []tracing.Span {
 	}
 	var spans []tracing.Span
 	for _, e := range entries {
+		if filepath.Ext(e.Name()) != ".json" {
+			continue
+		}
 		f, err := os.Open(filepath.Join(dir, e.Name()))
 		if err != nil {
 			t.Fatal(err)

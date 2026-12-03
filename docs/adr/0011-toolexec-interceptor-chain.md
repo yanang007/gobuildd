@@ -35,3 +35,5 @@ type Result struct {
 **Spans.** Interceptors depend only on the OpenTelemetry API. Dispatch and rusage write their attributes to `trace.SpanFromContext(ctx)`, a no-op span when tracing is off; the tracing interceptor owns the `TracerProvider`. `protocol/toolexec` itself imports only the standard library, which a test enforces.
 
 **Migration.** `internal/toolexec`, `gobuildd trace exec` and the executor move onto the chain in later tickets; until then their behaviour is unchanged.
+
+_Amended by #140: the tracing interceptor does not own the `TracerProvider`. The program that builds the chain (the client's toolexec setup) creates the provider, injects it into the tracing interceptor and shuts it down after the tool has run; the interceptor only starts and ends its span. `internal/toolexec` now runs on the chain, with the interceptors in `executor/tracing` and `executor/rusage`. A tool span sets `gobuildd.exit_code` only when the tool exited by itself; a start failure or a signal is recorded as an error status instead._

@@ -222,7 +222,7 @@ go build std
 | `GOBUILDD_SKIP_KINDS`    | `index`                                    | Entry kinds refused on upload (see [Entry kinds](#entry-kinds)). Gets are not affected. |
 | `GOBUILDD_UPLOAD_BATCH_ITEMS` | `256`                                 | Most objects the server accepts in one upload request; more is refused with `413`. Same variable and default as the client. |
 | `GOBUILDD_UPLOAD_BATCH_BYTES` | `4194304`                             | Most content bytes the server accepts in one upload request, `413` beyond. A request holding a single object may be larger. |
-| `GOBUILDD_EXEC` and `GOBUILDD_EXEC_*` | unset                         | The executor for remote compile dispatch; see [Executor](#executor). |
+| `GOBUILDD_EXEC` and `GOBUILDD_EXEC_*` | unset                         | The remote executor used by remote compile dispatch; see [Remote executor](#remote-executor). |
 
 The server does not terminate TLS. Put it behind a reverse proxy if traffic needs encryption.
 
@@ -232,7 +232,7 @@ The server does not terminate TLS. Put it behind a reverse proxy if traffic need
   - `PUT /cache/batch` takes a `multipart/mixed` body, one part per object with its metadata in `Gobuildd-Action-Id`, `Gobuildd-Output-Id`, `Gobuildd-Size` and optionally `Gobuildd-Kind` part headers. It answers `200` with a JSON array holding one result per object, in order: `stored`, `skipped` (kind refused, named in `kind`), `corrupt` (content does not match its size or output ID), `rejected` (malformed IDs) or `error` (a server-side write failure such as a full disk).
   - `POST /cache/batch-get` takes a JSON array of hex action IDs (at most 1024) and answers `200` with a `multipart/mixed` body: a JSON manifest of the hits, then one part per hit. IDs not in the manifest are misses.
   - A malformed request as a whole is `400`, one over the batch limits `413`. The server handles parts in order, so objects before the offending part may already be stored. The client counts a `413` as an upload failure but does not trip its breaker on it, since the server is healthy; a `413` means the client's batch limits are larger than the server's.
-- `/exec/*`: the executor, when `GOBUILDD_EXEC=1` (token-protected like `/cache/*`): `POST /exec/missing`, `PUT` and `GET /exec/blob/{digest}`, `POST /exec/execute` and `GET /exec/status`. Messages are JSON shaped like REAPI's; see the `executor` package and ADR 0010.
+- `/exec/*`: the remote executor, when `GOBUILDD_EXEC=1` (token-protected like `/cache/*`): `POST /exec/missing`, `PUT` and `GET /exec/blob/{digest}`, `POST /exec/execute` and `GET /exec/status`. Messages are JSON shaped like REAPI's; see the `executor` package and ADR 0010.
 - `GET /healthz`: liveness, no token.
 - `GET /metrics`: Prometheus metrics when `GOBUILDD_METRICS_PULL=1`, no token.
 
@@ -250,7 +250,7 @@ The server does not terminate TLS. Put it behind a reverse proxy if traffic need
 | `gobuildd_exec_resource_in_use`, `gobuildd_exec_resource_capacity` | Abstract resource units held and available, one series per `dimension`; no `node_tag` |
 | `gobuildd_exec_queue_length`        | Actions waiting for resources; no `node_tag` |
 
-Every metric except the executor gauges also has a `node_tag` label: the client's `GOBUILDD_NODE_TAG`, empty when the client sets none, and `invalid` when the header is malformed. Each distinct tag adds its own series, so pick tags with a bounded set of values, such as runner groups or repositories, not per-job IDs.
+Every metric except the remote executor gauges also has a `node_tag` label: the client's `GOBUILDD_NODE_TAG`, empty when the client sets none, and `invalid` when the header is malformed. Each distinct tag adds its own series, so pick tags with a bounded set of values, such as runner groups or repositories, not per-job IDs.
 
 When neither pull nor push is enabled, no metrics are collected.
 
@@ -272,9 +272,9 @@ Without `GOBUILDD_TRACE` or `GOBUILDD_DISPATCH_PACKAGES` it only runs the tool a
 
 ## Remote compile dispatch
 
-`gobuildd toolexec` can send the `compile` of selected packages to an executor on a bigger machine, so a few large packages stop running small CI runners out of memory. It is offloading, not distributed compilation: there is one executor URL and no scheduler. The dispatched output is byte-identical to a local compile, and `-V=full` is forwarded unchanged, so dispatched and local builds share one cache. The design is in [ADR 0010](docs/adr/0010-remote-compile-dispatch.md).
+`gobuildd toolexec` can send the `compile` of selected packages to a remote executor on a bigger machine, so a few large packages stop running small CI runners out of memory. It is offloading, not distributed compilation: there is one remote executor URL and no scheduler. The dispatched output is byte-identical to a local compile, and `-V=full` is forwarded unchanged, so dispatched and local builds share one cache. The design is in [ADR 0010](docs/adr/0010-remote-compile-dispatch.md).
 
-The executor is built into `gobuildd-server` and is off unless `GOBUILDD_EXEC=1`.
+The remote executor is built into `gobuildd-server` and is off unless `GOBUILDD_EXEC=1`.
 
 ### Client
 
@@ -287,25 +287,25 @@ export GOBUILDD_EXEC_URL=http://exec.intranet:8080   # defaults to GOBUILDD_URL
 | Variable                     | Default          | Meaning |
 | ---------------------------- | ---------------- | ------- |
 | `GOBUILDD_DISPATCH_PACKAGES` | empty (off)      | Comma-separated RE2 rules matched against each compile's import path, with the same syntax as `GOBUILDD_SKIP_COMMANDS`: a `!` prefix makes a rule negative, the first match wins, `none` disables. The import path is `TOOLEXEC_IMPORTPATH` with its ` [p.test]` suffix removed, so `^example\.com/big$` matches the package and its internal test compile, `^example\.com/big(_test)?$` also matches the external test package, and `example\.com/big\.test` is the test main. Empty keeps toolexec's zero-cost exec path. An invalid rule fails `gobuildd prog` at startup, naming the variable. |
-| `GOBUILDD_EXEC_URL`          | `GOBUILDD_URL`   | The executor's base URL. `GOBUILDD_TOKEN` and `GOBUILDD_NODE_TAG` are sent as for the cache. |
+| `GOBUILDD_EXEC_URL`          | `GOBUILDD_URL`   | The remote executor's base URL. `GOBUILDD_TOKEN` and `GOBUILDD_NODE_TAG` are sent as for the cache. |
 | `GOBUILDD_DISPATCH_TIMEOUT`  | `10m`            | Total time for queueing and running one compile. The client sends it to the server, which answers `queue_timeout` at 90% of it, so the client compiles locally instead of waiting. |
 | `GOBUILDD_EXEC_DEBUG_RECORD` | unset            | A directory for exec debug output. Every action that ran remotely is recorded there with all its input blobs and its result, which is enough to replay it against an empty server. Recording problems go to the trace session's `warnings.log`. |
 
-**Requirements.** The client must build with `-trimpath`: without it the output names absolute source paths and cannot match a local build, so nothing is dispatched. go must run the tools through `gobuildd toolexec` (`-toolexec`). The executor needs a Go toolchain whose `compile -V=full` equals the client's exactly, down to the patch release.
+**Requirements.** The client must build with `-trimpath`: without it the output names absolute source paths and cannot match a local build, so nothing is dispatched. go must run the tools through `gobuildd toolexec` (`-toolexec`). The remote executor needs a Go toolchain whose `compile -V=full` equals the client's exactly, down to the patch release.
 
 ### What falls back
 
-Any failure compiles locally instead, and nothing is written to the tool's output: go caches a compile's output and replays it on every cache hit (ADR 0006). The executor decides whether a failure allows it. A compile error never falls back: a local compile would fail the same way, so the error is printed as go prints a local one.
+Any failure compiles locally instead, and nothing is written to the tool's output: go caches a compile's output and replays it on every cache hit (ADR 0006). The remote executor decides whether a failure allows it. A compile error never falls back: a local compile would fail the same way, so the error is printed as go prints a local one.
 
 | Reason | Cause |
 | --- | --- |
-| `no_toolchain:<version>` | The executor has no toolchain with the client's `-V=full`. The server logs the version to install, once per version. |
-| `rejected_resources` | The package's demand is above the executor's capacity in some dimension. |
+| `no_toolchain:<version>` | The remote executor has no toolchain with the client's `-V=full`. The server logs the version to install, once per version. |
+| `rejected_resources` | The package's demand is above the remote executor's capacity in some dimension. |
 | `queue_timeout` | The compile waited for resources past 90% of `GOBUILDD_DISPATCH_TIMEOUT`. |
-| `exec_failed` | compile was killed by a signal on the executor (OOM, limits) or could not start. |
+| `exec_failed` | compile was killed by a signal on the remote executor (OOM, limits) or could not start. |
 | `missing_inputs` | Inputs were still missing after one more upload. |
 | `internal_error` | Staging failed, the disk is full, or another server error. |
-| `network` | The executor could not be reached, answered 5xx or something unreadable, or the timeout ran out. |
+| `network` | The remote executor could not be reached, answered 5xx or something unreadable, or the timeout ran out. |
 | `no_trimpath`, `outside_trimpath` | The build has no `-trimpath`, or a source file is outside every `-trimpath` prefix. |
 | `unknown_flag:<flag>`, `unsupported_flag:<flag>`, `response_file` | The compile uses a flag gobuildd does not know or cannot map, or an `@` response file. A newer Go with new flags falls back until gobuildd learns them. |
 
@@ -317,7 +317,7 @@ gobuildd: get=812 ... upload_kinds(skipped/uploaded)=archive:0/6 dispatch=12 fal
 
 With several reasons the counts are given per reason, most frequent first: `fallback=5(no_toolchain:go1.25.12=3,exec_failed=2)`. The fields appear only when `GOBUILDD_DISPATCH_PACKAGES` is set.
 
-### Executor
+### Remote executor
 
 ```sh
 GOBUILDD_EXEC=1 \
@@ -326,7 +326,7 @@ GOBUILDD_EXEC_DEMAND='^example\.com/big$=>cpu=8,mem=32;^example\.com/=>cpu=2,mem
 gobuildd-server
 ```
 
-Inputs are looked up in the host GOCACHE first, by the sha256 that names its output files, and then in a scratch store. Dependency archives the cache already holds, for example the ones `gobuildd prog` uploaded, are not sent again. New uploads go only to the scratch store, and the executor never writes to the host GOCACHE. Each compile runs in its own directory with copies of its inputs and an environment that holds only the target settings (`GOOS`, `GOARCH`, `GOAMD64`, `GOARM`, `GOEXPERIMENT` and the like). A dispatch from another OS is a cross compile on the executor, so any client OS can use any server OS.
+Inputs are looked up in the host GOCACHE first, by the sha256 that names its output files, and then in a scratch store. Dependency archives the cache already holds, for example the ones `gobuildd prog` uploaded, are not sent again. New uploads go only to the scratch store, and the remote executor never writes to the host GOCACHE. Each compile runs in its own directory with copies of its inputs and an environment that holds only the target settings (`GOOS`, `GOARCH`, `GOAMD64`, `GOARM`, `GOEXPERIMENT` and the like). A dispatch from another OS is a cross compile on the remote executor, so any client OS can use any server OS.
 
 **Resources.** Capacity and demand are abstract, unitless numbers in dimensions the operator names, because how much memory a package's compile needs is known from experience, not measurable up front. A compile starts only when every dimension of its demand fits what is free. Otherwise it waits in FIFO order, so a large compile is not starved by smaller ones behind it. A demand above the capacity is rejected at once. When the client disconnects, for example because its job was cancelled, the compile is killed, its resources are freed and its directory is removed.
 
@@ -334,7 +334,7 @@ Inputs are looked up in the host GOCACHE first, by the sha256 that names its out
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `GOBUILDD_EXEC` | unset | `1` serves the executor under `/exec/`, with the cache's token and node tag. |
+| `GOBUILDD_EXEC` | unset | `1` serves the remote executor under `/exec/`, with the cache's token and node tag. |
 | `GOBUILDD_EXEC_DIR` | `gobuildd-exec` next to the cache dir | The scratch store (`cas/`) and the action directories (`actions/`, emptied at startup). |
 | `GOBUILDD_EXEC_CAS_BYTES` | `10737418240` (10 GiB) | Size cap of the scratch store; the least recently used blobs are evicted beyond it. |
 | `GOBUILDD_EXEC_GOROOTS` | empty | Comma-separated GOROOT globs searched for toolchains, for example `/opt/go/*`. |
@@ -347,7 +347,7 @@ Inputs are looked up in the host GOCACHE first, by the sha256 that names its out
 
 ### Toolchains in a container
 
-The image has no Go. Give it toolchains in one of two ways, and set `GOBUILDD_EXEC_GOROOTS` to their GOROOTs. The executor needs only each toolchain's `pkg/tool` directory.
+The image has no Go. Give it toolchains in one of two ways, and set `GOBUILDD_EXEC_GOROOTS` to their GOROOTs. The remote executor needs only each toolchain's `pkg/tool` directory.
 
 A multi-stage image that copies from the official `golang` images:
 
@@ -442,7 +442,7 @@ Span attributes are typed in OTLP JSON. `process.exit.code`, `gobuildd.exit_code
 | `GOBUILDD_TRACE_KEY` | Any string, such as a job ID. The outermost span's ID, and without an incoming `TRACEPARENT` the trace ID, are derived from it, so a rerun of the same job finds its span. It also names the session directory. Inner span IDs are random. |
 | `GOBUILDD_TRACE_SESSION_DIR` | Session directory used as is (with a warning if it is not empty). |
 | `GOBUILDD_TRACE_BASE_DIR` | Parent of the session directories (default `<tmp>/gobuildd-trace`), each named after the hash of `GOBUILDD_TRACE_KEY` or after the trace ID. |
-| `GOBUILDD_TRACE_RUSAGE` | Any non-empty value adds the resource usage of the child process to [toolexec spans](#toolexec-spans) and `trace exec` spans: `gobuildd.cpu.user` and `gobuildd.cpu.system` (CPU seconds, doubles) and `gobuildd.memory.peak` (peak resident memory in bytes, an int: `Maxrss` on Linux and macOS, the peak working set on Windows; left out when unknown). Off by default. |
+| `GOBUILDD_TRACE_RUSAGE` | Any value other than empty, `0` or `false` adds the resource usage of the child process to [toolexec spans](#toolexec-spans) and `trace exec` spans: `gobuildd.cpu.user` and `gobuildd.cpu.system` (CPU seconds, doubles) and `gobuildd.memory.peak` (peak resident memory in bytes, an int: `Maxrss` on Linux and macOS, the peak working set on Windows; left out when unknown). Off by default. |
 | `GOBUILDD_TRACE_FILE` | Export by appending one OTLP JSON document per export to this file. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `..._HEADERS`, `..._TIMEOUT`, `..._COMPRESSION` | Export to an OTLP/HTTP endpoint as JSON. `OTEL_EXPORTER_OTLP_[TRACES_]COMPRESSION` is `gzip` or `none` (default). gRPC is not supported. |
 | `GOBUILDD_TRACE_EXPORT_BATCH`, `GOBUILDD_TRACE_EXPORT_CONCURRENCY` | Most spans per export request (default 512) and most requests at once (default 4). |
@@ -459,7 +459,7 @@ export GOBUILDD_TRACE=1 GOFLAGS="'-toolexec=gobuildd toolexec'"
 gobuildd trace exec -n build -- go build ./...   # or begin / go build / end --export
 ```
 
-A span is named `<tool> <package>`, such as `compile example.com/p`, or just `<tool>` when go gives no package (`TOOLEXEC_IMPORTPATH`). It carries `gobuildd.tool`, `gobuildd.package`, `gobuildd.action_id` (the action ID from `-buildid`, as `go` prints it, for compile and link), `gobuildd.output` and `gobuildd.exit_code`; a failed tool has status error. A package that hits the cache runs no compile, so it has no compile span. The `-V=full` version probes are not recorded, and without a `TRACEPARENT` nothing is recorded.
+A span is named `<tool> <package>`, such as `compile example.com/p`, or just `<tool>` when go gives no package (`TOOLEXEC_IMPORTPATH`). It carries `gobuildd.tool`, `gobuildd.package`, `gobuildd.action_id` (the action ID from `-buildid`, as `go` prints it, for compile and link), `gobuildd.output` and, when the tool exited by itself, `gobuildd.exit_code` with its exit code; a non-zero exit has status error. A tool that could not be started or was killed by a signal has no `gobuildd.exit_code`: its status is error, and the description is the start error, or the signal followed on the next line by any separate error of the run (such as a wait error). The wrapper prints the same text on stderr. A package that hits the cache runs no compile, so it has no compile span. The `-V=full` version probes are not recorded, and without a `TRACEPARENT` nothing is recorded.
 
 `GOBUILDD_TRACE_SKIP` takes a comma list of skip keys not to record: `tool.compile`, `tool.asm`, `tool.link`, `tool.cgo`, `tool.vet`, and `tool.other` for any other tool, e.g. `GOBUILDD_TRACE_SKIP=tool.vet,tool.other`.
 

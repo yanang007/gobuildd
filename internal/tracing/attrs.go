@@ -1,9 +1,10 @@
 package tracing
 
 import (
-	"strconv"
-
+	toolusage "github.com/yanang007/gobuildd/executor/rusage"
+	toolspan "github.com/yanang007/gobuildd/executor/tracing"
 	"github.com/yanang007/gobuildd/internal/rusage"
+	ptoolexec "github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
 // Span attribute keys shared by the processes that write spans.
@@ -13,22 +14,22 @@ const (
 
 	// ActionIDAttr carries an action ID in go's build ID form, on both tool
 	// spans and prog spans.
-	ActionIDAttr = "gobuildd.action_id"
+	ActionIDAttr = toolspan.ActionIDAttr
 
-	// Tool span attributes.
-	ToolAttr         = "gobuildd.tool"
-	PackageAttr      = "gobuildd.package"
-	OutputAttr       = "gobuildd.output"
-	ToolExitCodeAttr = "gobuildd.exit_code"
+	// Tool span attributes, recorded by executor/tracing.
+	ToolAttr         = toolspan.ToolAttr
+	PackageAttr      = toolspan.PackageAttr
+	OutputAttr       = toolspan.OutputAttr
+	ToolExitCodeAttr = toolspan.ExitCodeAttr
 	// DispatchAttr says where a compile ran when dispatch is on (ADR 0010):
 	// "remote", "local" (not selected) or "fallback:<reason>".
 	DispatchAttr = "gobuildd.dispatch"
 
 	// Resource usage of a child process, with GOBUILDD_TRACE_RUSAGE: CPU
 	// time in seconds (double) and peak memory in bytes (int).
-	CPUUserAttr    = "gobuildd.cpu.user"
-	CPUSystemAttr  = "gobuildd.cpu.system"
-	MemoryPeakAttr = "gobuildd.memory.peak"
+	CPUUserAttr    = toolusage.CPUUserAttr
+	CPUSystemAttr  = toolusage.CPUSystemAttr
+	MemoryPeakAttr = toolusage.MemoryPeakAttr
 )
 
 // ExitStatus is the status of a span around a process that ended with exit
@@ -39,7 +40,7 @@ func ExitStatus(code int, err error) Status {
 	case err != nil:
 		return Status{Code: StatusError, Message: err.Error()}
 	case code != 0:
-		return Status{Code: StatusError, Message: "exit status " + strconv.Itoa(code)}
+		return Status{Code: StatusError, Message: ptoolexec.ExitStatus(code).Error()}
 	}
 	return Status{}
 }

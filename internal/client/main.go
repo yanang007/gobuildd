@@ -17,7 +17,6 @@ import (
 	"github.com/yanang007/gobuildd/cache/remote"
 	"github.com/yanang007/gobuildd/internal/dispatch"
 	"github.com/yanang007/gobuildd/internal/toolexec"
-	"github.com/yanang007/gobuildd/internal/tooltrace"
 	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/tracing"
 	"github.com/yanang007/gobuildd/internal/wire"
@@ -29,34 +28,6 @@ const traceEnv = "GOBUILDD_TRACE"
 
 // tracingOn reports whether traceEnv is set.
 func tracingOn() bool { return os.Getenv(traceEnv) != "" }
-
-// RunToolexec runs one tool for go's -toolexec with the process's stdio and
-// returns its exit code. args are the tool and its arguments, untouched.
-// Without GOBUILDD_TRACE it reads no other config and only runs the tool
-// (ADR 0006).
-func RunToolexec(args []string) int {
-	opts := toolexec.Options{
-		Trace:  tracingOn(),
-		Stdin:  os.Stdin,
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
-	}
-	if opts.Trace {
-		env := os.Environ()
-		opts.Hooks = tooltrace.Hooks(env)
-		opts.Warn = tooltrace.WarnLog(env)
-	}
-	// One Getenv keeps the exec path free when dispatch is off (ADR 0010).
-	if os.Getenv(dispatch.PackagesEnv) != "" {
-		if opts.Warn == nil {
-			// Dispatch problems go to the trace session's warnings.log, if
-			// there is a session, even when tracing is off.
-			opts.Warn = tooltrace.WarnLog(os.Environ())
-		}
-		opts.Dispatch = dispatcher(opts.Warn)
-	}
-	return toolexec.Run(args, opts)
-}
 
 // RunProg reads Config from the environment and serves one go command's
 // GOCACHEPROG session on the process's stdio.
