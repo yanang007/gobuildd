@@ -2,6 +2,8 @@
 
 Spike for #139 (spec #136), measured 2026-12-03 on Windows 11 (10.0.26300, windows/amd64, Intel Core Ultra 9 275HX, 24 logical CPUs) with go1.25.12, at 609c590 plus the benchmark in `bench/otelsdk`. The machine runs third-party file-system filter drivers (Huorong `sysdiag`, Reason `rsRTP`) with Defender real-time protection off; #33 found that they add about 3.4 ms of start-up per MB of executable on this machine. It decides which `TracerProvider` the client's tracing interceptor uses (#140).
 
+_Note, 2026-12-03 (#140): `internal/tooltrace` and the bench's `sdkHook` have since been replaced by the `executor/tracing` interceptor, which takes an injected `TracerProvider`; the bench now injects the SDK provider into that interceptor. The measurements below were taken on the code as of 609c590._
+
 ## Question
 
 Interceptors depend only on the OTel API (`go.opentelemetry.io/otel/trace`), so the result does not change any interceptor code. It decides only which `TracerProvider` the client installs:

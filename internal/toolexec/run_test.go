@@ -2,14 +2,17 @@ package toolexec_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/yanang007/gobuildd/internal/toolexec"
+	ptoolexec "github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
 // fakeToolEnv makes the test binary act as a tool: it echoes stdin to
@@ -27,142 +30,186 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// toolRun is the outcome of running the fake tool through toolexec.Run.
+// toolRun is the outcome of running a tool through toolexec.Run.
 type toolRun struct {
 	code           int
 	stdout, stderr string
 }
 
-func runFakeTool(t *testing.T, args []string, exit int, opts toolexec.Options) toolRun {
+func runTool(t *testing.T, tool string, args []string, exit int, ics ...ptoolexec.Interceptor) toolRun {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	opts.Stdin = strings.NewReader("from stdin")
-	opts.Stdout = &stdout
-	opts.Stderr = &stderr
-	opts.Env = append(os.Environ(), fakeToolEnv+"=1", "FAKE_TOOL_MARK=seen", "FAKE_TOOL_EXIT="+strconv.Itoa(exit))
+	opts := toolexec.Options{
+		Stdin:        strings.NewReader("from stdin"),
+		Stdout:       &stdout,
+		Stderr:       &stderr,
+		Env:          append(os.Environ(), fakeToolEnv+"=1", "FAKE_TOOL_MARK=seen", "FAKE_TOOL_EXIT="+strconv.Itoa(exit)),
+		Interceptors: ics,
+	}
+	code := toolexec.Run(context.Background(), append([]string{tool}, args...), opts)
+	return toolRun{code, stdout.String(), stderr.String()}
+}
+
+func testExe(t *testing.T) string {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	code := toolexec.Run(append([]string{exe}, args...), opts)
-	return toolRun{code, stdout.String(), stderr.String()}
+	return exe
+}
+
+// passThrough is an interceptor that only calls next.
+func passThrough(ctx context.Context, inv *ptoolexec.Invocation, next ptoolexec.Handler) ptoolexec.Result {
+	return next(ctx, inv)
 }
 
 func TestRunPassesToolIOAndExitCodeThrough(t *testing.T) {
-	for _, trace := range []bool{false, true} {
-		got := runFakeTool(t, []string{"-o", "x.a", "a.go"}, 3, toolexec.Options{Trace: trace})
+	for _, ics := range [][]ptoolexec.Interceptor{nil, {passThrough, passThrough}} {
+		got := runTool(t, testExe(t), []string{"-o", "x.a", "a.go"}, 3, ics...)
 		want := toolRun{3, "from stdin", `args=["-o" "x.a" "a.go"] env=seen`}
 		if got != want {
-			t.Errorf("trace=%v: got %+v, want %+v", trace, got, want)
+			t.Errorf("%d interceptors: got %+v, want %+v", len(ics), got, want)
 		}
 	}
 }
 
-// recordingHook records what it observed and fails as configured.
-type recordingHook struct {
-	before, after []toolexec.Event
-	results       []toolexec.Result
-	fail          func(phase string) error
-}
-
-func (h *recordingHook) Before(ev toolexec.Event) error {
-	h.before = append(h.before, ev)
-	ev.Args[0] = "mutated" // must not reach the tool or later hooks
-	if h.fail != nil {
-		return h.fail("before")
-	}
-	return nil
-}
-
-func (h *recordingHook) After(ev toolexec.Event, res toolexec.Result) error {
-	h.after = append(h.after, ev)
-	h.results = append(h.results, res)
-	if h.fail != nil {
-		return h.fail("after")
-	}
-	return nil
-}
-
-func TestTracedRunCallsHooksAroundTheTool(t *testing.T) {
-	h1, h2 := &recordingHook{}, &recordingHook{}
-	got := runFakeTool(t, []string{"-o", "x.a", "a.go"}, 2, toolexec.Options{Trace: true, Hooks: []toolexec.Hook{h1, h2}})
-	if got.code != 2 || !strings.Contains(got.stderr, `args=["-o" "x.a" "a.go"]`) {
-		t.Fatalf("tool run changed by hooks: %+v", got)
-	}
-	for i, h := range []*recordingHook{h1, h2} {
-		if len(h.before) != 1 || len(h.after) != 1 {
-			t.Fatalf("hook %d: before %d, after %d calls, want 1 each", i, len(h.before), len(h.after))
-		}
-		if a := h.after[0].Args; a[0] != "-o" || h.before[0].Args[0] == "-o" {
-			// before saw its own copy, which it mutated; after got a fresh one
-			t.Errorf("hook %d: after args %q, before args %q", i, a, h.before[0].Args)
-		}
-		res := h.results[0]
-		if res.ExitCode != 2 || res.Err != nil || res.End.Before(res.Start) {
-			t.Errorf("hook %d: result %+v, want exit 2, no error, end after start", i, res)
+func TestRunCallsInterceptorsOutermostFirst(t *testing.T) {
+	var calls []string
+	ic := func(name string) ptoolexec.Interceptor {
+		return func(ctx context.Context, inv *ptoolexec.Invocation, next ptoolexec.Handler) ptoolexec.Result {
+			calls = append(calls, name+" in")
+			res := next(ctx, inv)
+			calls = append(calls, fmt.Sprintf("%s out %d", name, res.ExitCode))
+			return res
 		}
 	}
-	if h2.before[0].Args[0] != "mutated" || h2.after[0].Args[0] != "-o" {
-		t.Errorf("h1's mutation leaked to h2: %q", h2.before[0].Args)
+	got := runTool(t, testExe(t), nil, 2, ic("a"), ic("b"))
+	if got.code != 2 {
+		t.Fatalf("exit %d, want 2", got.code)
+	}
+	if want := "a in,b in,b out 2,a out 2"; strings.Join(calls, ",") != want {
+		t.Errorf("calls %q, want %q", calls, want)
 	}
 }
 
-func TestUntracedRunCallsNoHooks(t *testing.T) {
-	h := &recordingHook{}
-	runFakeTool(t, nil, 0, toolexec.Options{Hooks: []toolexec.Hook{h}})
-	if len(h.before)+len(h.after) != 0 {
-		t.Fatalf("hooks called without tracing: %+v", h)
+func TestInterceptorResultReplacesTheToolRun(t *testing.T) {
+	short := func(context.Context, *ptoolexec.Invocation, ptoolexec.Handler) ptoolexec.Result {
+		return ptoolexec.Result{ExitCode: 7}
+	}
+	if got := runTool(t, testExe(t), nil, 0, short); got != (toolRun{code: 7}) {
+		t.Errorf("got %+v, want exit 7 and no tool output", got)
 	}
 }
 
-func TestHookErrorsAndPanicsAreWarningsNotToolOutput(t *testing.T) {
-	failing := &recordingHook{fail: func(phase string) error { return fmt.Errorf("%s broke", phase) }}
-	panicking := &recordingHook{fail: func(phase string) error { panic(phase + " exploded") }}
-	var warn bytes.Buffer
-	got := runFakeTool(t, []string{"a.go"}, 0, toolexec.Options{Trace: true, Hooks: []toolexec.Hook{failing, panicking}, Warn: &warn})
-	// go caches a tool's stderr and replays it on every cache hit, so hook
-	// warnings must never reach it.
-	if want := (toolRun{0, "from stdin", `args=["a.go"] env=seen`}); got != want {
-		t.Fatalf("hook failures changed the tool run: got %+v, want %+v", got, want)
+func TestRunReadsImportPathFromEnv(t *testing.T) {
+	var got string
+	ic := func(ctx context.Context, inv *ptoolexec.Invocation, next ptoolexec.Handler) ptoolexec.Result {
+		got = inv.Event().ImportPath
+		return next(ctx, inv)
 	}
-	for _, msg := range []string{"before broke", "after broke", "before exploded", "after exploded"} {
-		if !strings.Contains(warn.String(), msg) {
-			t.Errorf("warnings do not log %q:\n%s", msg, warn.String())
-		}
-	}
-	if len(panicking.after) != 1 {
-		t.Errorf("a panic in before skipped after")
-	}
-}
-
-func TestTracedRunReadsImportPathFromEnv(t *testing.T) {
-	h := &recordingHook{}
-	opts := toolexec.Options{Trace: true, Hooks: []toolexec.Hook{h}}
 	t.Setenv("TOOLEXEC_IMPORTPATH", "example.com/p [example.com/p.test]")
-	runFakeTool(t, nil, 0, opts)
-	if got := h.before[0].ImportPath; got != "example.com/p [example.com/p.test]" {
+	runTool(t, testExe(t), nil, 0, ic)
+	if got != "example.com/p [example.com/p.test]" {
 		t.Fatalf("import path = %q", got)
 	}
 }
 
 func TestMissingToolIsReportedOnStderr(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	h := &recordingHook{}
-	code := toolexec.Run([]string{"/does/not/exist/compile"}, toolexec.Options{Trace: true, Hooks: []toolexec.Hook{h},
-		Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr})
-	if code == 0 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "gobuildd toolexec") {
-		t.Fatalf("code %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	var res ptoolexec.Result
+	ic := func(ctx context.Context, inv *ptoolexec.Invocation, next ptoolexec.Handler) ptoolexec.Result {
+		res = next(ctx, inv)
+		return res
 	}
-	if len(h.results) != 1 || h.results[0].Err == nil {
-		t.Fatalf("after hook should see the start error, got %+v", h.results)
+	got := runTool(t, filepath.Join(t.TempDir(), "compile"), nil, 0, ic)
+	if got.code != 1 || got.stdout != "" || !strings.Contains(got.stderr, "gobuildd toolexec") {
+		t.Fatalf("got %+v, want exit 1 and a message on stderr", got)
+	}
+	if res.Err == nil || res.ExitCode != 127 {
+		t.Errorf("interceptor saw %+v, want exit code 127 with the start error", res)
 	}
 }
 
-func TestTracedRunReportsTheToolsResourceUsage(t *testing.T) {
-	h := &recordingHook{}
-	runFakeTool(t, nil, 0, toolexec.Options{Trace: true, Hooks: []toolexec.Hook{h}})
-	u := h.results[0].Usage
-	if u.PeakMemory <= 0 || u.User < 0 || u.System < 0 {
-		t.Fatalf("usage %+v, want non-zero peak memory and non-negative CPU times", u)
+func TestMissingToolIsAUsageError(t *testing.T) {
+	var stderr bytes.Buffer
+	if code := toolexec.Run(context.Background(), nil, toolexec.Options{Stderr: &stderr}); code != 2 || !strings.Contains(stderr.String(), "missing tool") {
+		t.Errorf("exit %d, stderr %q", code, stderr.String())
+	}
+}
+
+// TestInterceptorsShareOneCompileParse checks that Run parses the
+// invocation once and that every Event the interceptors read shares the
+// cached compile view. Compile caches the parse error, so a second parse
+// would show up as a different error value.
+func TestInterceptorsShareOneCompileParse(t *testing.T) {
+	var errs []error
+	read := func(ctx context.Context, inv *ptoolexec.Invocation, next ptoolexec.Handler) ptoolexec.Result {
+		for range 2 {
+			ev := inv.Event()
+			_, err := ev.Compile()
+			errs = append(errs, err)
+		}
+		return next(ctx, inv)
+	}
+	short := func(context.Context, *ptoolexec.Invocation, ptoolexec.Handler) ptoolexec.Result {
+		return ptoolexec.Result{}
+	}
+	args := []string{"compile", "-newflag", "-o", "x.a", "-p", "p", "a.go"}
+	opts := toolexec.Options{Stdout: io.Discard, Stderr: io.Discard, Env: []string{"TOOLEXEC_IMPORTPATH=p"},
+		Interceptors: []ptoolexec.Interceptor{read, read, short}}
+	if code := toolexec.Run(context.Background(), args, opts); code != 0 {
+		t.Fatalf("exit %d, want 0 from the short-circuit", code)
+	}
+	if len(errs) != 4 {
+		t.Fatalf("compile view read %d times, want 4", len(errs))
+	}
+	for i, err := range errs {
+		if err == nil {
+			t.Fatalf("read %d: Compile() error = nil, want the unknown-flag error", i)
+		}
+		if err != errs[0] {
+			t.Errorf("read %d got error %p (%v), read 0 got %p: the arguments were parsed more than once", i, err, err, errs[0])
+		}
+	}
+}
+
+// TestRunParsesTheArgumentsOnlyForInterceptors checks ADR 0006: without
+// interceptors nothing reads the Event, so Run does not parse the
+// arguments.
+func TestRunParsesTheArgumentsOnlyForInterceptors(t *testing.T) {
+	parses := 0
+	defer toolexec.SetParse(func(args []string, importPath string) toolexec.Event {
+		parses++
+		return ptoolexec.Parse(args, importPath)
+	})()
+	want := toolRun{0, "from stdin", `args=["a.go"] env=seen`}
+	if got := runTool(t, testExe(t), []string{"a.go"}, 0); got != want || parses != 0 {
+		t.Errorf("no interceptors: got %+v after %d parses, want %+v and none", got, parses, want)
+	}
+	if got := runTool(t, testExe(t), []string{"a.go"}, 0, passThrough); got != want || parses != 1 {
+		t.Errorf("one interceptor: got %+v after %d parses, want %+v and one", got, parses, want)
+	}
+}
+
+// TestEventChangesReachNeitherTheToolNorLaterInterceptors checks that an
+// interceptor that changes its copy of the Event changes nothing else.
+func TestEventChangesReachNeitherTheToolNorLaterInterceptors(t *testing.T) {
+	mutate := func(ctx context.Context, inv *ptoolexec.Invocation, next ptoolexec.Handler) ptoolexec.Result {
+		ev := inv.Event()
+		ev.Args[0] = "mutated"
+		ev.Outputs = append(ev.Outputs[:0], "mutated")
+		return next(ctx, inv)
+	}
+	var later ptoolexec.Event
+	read := func(ctx context.Context, inv *ptoolexec.Invocation, next ptoolexec.Handler) ptoolexec.Result {
+		later = inv.Event()
+		return next(ctx, inv)
+	}
+	got := runTool(t, testExe(t), []string{"-o", "x.a", "a.go"}, 0, mutate, read)
+	if want := (toolRun{0, "from stdin", `args=["-o" "x.a" "a.go"] env=seen`}); got != want {
+		t.Errorf("tool run %+v, want %+v", got, want)
+	}
+	if later.Args[0] != "-o" || (len(later.Outputs) > 0 && later.Outputs[0] == "mutated") {
+		t.Errorf("later interceptor saw args %q outputs %q", later.Args, later.Outputs)
 	}
 }

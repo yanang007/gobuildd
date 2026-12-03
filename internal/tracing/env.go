@@ -40,8 +40,8 @@ type envConfig struct {
 // drop from GOBUILDD_TRACE_SKIP (comma list, see Skip); export batching
 // from GOBUILDD_TRACE_EXPORT_BATCH and _CONCURRENCY (positive integers); the
 // exported trace's link from GOBUILDD_TRACE_URL_TEMPLATE; Rusage from
-// GOBUILDD_TRACE_RUSAGE (any non-empty value). Warnings go to
-// warn. On error the returned Config is still usable with whatever parsed,
+// GOBUILDD_TRACE_RUSAGE (on unless empty, 0 or false). Warnings go
+// to warn. On error the returned Config is still usable with whatever parsed,
 // so callers can fail open.
 func ConfigFromEnviron(environ []string, warn io.Writer) (Config, error) {
 	m := envx.Map(environ)
@@ -62,7 +62,7 @@ func ConfigFromEnviron(environ []string, warn io.Writer) (Config, error) {
 		Service:    e.Service,
 		Attrs:      []Attr(e.Attrs),
 		Warn:       warn,
-		Rusage:     e.Rusage != "",
+		Rusage:     rusageOn(e.Rusage),
 
 		URLTemplate: e.URLTemplate,
 	}
@@ -162,4 +162,10 @@ func (a *attrs) UnmarshalText(text []byte) error {
 // "cache.get.hit") are dropped by GOBUILDD_TRACE_SKIP.
 func (c Config) Skip(key string) bool {
 	return c.skip[key]
+}
+
+// rusageOn reports whether a GOBUILDD_TRACE_RUSAGE value turns resource
+// usage on: any value but "", "0" and "false" (in any case).
+func rusageOn(v string) bool {
+	return v != "" && v != "0" && !strings.EqualFold(v, "false")
 }
