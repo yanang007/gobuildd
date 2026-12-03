@@ -55,7 +55,7 @@ func newFixture(t *testing.T) fixture {
 func compileAction(version string, inputs []executor.File) executor.Action {
 	return executor.Action{
 		Command: []string{
-			"-o", "_pkg_.a", "-trimpath", "${INPUT_ROOT}=>p", "-p", "p",
+			"-o", "_pkg_.a", "-trimpath", executor.InputRootPlaceholder + "=>p", "-p", "p",
 			"-importcfg", "importcfg", "-pack", "p.go",
 		},
 		Inputs:    inputs,

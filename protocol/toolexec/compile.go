@@ -3,104 +3,127 @@ package toolexec
 import (
 	"errors"
 	"fmt"
-	"path"
 	"strings"
 )
 
-// flagKind classifies one compile flag.
-type flagKind int
+// FlagKind classifies one compile flag by what its value is.
+type FlagKind int
 
 const (
-	// flagBool is a flag that takes no value, such as -pack.
-	flagBool flagKind = iota
-	// flagValue is a flag that always takes a value, such as -p.
-	flagValue
-	// flagOptional is a flag that may be passed bare or as -flag=value,
+	// FlagBool is a flag that takes no value, such as -pack.
+	FlagBool FlagKind = iota
+	// FlagValue is a flag that always takes a value naming no file, such as -p.
+	FlagValue
+	// FlagOptional is a flag that may be passed bare or as -flag=value,
 	// such as -dwarf, which go passes as -dwarf=false.
-	flagOptional
-	// flagInput is a flag whose value is a file compile reads.
-	flagInput
-	// flagOutput is a flag whose value is a file compile writes.
-	flagOutput
-	// flagPath is a flag whose value names other files compile reads or
-	// writes (a directory, a profile, a second object file). The model does
-	// not map them, so a compile using one is not dispatchable.
-	flagPath
+	FlagOptional
+	// FlagInput is a flag whose value is a file compile reads.
+	FlagInput
+	// FlagOutput is a flag whose value is a file compile writes.
+	FlagOutput
+	// FlagPath is a flag whose value names other files compile reads or
+	// writes: a directory, a profile, a second object file.
+	FlagPath
 )
 
+// String returns the kind's name, e.g. "input".
+func (k FlagKind) String() string {
+	switch k {
+	case FlagBool:
+		return "bool"
+	case FlagValue:
+		return "value"
+	case FlagOptional:
+		return "optional"
+	case FlagInput:
+		return "input"
+	case FlagOutput:
+		return "output"
+	case FlagPath:
+		return "path"
+	}
+	return fmt.Sprintf("FlagKind(%d)", int(k))
+}
+
 // compileFlags is the compile flag table for the Go versions this package
-// knows. A flag not listed here is unknown, which makes an invocation
-// non-dispatchable: a newer Go that adds a flag fails closed rather than
-// being dispatched with an argument the model does not understand.
+// knows. A flag not listed here is unknown, and ParseCompile reports it, so
+// a newer Go that adds a flag is seen as such rather than misread.
 //
 // The table was checked against the compile of go1.25.12, go1.26.11 and
 // go1.27.4. go only passes a subset of these flags, but every flag compile
 // accepts is listed so that a build using one of the others still parses.
-var compileFlags = map[string]flagKind{
+var compileFlags = map[string]FlagKind{
 	// inputs: files compile reads
-	"-importcfg":   flagInput,
-	"-embedcfg":    flagInput,
-	"-symabis":     flagInput,
-	"-pgoprofile":  flagInput,
-	"-coveragecfg": flagInput,
+	"-importcfg":   FlagInput,
+	"-embedcfg":    FlagInput,
+	"-symabis":     FlagInput,
+	"-pgoprofile":  FlagInput,
+	"-coveragecfg": FlagInput,
 
 	// outputs: files compile writes
-	"-o":      flagOutput,
-	"-asmhdr": flagOutput,
+	"-o":      FlagOutput,
+	"-asmhdr": FlagOutput,
 
 	// values
-	"-p":              flagValue,
-	"-lang":           flagValue,
-	"-buildid":        flagValue,
-	"-goversion":      flagValue,
-	"-trimpath":       flagValue,
-	"-D":              flagPath, // directory for local imports
-	"-I":              flagPath, // directory searched for imports
-	"-d":              flagValue,
-	"-importmap":      flagValue,
-	"-installsuffix":  flagValue,
-	"-linkobj":        flagPath, // writes a second object file
-	"-spectre":        flagValue,
-	"-json":           flagPath, // version,destination: may name a file
-	"-bench":          flagPath,
-	"-blockprofile":   flagPath,
-	"-cpuprofile":     flagPath,
-	"-memprofile":     flagPath,
-	"-memprofilerate": flagValue,
-	"-mutexprofile":   flagPath,
-	"-traceprofile":   flagPath,
-	"-gendwarfinl":    flagValue,
-	"-c":              flagValue,
+	"-p":              FlagValue,
+	"-lang":           FlagValue,
+	"-buildid":        FlagValue,
+	"-goversion":      FlagValue,
+	"-trimpath":       FlagValue,
+	"-D":              FlagPath, // directory for local imports
+	"-I":              FlagPath, // directory searched for imports
+	"-d":              FlagValue,
+	"-importmap":      FlagValue,
+	"-installsuffix":  FlagValue,
+	"-linkobj":        FlagPath, // writes a second object file
+	"-spectre":        FlagValue,
+	"-json":           FlagPath, // version,destination: may name a file
+	"-bench":          FlagPath,
+	"-blockprofile":   FlagPath,
+	"-cpuprofile":     FlagPath,
+	"-memprofile":     FlagPath,
+	"-memprofilerate": FlagValue,
+	"-mutexprofile":   FlagPath,
+	"-traceprofile":   FlagPath,
+	"-gendwarfinl":    FlagValue,
+	"-c":              FlagValue,
 
 	// flags that take an optional value; go passes most of them bare
-	"-complete":           flagBool,
-	"-nolocalimports":     flagBool,
-	"-pack":               flagBool,
-	"-dwarf":              flagOptional,
-	"-race":               flagOptional,
-	"-msan":               flagOptional,
-	"-asan":               flagOptional,
-	"-shared":             flagOptional,
-	"-dynlink":            flagOptional,
-	"-linkshared":         flagOptional,
-	"-std":                flagBool,
-	"-e":                  flagOptional,
-	"-l":                  flagOptional,
-	"-N":                  flagOptional,
-	"-S":                  flagOptional,
-	"-w":                  flagOptional,
-	"-W":                  flagOptional,
-	"-wb":                 flagOptional,
-	"-smallframes":        flagOptional,
-	"-clobberdead":        flagOptional,
-	"-clobberdeadreg":     flagOptional,
-	"-dwarflocationlists": flagOptional,
-	"-dwarfbasentries":    flagOptional,
-	"-errorurl":           flagOptional,
-	"-h":                  flagOptional,
-	"-m":                  flagOptional,
-	"-t":                  flagOptional,
-	"-v":                  flagOptional,
+	"-complete":           FlagBool,
+	"-nolocalimports":     FlagBool,
+	"-pack":               FlagBool,
+	"-dwarf":              FlagOptional,
+	"-race":               FlagOptional,
+	"-msan":               FlagOptional,
+	"-asan":               FlagOptional,
+	"-shared":             FlagOptional,
+	"-dynlink":            FlagOptional,
+	"-linkshared":         FlagOptional,
+	"-std":                FlagBool,
+	"-e":                  FlagOptional,
+	"-l":                  FlagOptional,
+	"-N":                  FlagOptional,
+	"-S":                  FlagOptional,
+	"-w":                  FlagOptional,
+	"-W":                  FlagOptional,
+	"-wb":                 FlagOptional,
+	"-smallframes":        FlagOptional,
+	"-clobberdead":        FlagOptional,
+	"-clobberdeadreg":     FlagOptional,
+	"-dwarflocationlists": FlagOptional,
+	"-dwarfbasentries":    FlagOptional,
+	"-errorurl":           FlagOptional,
+	"-h":                  FlagOptional,
+	"-m":                  FlagOptional,
+	"-t":                  FlagOptional,
+	"-v":                  FlagOptional,
+}
+
+// CompileFlagKind returns the kind of the compile flag name, e.g. "-p", and
+// whether compile has such a flag.
+func CompileFlagKind(name string) (FlagKind, bool) {
+	k, ok := compileFlags[name]
+	return k, ok
 }
 
 // Compile is a parsed compile invocation.
@@ -129,18 +152,19 @@ type Compile struct {
 	// Sources are the positional source files, in order.
 	Sources []string
 
-	// Trimpath is the parsed -trimpath rules, in order.
+	// Trimpath is the parsed -trimpath rules, in order; empty without
+	// -trimpath.
 	Trimpath []TrimpathRule
 
-	// Flags is every flag in order, classified.
+	// Flags is every flag with a value in order, classified.
 	Flags []CompileFlag
 }
 
 // CompileFlag is one flag of a compile invocation.
 type CompileFlag struct {
 	Name  string   // flag name, e.g. "-p"
-	Value string   // flag value; empty for a boolean flag
-	Kind  flagKind // input, output or value
+	Value string   // flag value
+	Kind  FlagKind // what the value is
 }
 
 // TrimpathRule is one prefix => replacement pair from -trimpath.
@@ -181,18 +205,38 @@ func fold(c byte) byte {
 	return c
 }
 
-// Reasons ParseCompile reports a compile as not dispatchable. Test with
-// errors.Is; the message also names the flag or file.
+// MatchTrimpath finds the first rule whose prefix is a path prefix of p, as
+// compile picks the -trimpath rewrite it applies, and returns its index and
+// the rest of p after the prefix, relative and "/"-separated (compile treats
+// a backslash as a separator on every OS). ok is false when no rule
+// matches, or when the first match leaves nothing or a rest that starts by
+// leaving the prefix with "..".
+func MatchTrimpath(rules []TrimpathRule, p string) (i int, rest string, ok bool) {
+	for j, r := range rules {
+		cut, matched := r.CutPathPrefix(p)
+		if !matched {
+			continue
+		}
+		cut = strings.TrimLeft(strings.ReplaceAll(cut, `\`, "/"), "/")
+		if cut == "" || cut == ".." || strings.HasPrefix(cut, "../") {
+			return 0, "", false
+		}
+		return j, cut, true
+	}
+	return 0, "", false
+}
+
+// Reasons ParseCompile fails. Test with errors.Is; the message also names
+// the flag or file.
 var (
 	ErrUnknownFlag  = errors.New("unknown flag")
 	ErrResponseFile = errors.New("response file")
-	ErrNoTrimpath   = errors.New("missing -trimpath")
 )
 
 // ParseCompile parses a compile invocation's arguments (without the tool
-// path) into a Compile. It reports an error naming the reason when the
-// invocation cannot be dispatched: an unknown flag, an @ response file, or a
-// missing -trimpath. The error text is a fallback reason.
+// path) into a Compile. It fails on an unknown flag, an @ response file
+// (which it never expands) or a malformed flag. A missing -trimpath is not
+// an error: Compile.Trimpath is then empty.
 func ParseCompile(args []string) (Compile, error) {
 	var c Compile
 	for i := 0; i < len(args); i++ {
@@ -213,9 +257,9 @@ func ParseCompile(args []string) (Compile, error) {
 			return c, fmt.Errorf("%w %q", ErrUnknownFlag, name)
 		}
 		switch {
-		case kind == flagBool && hasValue:
+		case kind == FlagBool && hasValue:
 			return c, fmt.Errorf("flag %q takes no value", name)
-		case (kind == flagValue || kind == flagInput || kind == flagOutput || kind == flagPath) && !hasValue:
+		case (kind == FlagValue || kind == FlagInput || kind == FlagOutput || kind == FlagPath) && !hasValue:
 			if i+1 >= len(args) {
 				return c, fmt.Errorf("flag %q needs a value", name)
 			}
@@ -252,12 +296,9 @@ func ParseCompile(args []string) (Compile, error) {
 			}
 			c.Trimpath = rules
 		}
-		if kind != flagBool && !(kind == flagOptional && !hasValue) {
+		if kind != FlagBool && !(kind == FlagOptional && !hasValue) {
 			c.Flags = append(c.Flags, CompileFlag{Name: name, Value: value, Kind: kind})
 		}
-	}
-	if len(c.Trimpath) == 0 {
-		return c, ErrNoTrimpath
 	}
 	return c, nil
 }
@@ -315,7 +356,7 @@ func RewriteCompileArgs(args []string, f func(flag, value string) (string, error
 				return nil, err
 			}
 			out = append(out, name+"="+v)
-		case kind == flagBool || kind == flagOptional:
+		case kind == FlagBool || kind == FlagOptional:
 			out = append(out, a)
 		default:
 			if i+1 >= len(args) {
@@ -339,46 +380,4 @@ func FormatTrimpath(rules []TrimpathRule) string {
 		parts[i] = r.Prefix + "=>" + r.Replacement
 	}
 	return strings.Join(parts, ";")
-}
-
-// CheckCompileInRoot reports whether a compile command line, as a server
-// receives it, names only files inside the directory it runs in: every
-// source and every input or output flag value must be a relative,
-// "/"-separated path that stays inside it. A flag whose value names other
-// files (flagPath) or an unknown flag is refused. -trimpath may hold any
-// prefixes, since it only rewrites recorded names; the "${INPUT_ROOT}"
-// placeholder is allowed only there.
-func CheckCompileInRoot(args []string) error {
-	_, err := RewriteCompileArgs(args, func(flag, v string) (string, error) {
-		switch kind := compileFlags[flag]; {
-		case flag == "-trimpath":
-			return v, nil
-		case strings.Contains(v, "${INPUT_ROOT}"):
-			return "", fmt.Errorf("%s: placeholder outside -trimpath", flagOrSource(flag))
-		case flag == "", kind == flagInput, kind == flagOutput:
-			if !inRoot(v) {
-				return "", fmt.Errorf("%s %q is not a path inside the input root", flagOrSource(flag), v)
-			}
-		case kind == flagPath:
-			return "", fmt.Errorf("flag %s names files outside the model", flag)
-		}
-		return v, nil
-	})
-	return err
-}
-
-func flagOrSource(flag string) string {
-	if flag == "" {
-		return "source"
-	}
-	return "flag " + flag
-}
-
-// inRoot reports whether rel is a relative "/"-separated path that stays
-// inside its root on every OS.
-func inRoot(rel string) bool {
-	if rel == "" || strings.ContainsAny(rel, `\:`) || strings.HasPrefix(rel, "/") {
-		return false
-	}
-	return path.Clean(rel) == rel && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../")
 }

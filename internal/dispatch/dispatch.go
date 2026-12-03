@@ -124,10 +124,11 @@ func (o Outcome) Decision() string {
 	return "fallback:" + o.Reason
 }
 
-// Try dispatches the tool invocation args when it is a selected compile.
-// stdout and stderr receive only the compile's own output.
-func (d *Dispatcher) Try(args, env []string, stdout, stderr io.Writer) Outcome {
-	ev := toolexec.Parse(args, envx.Get(env, "TOOLEXEC_IMPORTPATH"))
+// Try dispatches the tool invocation ev, as parsed by the toolexec wrapper,
+// when it is a selected compile. It reads the compile view cached on ev and
+// never parses the arguments itself. stdout and stderr receive only the
+// compile's own output.
+func (d *Dispatcher) Try(ev *toolexec.Event, env []string, stdout, stderr io.Writer) Outcome {
 	if ev.Tool != executor.ToolCompile || ev.VersionProbe {
 		return Outcome{Reason: "local"}
 	}
@@ -138,11 +139,11 @@ func (d *Dispatcher) Try(args, env []string, stdout, stderr io.Writer) Outcome {
 	if d.cfg.URL == "" {
 		return Outcome{Reason: "no_url"}
 	}
-	p, err := plan(ev.Args)
+	p, err := plan(ev)
 	if err != nil {
 		return Outcome{Reason: planReason(err), Err: err}
 	}
-	version, err := versionFull(args[0], env)
+	version, err := versionFull(ev.Path, env)
 	if err != nil {
 		return Outcome{Reason: "version_probe", Err: err}
 	}
@@ -211,7 +212,7 @@ func planReason(err error) string {
 		return "unsupported_flag:" + detail(errUnsupportedFlag)
 	case errors.Is(err, toolexec.ErrResponseFile):
 		return "response_file"
-	case errors.Is(err, toolexec.ErrNoTrimpath):
+	case errors.Is(err, errNoTrimpath):
 		return "no_trimpath"
 	case errors.Is(err, errOutsideTrimpath):
 		return "outside_trimpath"

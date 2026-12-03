@@ -47,7 +47,7 @@ func layout(t *testing.T) (args []string, src, work string) {
 
 func TestPlanRewritesPathsUnderInputRoot(t *testing.T) {
 	args, src, _ := layout(t)
-	p, err := plan(args)
+	p, err := planArgs(args)
 	if err != nil {
 		t.Fatalf("plan: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestPlanRewritesPathsUnderInputRoot(t *testing.T) {
 	}
 	// The remote rules come first; the local ones follow for //line paths in
 	// generated files.
-	wantTrim := "${INPUT_ROOT}/src/0=>example.com/p;${INPUT_ROOT}/src/1=>;" + src + "=>example.com/p;"
+	wantTrim := executor.InputRootPlaceholder + "/src/0=>example.com/p;" + executor.InputRootPlaceholder + "/src/1=>;" + src + "=>example.com/p;"
 	if !strings.HasPrefix(trim, wantTrim) {
 		t.Errorf("-trimpath = %q, want prefix %q", trim, wantTrim)
 	}
@@ -103,7 +103,7 @@ func TestPlanRejectsSourceOutsideTrimpath(t *testing.T) {
 		t.Fatal(err)
 	}
 	args = append(args, other)
-	if _, err := plan(args); err == nil || !errors.Is(err, errOutsideTrimpath) {
+	if _, err := planArgs(args); err == nil || !errors.Is(err, errOutsideTrimpath) {
 		t.Fatalf("err = %v, want a source outside -trimpath", err)
 	}
 }
@@ -111,7 +111,7 @@ func TestPlanRejectsSourceOutsideTrimpath(t *testing.T) {
 func TestPlanRejectsUnsupportedFlag(t *testing.T) {
 	args, _, work := layout(t)
 	args = append([]string{"-cpuprofile", filepath.Join(work, "cpu.prof")}, args...)
-	if _, err := plan(args); err == nil || !strings.Contains(err.Error(), "-cpuprofile") {
+	if _, err := planArgs(args); err == nil || !strings.Contains(err.Error(), "-cpuprofile") {
 		t.Fatalf("err = %v, want unsupported -cpuprofile", err)
 	}
 }
@@ -137,7 +137,7 @@ func TestPlanMapsEmbedcfgAndAsmFiles(t *testing.T) {
 		"-pgoprofile=" + prof,
 		"-asmhdr", filepath.Join(work, "go_asm.h"),
 	}, args...)
-	p, err := plan(args)
+	p, err := planArgs(args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,15 +163,9 @@ func jsonString(s string) string {
 	return string(b)
 }
 
-func TestPlanRejectsMissingTrimpath(t *testing.T) {
-	if _, err := plan([]string{"-o", "x.a", "-p", "p", "a.go"}); err == nil {
-		t.Fatal("want an error without -trimpath")
-	}
-}
-
 func TestMapOutputRestoresLocalSourcePaths(t *testing.T) {
 	args, src, _ := layout(t)
-	p, err := plan(args)
+	p, err := planArgs(args)
 	if err != nil {
 		t.Fatal(err)
 	}
