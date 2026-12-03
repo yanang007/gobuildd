@@ -39,13 +39,10 @@ func NewInvocation(ev Event, env []string, dir string, stdin io.Reader, stdout, 
 	return &Invocation{event: ev, env: env, dir: dir, stdin: stdin, stdout: stdout, stderr: stderr}
 }
 
-// Event returns the parsed invocation. Its slices are copies, so changing
-// them does not change what Exec runs or what other interceptors see.
+// Event returns the parsed invocation. It is a copy (Event.Clone), so
+// changing it does not change what Exec runs or what other interceptors see.
 func (inv *Invocation) Event() Event {
-	ev := inv.event
-	ev.Args = append([]string(nil), ev.Args...)
-	ev.Outputs = append([]string(nil), ev.Outputs...)
-	return ev
+	return inv.event.Clone()
 }
 
 // Env returns a copy of the tool's environment.

@@ -22,9 +22,11 @@ import (
 type Event = toolexec.Event
 
 // Hook observes tool invocations. It gets copies of the event and result and
-// cannot change the invocation (ADR 0006). Each wrapper process runs exactly
-// one tool, so a hook may keep per-invocation state in itself between Before
-// and After. Errors and panics go to Options.Warn and never fail the tool.
+// cannot change the invocation (ADR 0006). The copies share the event's
+// cached compile view, so reading it does not parse the arguments again.
+// Each wrapper process runs exactly one tool, so a hook may keep
+// per-invocation state in itself between Before and After. Errors and
+// panics go to Options.Warn and never fail the tool.
 type Hook interface {
 	Before(ev Event) error
 	After(ev Event, res Result) error
@@ -43,7 +45,8 @@ type Result struct {
 
 // Options configures Run.
 type Options struct {
-	// Trace turns on parsing and hooks. Off, Run only runs the tool.
+	// Trace turns on hooks. Off, and without Dispatch, Run only runs the
+	// tool.
 	Trace bool
 	Hooks []Hook
 
@@ -51,10 +54,11 @@ type Options struct {
 	Stdout, Stderr io.Writer
 	Env            []string // tool environment; nil means os.Environ()
 
-	// Dispatch, when set, may run the tool elsewhere (ADR 0010). It returns
-	// handled=false to have Run compile locally. It must write only the
-	// tool's own output to stdout and stderr.
-	Dispatch func(args, env []string, stdout, stderr io.Writer) (handled bool, exitCode int, decision string)
+	// Dispatch, when set, may run the tool elsewhere (ADR 0010). It gets a
+	// copy of the parsed invocation that shares its cached compile view. It
+	// returns handled=false to have Run compile locally. It must write only
+	// the tool's own output to stdout and stderr.
+	Dispatch func(ev *Event, env []string, stdout, stderr io.Writer) (handled bool, exitCode int, decision string)
 
 	// Warn receives hook errors and panics; nil drops them. It must not be
 	// the tool's stderr: go caches a compile's or link's output and replays
@@ -63,9 +67,10 @@ type Options struct {
 }
 
 // Run runs the tool args[0] with args[1:], the given stdio and environment,
-// and returns its exit code. With opts.Trace it parses the invocation and
-// calls each hook's Before and After around the tool. Run itself never
-// writes to stdout: the tool's -V=full output is part of every action ID.
+// and returns its exit code. With opts.Trace or opts.Dispatch it parses the
+// invocation once, and with opts.Trace it calls each hook's Before and After
+// around the tool. Run itself never writes to stdout: the tool's -V=full
+// output is part of every action ID.
 func Run(args []string, opts Options) int {
 	if len(args) == 0 {
 		fmt.Fprintln(opts.Stderr, "gobuildd toolexec: missing tool")
@@ -75,28 +80,30 @@ func Run(args []string, opts Options) int {
 	if env == nil {
 		env = os.Environ()
 	}
-	if !opts.Trace {
-		if opts.Dispatch != nil {
-			if handled, code, _ := opts.Dispatch(args, env, opts.Stdout, opts.Stderr); handled {
-				return code
-			}
-		}
+	if !opts.Trace && opts.Dispatch == nil {
 		_, err := runTool(args, env, opts)
 		return exitCode(err, opts.Stderr)
 	}
 	ev := toolexec.Parse(args, envx.Get(env, "TOOLEXEC_IMPORTPATH"))
+	if !opts.Trace {
+		if handled, code, _ := dispatch(opts, ev, env); handled {
+			return code
+		}
+		_, err := runTool(args, env, opts)
+		return exitCode(err, opts.Stderr)
+	}
 	for _, h := range opts.Hooks {
-		callHook(opts.Warn, "before", func() error { return h.Before(copyEvent(ev)) })
+		callHook(opts.Warn, "before", func() error { return h.Before(ev.Clone()) })
 	}
 	res := Result{Start: time.Now()}
 	if opts.Dispatch != nil {
 		var handled bool
 		var code int
-		handled, code, res.Dispatch = opts.Dispatch(args, env, opts.Stdout, opts.Stderr)
+		handled, code, res.Dispatch = dispatch(opts, ev, env)
 		if handled {
 			res.End, res.ExitCode = time.Now(), code
 			for _, h := range opts.Hooks {
-				callHook(opts.Warn, "after", func() error { return h.After(copyEvent(ev), res) })
+				callHook(opts.Warn, "after", func() error { return h.After(ev.Clone(), res) })
 			}
 			return code
 		}
@@ -110,9 +117,17 @@ func Run(args []string, opts Options) int {
 		res.Err = err
 	}
 	for _, h := range opts.Hooks {
-		callHook(opts.Warn, "after", func() error { return h.After(copyEvent(ev), res) })
+		callHook(opts.Warn, "after", func() error { return h.After(ev.Clone(), res) })
 	}
 	return res.ExitCode
+}
+
+// dispatch calls opts.Dispatch with its own copy of ev. Each hook and the
+// dispatcher get their own Clone, so none can change what another sees;
+// the clones share the cached compile view.
+func dispatch(opts Options, ev Event, env []string) (bool, int, string) {
+	d := ev.Clone()
+	return opts.Dispatch(&d, env, opts.Stdout, opts.Stderr)
 }
 
 func runTool(args, env []string, opts Options) (rusage.Usage, error) {
@@ -149,12 +164,4 @@ func callHook(warn io.Writer, phase string, f func() error) {
 	if err := f(); err != nil {
 		fmt.Fprintf(warn, "gobuildd toolexec: %s hook: %v\n", phase, err)
 	}
-}
-
-// copyEvent gives each hook its own slices, so no hook can change what the
-// next one sees.
-func copyEvent(ev Event) Event {
-	ev.Args = append([]string(nil), ev.Args...)
-	ev.Outputs = append([]string(nil), ev.Outputs...)
-	return ev
 }

@@ -591,14 +591,13 @@ func TestParseCompile_ResponseFile(t *testing.T) {
 	}
 }
 
-func TestParseCompile_MissingTrimpath(t *testing.T) {
-	args := []string{"-p", "main", "-o", "out.a", "main.go"}
-	_, err := toolexec.ParseCompile(args)
-	if err == nil {
-		t.Fatal("expected an error when -trimpath is missing")
+func TestParseCompile_MissingTrimpathIsNotAnError(t *testing.T) {
+	c, err := toolexec.ParseCompile([]string{"-p", "main", "-o", "out.a", "main.go"})
+	if err != nil {
+		t.Fatalf("ParseCompile: %v; a missing -trimpath is a fact, not an error", err)
 	}
-	if !strings.Contains(err.Error(), "trimpath") {
-		t.Errorf("error should mention trimpath, got %v", err)
+	if len(c.Trimpath) != 0 || c.Output != "out.a" || len(c.Sources) != 1 {
+		t.Errorf("got %+v, want output out.a, one source and no -trimpath rules", c)
 	}
 }
 
@@ -681,35 +680,54 @@ func TestFormatTrimpathRoundTrip(t *testing.T) {
 	}
 }
 
-func TestCheckCompileInRootAcceptsAPlannedCommand(t *testing.T) {
-	cmd := []string{
-		"-o", "out/_pkg_.a", "-trimpath", "${INPUT_ROOT}/src/0=>example.com/p;/client/src=>example.com/p",
-		"-p", "example.com/p", "-lang=go1.25", "-complete", "-buildid", "a/a", "-goversion", "go1.25.12",
-		"-c=4", "-nolocalimports", "-importcfg", "importcfg", "-embedcfg", "embedcfg",
-		"-pgoprofile=files/0/default.pgo", "-asmhdr", "out/go_asm.h", "-dwarf=false", "-pack",
-		"src/0/a.go", "src/0/b.go",
+func TestCompileFlagKind(t *testing.T) {
+	for name, want := range map[string]toolexec.FlagKind{
+		"-pack":           toolexec.FlagBool,
+		"-p":              toolexec.FlagValue,
+		"-memprofilerate": toolexec.FlagValue,
+		"-dwarf":          toolexec.FlagOptional,
+		"-importcfg":      toolexec.FlagInput,
+		"-pgoprofile":     toolexec.FlagInput,
+		"-o":              toolexec.FlagOutput,
+		"-asmhdr":         toolexec.FlagOutput,
+		"-cpuprofile":     toolexec.FlagPath,
+		"-I":              toolexec.FlagPath,
+	} {
+		if got, ok := toolexec.CompileFlagKind(name); !ok || got != want {
+			t.Errorf("CompileFlagKind(%q) = %v, %v; want %v, true", name, got, ok, want)
+		}
 	}
-	if err := toolexec.CheckCompileInRoot(cmd); err != nil {
-		t.Fatalf("a planned command was refused: %v", err)
+	for _, name := range []string{"-newflag", "", "--", "p"} {
+		if _, ok := toolexec.CompileFlagKind(name); ok {
+			t.Errorf("CompileFlagKind(%q) reports a known flag", name)
+		}
 	}
 }
 
-func TestCheckCompileInRootRefusesPathsOutsideTheRoot(t *testing.T) {
-	base := []string{"-p", "p", "-trimpath", "${INPUT_ROOT}/src/0=>p", "-importcfg", "importcfg"}
-	for name, extra := range map[string][]string{
-		"absolute output":       {"-o", "/home/srv/.cache/go-build/ab/abc-d", "src/0/a.go"},
-		"windows output":        {"-o", `C:\Users\srv\AppData\Local\go-build\x`, "src/0/a.go"},
-		"escaping output":       {"-o", "../other-action/_pkg_.a", "src/0/a.go"},
-		"absolute source":       {"-o", "out/a.a", "/etc/passwd"},
-		"absolute input flag":   {"-o", "out/a.a", "-embedcfg=/srv/secret.json", "src/0/a.go"},
-		"path flag":             {"-o", "out/a.a", "-cpuprofile", "out/cpu.prof", "src/0/a.go"},
-		"second object":         {"-o", "out/a.a", "-linkobj", "out/a.o", "src/0/a.go"},
-		"import dir":            {"-o", "out/a.a", "-I", "/srv", "src/0/a.go"},
-		"placeholder in source": {"-o", "out/a.a", "${INPUT_ROOT}/../x.go"},
-		"unknown flag":          {"-o", "out/a.a", "-newflag", "src/0/a.go"},
+func TestMatchTrimpathMatchesLikeCompile(t *testing.T) {
+	rules := []toolexec.TrimpathRule{
+		{Prefix: `C:\w\b001\`, Replacement: "example.com/p"}, // trailing separator: matches nothing
+		{Prefix: `C:\w\b001`, Replacement: ""},
+		{Prefix: `/src/P`, Replacement: "example.com/q"},
+	}
+	for _, c := range []struct {
+		p    string
+		i    int
+		rest string
+		ok   bool
+	}{
+		{`C:\w\b001\_testmain.go`, 1, "_testmain.go", true},
+		{`c:/W/B001/x.go`, 1, "x.go", true},  // separators and case fold
+		{`/src/p/a\b.go`, 2, "a/b.go", true}, // a backslash is a separator on every OS
+		{`/src/pkg/a.go`, 0, "", false},      // not a path prefix
+		{`C:\w\b001`, 0, "", false},          // the prefix itself: empty remainder
+		{`C:\w\b001\..\x.go`, 0, "", false},  // escapes its rule
+		{`/src/p/..`, 0, "", false},          // the rule's parent
+		{`/elsewhere/x.go`, 0, "", false},    // under no rule
 	} {
-		if err := toolexec.CheckCompileInRoot(append(append([]string{}, base...), extra...)); err == nil {
-			t.Errorf("%s: accepted", name)
+		i, rest, ok := toolexec.MatchTrimpath(rules, c.p)
+		if i != c.i || rest != c.rest || ok != c.ok {
+			t.Errorf("MatchTrimpath(%q) = %d, %q, %v; want %d, %q, %v", c.p, i, rest, ok, c.i, c.rest, c.ok)
 		}
 	}
 }

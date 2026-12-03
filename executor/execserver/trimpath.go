@@ -2,7 +2,6 @@ package execserver
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"go/scanner"
 	"go/token"
@@ -14,16 +13,27 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
-func stageCommand(command []string, root string) ([]string, error) {
-	c, err := toolexec.ParseCompile(command)
-	if errors.Is(err, toolexec.ErrNoTrimpath) {
-		return command, nil
-	}
+// compileEvent parses an action's compile command, which comes without the
+// tool path, into an Event for stageCommand.
+func compileEvent(command []string) toolexec.Event {
+	return toolexec.Parse(append([]string{executor.ToolCompile}, command...), "")
+}
+
+// stageCommand fills the input root into the -trimpath of the compile ev,
+// adding rules for foreign line directives. A command without -trimpath
+// passes through unchanged.
+func stageCommand(ev toolexec.Event, root string) ([]string, error) {
+	command := ev.Args
+	c, err := ev.Compile()
 	if err != nil {
 		return nil, err
+	}
+	if c == nil || len(c.Trimpath) == 0 {
+		return command, nil
 	}
 	var foreign []toolexec.TrimpathRule
 	for _, rule := range c.Trimpath {
@@ -41,7 +51,7 @@ func stageCommand(command []string, root string) ([]string, error) {
 	}
 	return toolexec.RewriteCompileArgs(command, func(flag, value string) (string, error) {
 		if flag == "-trimpath" {
-			value = strings.ReplaceAll(value, InputRootPlaceholder, root)
+			value = strings.ReplaceAll(value, executor.InputRootPlaceholder, root)
 			if len(aliases) > 0 {
 				value = toolexec.FormatTrimpath(aliases) + ";" + value
 			}

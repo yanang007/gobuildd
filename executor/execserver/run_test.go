@@ -99,7 +99,7 @@ func TestRunnerCompilesAndTrimpathSubstitution(t *testing.T) {
 	action := executor.Action{
 		Command: []string{
 			"-o", "_pkg_.a",
-			"-trimpath", "${INPUT_ROOT}=>p",
+			"-trimpath", executor.InputRootPlaceholder + "=>p",
 			"-p", "p",
 			"-importcfg", "importcfg",
 			"-nolocalimports", "-complete", "-pack",
@@ -127,7 +127,7 @@ func TestRunnerCompilesAndTrimpathSubstitution(t *testing.T) {
 		t.Fatal("empty output archive")
 	}
 	// The input root absolute path must not leak into the archive: the
-	// -trimpath ${INPUT_ROOT} prefix is trimmed to "p".
+	// -trimpath executor.InputRootPlaceholder prefix is trimmed to "p".
 	if bytes.Contains(out, []byte(runner.Root())) {
 		t.Error("archive contains the input root path; -trimpath not applied")
 	}
@@ -148,7 +148,7 @@ func TestRunnerTrimsForeignLineDirectivesLikeNativeOnes(t *testing.T) {
 		if err := cas.Put(dg, bytes.NewReader(src)); err != nil {
 			t.Fatal(err)
 		}
-		trim := "${INPUT_ROOT}/src=>generated;" + prefix + "=>example.com/p"
+		trim := executor.InputRootPlaceholder + "/src=>generated;" + prefix + "=>example.com/p"
 		res, err := runner.Run(t.Context(), executor.Action{
 			Toolchain: version,
 			Command:   []string{"-trimpath=" + trim, "-p", "p", "-pack", "-o", "out.a", "src/generated.go"},
@@ -184,8 +184,8 @@ func TestRunnerDoesNotExpandPlaceholderOutsideTrimpath(t *testing.T) {
 	}
 	staged, err := runner.StageCommand(executor.Action{
 		Command: []string{
-			"-trimpath", "${INPUT_ROOT}=>p",
-			"-p", "${INPUT_ROOT}/weird",
+			"-trimpath", executor.InputRootPlaceholder + "=>p",
+			"-p", executor.InputRootPlaceholder + "/weird",
 			"p.go",
 		},
 		Toolchain: versionFull(t),
@@ -206,7 +206,7 @@ func TestRunnerDoesNotExpandPlaceholderOutsideTrimpath(t *testing.T) {
 	if !strings.Contains(trimVal, "C:\\staged\\root") && !strings.Contains(trimVal, "C:/staged/root") {
 		t.Errorf("-trimpath value %q did not get the input root", trimVal)
 	}
-	if pVal != "${INPUT_ROOT}/weird" {
+	if pVal != executor.InputRootPlaceholder+"/weird" {
 		t.Errorf("-p value was expanded to %q; placeholder must survive outside -trimpath", pVal)
 	}
 }

@@ -1,6 +1,7 @@
 package toolexec_test
 
 import (
+	"errors"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -20,7 +21,7 @@ func TestParseCompile(t *testing.T) {
 		"-lang=go1.25", "-buildid", "kmVfBRelyfAye65gObxe/kmVfBRelyfAye65gObxe", "-goversion", "go1.25.12",
 		"-c=4", "-nolocalimports", "-importcfg", `$WORK\b002\importcfg`, "-pack", `C:\src\greet\greet.go`}
 	got := toolexec.Parse(args, "example.com/fixture/greet")
-	want := toolexec.Event{
+	wantHeader := header{
 		Tool:       "compile",
 		Known:      true,
 		Path:       args[0],
@@ -30,8 +31,103 @@ func TestParseCompile(t *testing.T) {
 		BuildID:    "kmVfBRelyfAye65gObxe/kmVfBRelyfAye65gObxe",
 		ActionID:   "kmVfBRelyfAye65gObxe",
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("Parse compile:\n got %+v\nwant %+v", got, want)
+	if h := headerOf(got); !reflect.DeepEqual(h, wantHeader) {
+		t.Fatalf("Parse compile header:\n got %+v\nwant %+v", h, wantHeader)
+	}
+	c, err := got.Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &toolexec.Compile{
+		Package:   "example.com/fixture/greet",
+		Lang:      "go1.25",
+		GoVersion: "go1.25.12",
+		BuildID:   "kmVfBRelyfAye65gObxe/kmVfBRelyfAye65gObxe",
+		Output:    `$WORK\b002\_pkg_.a`,
+		Importcfg: `$WORK\b002\importcfg`,
+		Sources:   []string{`C:\src\greet\greet.go`},
+		Trimpath:  []toolexec.TrimpathRule{{Prefix: `$WORK\b002`, Replacement: ""}},
+		Flags: []toolexec.CompileFlag{
+			{Name: "-o", Value: `$WORK\b002\_pkg_.a`, Kind: toolexec.FlagOutput},
+			{Name: "-trimpath", Value: `$WORK\b002=>`, Kind: toolexec.FlagValue},
+			{Name: "-p", Value: "example.com/fixture/greet", Kind: toolexec.FlagValue},
+			{Name: "-lang", Value: "go1.25", Kind: toolexec.FlagValue},
+			{Name: "-buildid", Value: "kmVfBRelyfAye65gObxe/kmVfBRelyfAye65gObxe", Kind: toolexec.FlagValue},
+			{Name: "-goversion", Value: "go1.25.12", Kind: toolexec.FlagValue},
+			{Name: "-c", Value: "4", Kind: toolexec.FlagValue},
+			{Name: "-importcfg", Value: `$WORK\b002\importcfg`, Kind: toolexec.FlagInput},
+		},
+	}
+	if !reflect.DeepEqual(c, want) {
+		t.Fatalf("Parse compile view:\n got %+v\nwant %+v", c, want)
+	}
+}
+
+// header is the part of an Event that Parse sets eagerly.
+type header struct {
+	Tool         string
+	Known        bool
+	Path         string
+	Args         []string
+	ImportPath   string
+	Outputs      []string
+	BuildID      string
+	ActionID     string
+	VersionProbe bool
+}
+
+func headerOf(ev toolexec.Event) header {
+	return header{ev.Tool, ev.Known, ev.Path, ev.Args, ev.ImportPath, ev.Outputs, ev.BuildID, ev.ActionID, ev.VersionProbe}
+}
+
+func TestParseCompileOutputsIncludeAsmhdr(t *testing.T) {
+	args := []string{toolDir + "compile.exe", "-o", `$WORK\b002\_pkg_.a`, "-trimpath", `$WORK\b002=>`,
+		"-p", "internal/abi", "-symabis", `$WORK\b002\symabis`, "-asmhdr", `$WORK\b002\go_asm.h`,
+		"-pack", `C:\go\src\internal\abi\abi.go`}
+	got := toolexec.Parse(args, "internal/abi")
+	if want := []string{`$WORK\b002\_pkg_.a`, `$WORK\b002\go_asm.h`}; !reflect.DeepEqual(got.Outputs, want) {
+		t.Errorf("outputs = %q, want %q", got.Outputs, want)
+	}
+}
+
+func TestParseCachesTheCompileError(t *testing.T) {
+	args := []string{toolDir + "compile.exe", "-o", "x.a", "-trimpath", "a=>b", "-newflag", "a.go"}
+	got := toolexec.Parse(args, "p")
+	c, err := got.Compile()
+	if c != nil {
+		t.Errorf("Compile() = %+v for arguments that do not parse, want nil", c)
+	}
+	if !errors.Is(err, toolexec.ErrUnknownFlag) {
+		t.Errorf("Compile() error = %v, want ErrUnknownFlag", err)
+	}
+	if _, again := got.Compile(); again != err {
+		t.Errorf("second Compile() error = %v, want the cached %v", again, err)
+	}
+}
+
+func TestParseCompileWithoutTrimpathHasNoRules(t *testing.T) {
+	got := toolexec.Parse([]string{toolDir + "compile.exe", "-o", "x.a", "-p", "p", "a.go"}, "p")
+	c, err := got.Compile()
+	if err != nil {
+		t.Fatalf("Compile() error = %v; a missing -trimpath is a fact, not an error", err)
+	}
+	if c == nil || len(c.Trimpath) != 0 || c.Output != "x.a" {
+		t.Errorf("Compile() = %+v, want output x.a and no -trimpath rules", c)
+	}
+}
+
+func TestInvocationEventDoesNotShareTheCompile(t *testing.T) {
+	ev := toolexec.Parse([]string{toolDir + "compile.exe", "-o", "x.a", "-trimpath", "a=>b", "a.go"}, "p")
+	inv := toolexec.NewInvocation(ev, nil, "", nil, nil, nil)
+	ev1 := inv.Event()
+	first, _ := ev1.Compile()
+	first.Sources[0] = "evil.go"
+	first.Trimpath[0].Prefix = "evil"
+	first.Flags[0].Value = "evil.a"
+	ev2 := inv.Event()
+	second, _ := ev2.Compile()
+	if second.Sources[0] != "a.go" || second.Trimpath[0].Prefix != "a" || second.Flags[0].Value != "x.a" {
+		t.Errorf("a change to one Event copy reached the next: %+v", second)
 	}
 }
 
@@ -42,6 +138,9 @@ func TestParseLink(t *testing.T) {
 	got := toolexec.Parse(args, "example.com/fixture")
 	if got.Tool != "link" || !got.Known {
 		t.Fatalf("tool = %q known=%v, want link known", got.Tool, got.Known)
+	}
+	if c, err := got.Compile(); c != nil || err != nil {
+		t.Errorf("link has a compile view: %+v, %v", c, err)
 	}
 	if want := []string{`$WORK\b001\exe\a.out.exe`}; !reflect.DeepEqual(got.Outputs, want) {
 		t.Errorf("outputs = %q, want %q", got.Outputs, want)

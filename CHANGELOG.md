@@ -10,11 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Go API (unstable):** `protocol/toolexec` runs tools through an interceptor chain: `Invocation`, `Handler`, `Interceptor`, `Chain`, the pass-through terminal `Exec` (ctx cancellation, a bounded wait delay, and shell exit codes: the child's code, 128+N on signal N, 127 not found, 126 not executable, 1 other start failure), `ProcessHook` and `Run`, the main of a `-toolexec` program. The package imports only the standard library, which a test enforces. `examples/noop-toolexec` is the smallest `-toolexec` program built on it. `gobuildd toolexec` behaves as before. See `docs/adr/0011-toolexec-interceptor-chain.md`.
+- **Go API (unstable):** `protocol/toolexec` exports the compile flag table as `FlagKind` (`FlagBool`, `FlagValue`, `FlagOptional`, `FlagInput`, `FlagOutput`, `FlagPath`) with `CompileFlagKind`, and the `-trimpath` matching compile applies as `MatchTrimpath`. `Event.Compile()` returns the compile view of a compile event: `Parse` leaves it unparsed, the first call parses the arguments with `ParseCompile`, and later calls and copies made by `Event.Clone` share the cached result (or error). `Event.Clone` copies an event deeply.
 
 ### Changed
 
+- **Breaking (Go API):** `CheckCompileInRoot` moves from `protocol/toolexec` to `executor`, and `execserver.InputRootPlaceholder` becomes `executor.InputRootPlaceholder`. `toolexec.ParseCompile` no longer fails on a missing `-trimpath`: `Compile.Trimpath` is then empty. A compile `Event.Outputs` now includes the `-asmhdr` file.
+
 - An invalid `GOBUILDD_DISPATCH_PACKAGES` now fails `gobuildd prog` at startup with an error naming the variable and the bad rule. Before, it was only a warning in the trace session's `warnings.log`, and every compile ran locally. The per-tool toolexec hook still fails open.
 - `GOBUILDD_EXEC_DEMAND` accepts `none` for no rules, like the other rule variables. One parser now decodes `GOBUILDD_SKIP_COMMANDS`, `GOBUILDD_DISPATCH_PACKAGES` and `GOBUILDD_EXEC_DEMAND`, and an invalid value names the variable and the failing rule.
+
+### Removed
+
+- **Breaking (Go API):** `toolexec.ErrNoTrimpath`. Check `len(Compile.Trimpath) == 0` instead; dispatch still falls back with `no_trimpath`.
+
+### Fixed
+
+- A compile using `-memprofilerate`, or any other compile flag without a path, can now be dispatched. Before, dispatch kept its own copy of the flag table, which missed some of these flags and fell back with `unsupported_flag`.
 
 ## [0.9.0] - 2026-12-02
 
