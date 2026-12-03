@@ -1,0 +1,37 @@
+# Tools run through a protocol-level interceptor chain
+
+Tracing, remote dispatch and resource usage grew as special cases inside `internal/toolexec.Run`: read-only hooks, a `Dispatch` callback and an rusage call, each with its own error handling. `gobuildd trace exec` has its own copy of the exit and signal handling, and the executor server will need the same pieces (#136). They now become interceptors in a chain defined by the public, standard-library-only package `protocol/toolexec`. This supersedes [ADR 0006](0006-toolexec-observes-only.md), whose cache-key and stderr rules it keeps, and amends [ADR 0008](0008-toolchain-protocols-public-two-binaries-flag-cli.md): `protocol/toolexec` now also holds the generic runtime that runs a tool through the chain, because the client, `gobuildd trace exec` and the executor share it, and a toolexec program outside this repo should not need gobuildd's internals to run a tool correctly. It still imports only the standard library. gobuildd's own interceptors (tracing, dispatch, rusage) and the client wrapper stay outside `protocol/`.
+
+**Shapes.** The chain follows gRPC's unary interceptors:
+
+```go
+type Handler func(ctx context.Context, inv *Invocation) Result
+type Interceptor func(ctx context.Context, inv *Invocation, next Handler) Result
+func Chain(terminal Handler, interceptors ...Interceptor) Handler // first is outermost
+
+type ProcessHook interface {
+    BeforeStart(cmd *exec.Cmd) error
+    AfterStart(p *os.Process)
+    AfterWait(ps *os.ProcessState, err error)
+}
+
+type Result struct {
+    ExitCode int
+    Signal   os.Signal
+    Err      error
+}
+```
+
+`Exec` is the pass-through terminal handler and `Run` is a toolexec program's main: it parses argv and `TOOLEXEC_IMPORTPATH` once, runs the handler with the process's environment and stdio, prints `Result.Err` and returns `Result.ExitCode`. State travels only through `context.Context` and the `Invocation`; there is no key-value bag. Handlers return one `Result` whose `Err` carries the start or wait failure, rather than `(*Result, error)`, so there is a single way to say that a tool did not run, and a plain non-zero exit is not an error.
+
+**Exit status.** `Exec` uses the shell's conventions: the child's own code; 128+N with `Signal` set when signal N killed it (decoded behind build tags, absent on platforms without signals); 127 when the tool is not found; 126 when it is not executable; 1 for any other start failure. `Exec` kills the tool when ctx is done and waits a bounded delay for its stdio to close.
+
+**Read-only invocation.** The `Event`, environment, directory and stdio are read through accessors, and the event's slices are copies, so an interceptor cannot change what `Exec` runs or what another interceptor sees. To run something else (dispatch), an interceptor returns its own `Result` instead of calling `next`. Interceptors that need the process itself (rusage) register a `ProcessHook` on the invocation with `AddProcessHook`; `Exec` calls `BeforeStart` before starting (an error aborts the run, and the hooks that already ran get no further call), `AfterStart` only when the tool started, and `AfterWait` after waiting for it. `BeforeStart` receives the `*exec.Cmd` so that it can set process attributes such as `SysProcAttr`. It must not change `Path`, `Args`, `Env`, `Dir` or the stdio, because that would change the tool's output and with it the action IDs. This rule is part of the interceptor contract; the package does not enforce it.
+
+**Fixed order, no registry.** The client assembles the chain at startup in a fixed order: tracing, dispatch, rusage, `Exec`. Tracing is outermost so its span covers a dispatched compile; rusage sits inside dispatch so it measures only a local tool. There is no public plugin registry: other programs compose their own chain from the package.
+
+**Error isolation.** Interceptors never rewrite or drop the tool's stdout or stderr (teeing is allowed), because go hashes `-V=full` output into action IDs and replays a compile's stderr on every cache hit. They report their own warnings through an injected logger or writer, never the tool's stderr, and a failure of their own falls back to calling `next`, so it does not fail the tool. `Chain` does not recover panics: an interceptor that can panic recovers itself.
+
+**Spans.** Interceptors depend only on the OpenTelemetry API. Dispatch and rusage write their attributes to `trace.SpanFromContext(ctx)`, a no-op span when tracing is off; the tracing interceptor owns the `TracerProvider`. `protocol/toolexec` itself imports only the standard library, which a test enforces.
+
+**Migration.** `internal/toolexec`, `gobuildd trace exec` and the executor move onto the chain in later tickets; until then their behaviour is unchanged.
