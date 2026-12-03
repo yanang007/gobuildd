@@ -26,10 +26,18 @@ import (
 
 // blockingRemote is a remote backend whose puts block until release is
 // closed. It ignores ctx, like a backend stuck in a syscall would.
+//
+// It counts puts in progress with a mutex rather than a sync.WaitGroup: a
+// put can begin after a dropped upload's close has returned, while the
+// test's cleanup is already waiting, and a WaitGroup forbids an Add from 0
+// concurrent with Wait.
 type blockingRemote struct {
 	release chan struct{}
 	started chan struct{} // receives once per put that began
-	active  sync.WaitGroup
+
+	mu     sync.Mutex
+	active int        // puts in progress
+	idle   *sync.Cond // broadcast when active drops to 0; created lazily on mu
 }
 
 func (b *blockingRemote) Get(_ context.Context, ids [][]byte) ([]backend.GetResult, error) {
@@ -37,12 +45,38 @@ func (b *blockingRemote) Get(_ context.Context, ids [][]byte) ([]backend.GetResu
 }
 
 func (b *blockingRemote) Put(_ context.Context, items []backend.PutItem) ([]error, error) {
-	b.active.Add(1)
-	defer b.active.Done()
+	b.mu.Lock()
+	b.active++
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		if b.active--; b.active == 0 {
+			b.cond().Broadcast()
+		}
+		b.mu.Unlock()
+	}()
 	readAll(items)
 	b.started <- struct{}{}
 	<-b.release
 	return make([]error, len(items)), nil
+}
+
+// wait blocks until no put is in progress. A put that begins later, after
+// release is closed, returns at once.
+func (b *blockingRemote) wait() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for b.active > 0 {
+		b.cond().Wait()
+	}
+}
+
+// cond returns idle, creating it on first use. b.mu must be held.
+func (b *blockingRemote) cond() *sync.Cond {
+	if b.idle == nil {
+		b.idle = sync.NewCond(&b.mu)
+	}
+	return b.idle
 }
 
 func misses(ids [][]byte) []backend.GetResult {
@@ -241,7 +275,7 @@ func TestDrainTimeoutDropsPendingUploads(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		close(remote.release)
-		remote.active.Wait()
+		remote.wait()
 		for i := 0; i < 50 && os.RemoveAll(dir) != nil; i++ {
 			time.Sleep(20 * time.Millisecond)
 		}
