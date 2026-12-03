@@ -19,13 +19,22 @@ What the cache stores for one action ID: the output content plus its output ID, 
 What sort of entry an object is, such as a package index or a compiled package, recognized from the first bytes of its content when it is stored. It decides whether an object is worth sharing with other machines.
 
 **Protocol package**:
-A public package under `protocol/` that implements an interface defined by the Go toolchain, not by gobuildd: the GOCACHEPROG protocol, the `-toolexec` arguments, or the GOCACHE disk format and its entry kinds. Protocol packages import nothing else from gobuildd, and their API is unstable.
+A public package under `protocol/` that implements an interface defined by the Go toolchain, not by gobuildd: the GOCACHEPROG protocol, the `-toolexec` arguments, or the GOCACHE disk format and its entry kinds. It may also hold the generic runtime every user of that interface needs, such as the interceptor chain in `protocol/toolexec`. Protocol packages import nothing else from gobuildd, and their API is unstable.
 
 **Cache backend**:
 One place objects can be stored and looked up, such as the local disk or a remote server.
 
 **Chain**:
-An ordered list of cache backends consulted in turn. The first cache backend is always the local disk, because `go` needs every hit as a file on disk.
+An ordered list of cache backends consulted in turn (`cache/chain`). The first cache backend is always the local disk, because `go` needs every hit as a file on disk. Not the interceptor chain.
+
+**Invocation**:
+One tool run as `go` passed it to a `-toolexec` program: the parsed event, environment, directory and stdio. Interceptors can read it but not change it.
+
+**Interceptor**:
+One step of the interceptor chain. It runs code around the next step, or returns its own result without running it. It never rewrites or drops the tool's output.
+
+**Interceptor chain**:
+The interceptors one invocation runs through, around the pass-through `Exec`, composed with `toolexec.Chain`. Not the cache chain.
 
 **Batch**:
 A set of objects carried by one request, in either direction. Every cache backend call and every request on the wire is a batch; a single object is a batch of one.

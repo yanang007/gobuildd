@@ -17,6 +17,9 @@ import (
 const recordDirEnv = "TOOLEXEC_TEST_RECORD_DIR"
 
 func TestMain(m *testing.M) {
+	if mode := os.Getenv(helperEnv); mode != "" {
+		os.Exit(runHelper(mode))
+	}
 	if dir := os.Getenv(recordDirEnv); dir != "" {
 		os.Exit(runWrapper(dir, os.Args[1:]))
 	}

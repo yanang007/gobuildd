@@ -11,3 +11,5 @@
 **Not now.** Rewriting arguments or replacing execution (remote compilation, source instrumentation) would need a different `-V=full` and a separate decision. The event model keeps room for an execution hook later, but none is built.
 
 _Superseded for `compile` by [ADR 0010](0010-remote-compile-dispatch.md): toolexec may dispatch the compile of selected packages to an executor. It keeps `-V=full` unchanged, produces byte-identical output, never writes to the tool's stderr and keeps the zero-cost path when dispatch is off. Source instrumentation remains out of scope._
+
+_Superseded by [ADR 0011](0011-toolexec-interceptor-chain.md): tools run through an interceptor chain in `protocol/toolexec`. Its cache-key and stderr rules are kept as the interceptor contract._
