@@ -1,23 +1,25 @@
 package tracecmd
 
 import (
-	"errors"
+	"context"
 	"fmt"
-	"os"
-	"os/exec"
-	"os/signal"
-	"syscall"
+	"sync"
 
-	"github.com/yanang007/gobuildd/internal/rusage"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
+
+	"github.com/yanang007/gobuildd/executor/rusage"
+	"github.com/yanang007/gobuildd/executor/sigforward"
 	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/tracing"
+	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
-// Exit codes of `trace exec` when the command does not exit by itself.
-const (
-	exitCannotRun = 127 // the command could not be started, as in sh
-	exitSignal    = 128 // plus the signal number, as in sh
-)
+// exitCannotRun is the exit code of `trace exec` when it cannot set up the
+// command at all, as sh's 127. Once the command runs, the exit code is the
+// one Exec reports.
+const exitCannotRun = 127
 
 // execCmd runs `trace exec [--go] [--preset names]... [-n name] [-s service]
 // [-a k=v]... -- cmd args`: Begin a span, run cmd with TRACEPARENT set to it
@@ -61,63 +63,66 @@ func execSpan(argv []string, sf SpanFlags, opts Options) int {
 		environ = append(append([]string(nil), opts.Environ...), tracectx.TraceparentEnv+"="+tp)
 	}
 
-	code, usage, runErr := run(argv, environ, opts)
+	res, usage := run(argv, environ, opts)
+	// The command's own non-zero exit is not an error of trace exec; a start
+	// failure, a signal or a wait failure is, and is reported as the tool
+	// spans report it.
+	var runErr error
+	if out := toolexec.Classify(res); !out.Exited {
+		runErr = out.Err
+	}
 	if runErr != nil {
 		fmt.Fprintf(opts.Stderr, "gobuildd trace exec: %v\n", runErr)
 	}
 	if beginErr != nil {
-		return code
+		return res.ExitCode
 	}
 
-	attrs := []tracing.Attr{{Key: tracing.ExitCodeAttr, Value: tracing.Int(int64(code))}}
-	status := tracing.ExitStatus(code, runErr)
-	_, err := closeSpan("exec", environ, attrs, &usage, status, func(outermost bool) bool { return outermost }, opts.Stderr)
+	attrs := []tracing.Attr{{Key: tracing.ExitCodeAttr, Value: tracing.Int(int64(res.ExitCode))}}
+	status := tracing.ExitStatus(res.ExitCode, runErr)
+	_, err := closeSpan("exec", environ, attrs, usage, status, func(outermost bool) bool { return outermost }, opts.Stderr)
 	if err != nil {
 		warn(opts.Stderr, "exec", err)
 	}
-	return code
+	return res.ExitCode
 }
 
-// run runs argv with environ and the given stdio, forwarding interrupt and
-// terminate signals to it, and returns its exit code and resource usage.
-// The error, if any, says why the command did not exit normally.
-func run(argv, environ []string, opts Options) (int, rusage.Usage, error) {
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Env = environ
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = opts.Stdin, opts.Stdout, opts.Stderr
+// run runs argv with environ and the given stdio through the shared
+// interceptor chain: executor/sigforward forwards interrupt and terminate
+// signals to the command, so this process survives them to close and
+// export the span, and executor/rusage measures the command. It returns
+// Exec's Result and the resource usage attributes, none when the command
+// did not start.
+func run(argv, environ []string, opts Options) (toolexec.Result, []tracing.Attr) {
+	inv := toolexec.NewInvocation(toolexec.Event{Path: argv[0], Args: argv[1:]}, environ, "", opts.Stdin, opts.Stdout, opts.Stderr)
+	span := &usageSpan{}
+	ctx := trace.ContextWithSpan(context.Background(), span)
+	res := toolexec.Chain(toolexec.Exec, sigforward.Interceptor(), rusage.Interceptor())(ctx, inv)
+	return res, span.attrs()
+}
 
-	// Catch the signals for as long as the command runs, so this process
-	// survives them to close and export the span.
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(sigs)
+// usageSpan is the recording span the rusage interceptor writes to. It only
+// collects attributes, which closeSpan adds to the command span: that span
+// lives in the trace session's spool, opened by Begin and closed by another
+// process's End as well as this one's, not as an OpenTelemetry span.
+type usageSpan struct {
+	noop.Span
 
-	done := make(chan struct{})
-	usage, err := rusage.Run(cmd, func() {
-		go func() {
-			for {
-				select {
-				case s := <-sigs:
-					// On Windows a console Ctrl+C already reaches the child, and
-					// Signal(os.Interrupt) is unsupported; the error is ignored.
-					_ = cmd.Process.Signal(s)
-				case <-done:
-					return
-				}
-			}
-		}()
-	})
-	close(done)
-	if cmd.ProcessState == nil {
-		return exitCannotRun, usage, err // it did not start
-	}
+	mu  sync.Mutex
+	kvs []attribute.KeyValue
+}
 
-	var exitErr *exec.ExitError
-	if err != nil && !errors.As(err, &exitErr) {
-		return exitCannotRun, usage, err
-	}
-	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-		return exitSignal + int(ws.Signal()), usage, fmt.Errorf("killed by %v", ws.Signal())
-	}
-	return cmd.ProcessState.ExitCode(), usage, nil
+func (*usageSpan) IsRecording() bool { return true }
+
+func (s *usageSpan) SetAttributes(kv ...attribute.KeyValue) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.kvs = append(s.kvs, kv...)
+}
+
+// attrs returns the collected attributes as span attributes.
+func (s *usageSpan) attrs() []tracing.Attr {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return tracing.FromOTel(s.kvs)
 }

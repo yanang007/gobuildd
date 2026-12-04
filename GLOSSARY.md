@@ -70,7 +70,7 @@ The spans of one trace collected on one machine, from the first `gobuildd trace 
 The files in a trace session's directory, one per process, holding finished spans until they are exported.
 
 **Executor**:
-A component that executes a toolexec invocation. On the client these are the interceptors under `executor/` (`executor/tracing`, `executor/rusage`) around the pass-through `Exec`; the remote executor, built into `gobuildd-server`, executes a dispatched invocation on behalf of a client machine and in v1 runs only `compile`.
+A component that executes a toolexec invocation. On the client these are the interceptors under `executor/` (`executor/tracing`, `executor/rusage`, and `executor/sigforward` for `gobuildd trace exec`) around the pass-through `Exec`; the remote executor, built into `gobuildd-server`, executes a dispatched invocation on behalf of a client machine and in v1 runs only `compile`.
 
 **Action**:
 One tool run sent to the remote executor: the command arguments, an allowlisted environment, the platform (tool, `-V=full`, target), the input files by digest under the input root, and the expected outputs. Not to be confused with the build step an action ID names.
