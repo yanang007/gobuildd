@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	toolusage "github.com/yanang007/gobuildd/executor/rusage"
@@ -40,7 +39,8 @@ func RunToolexec(args []string) int {
 
 // Toolexec runs one tool through the chain of ADR 0011 in its fixed order:
 // tracing, dispatch, rusage, Exec. It is the chain's composition root: it
-// reads the trace configuration and TRACEPARENT once, creates the
+// reads the trace and dispatch configuration and TRACEPARENT once, builds
+// each interceptor once (the dispatcher included), creates the
 // TracerProvider and shuts it down after the tool has run. Each interceptor
 // is in the chain only when it is on: tracing with GOBUILDD_TRACE, dispatch
 // with GOBUILDD_DISPATCH_PACKAGES (ADR 0010), rusage with GOBUILDD_TRACE
@@ -79,7 +79,9 @@ func Toolexec(args []string, o ToolexecOptions) int {
 			ics = append(ics, toolTracing(cfg, parent, tp, err))
 		}
 		if dispatchOn {
-			ics = append(ics, dispatchInterceptor(dispatcher(cfg.Warn)))
+			if ic := dispatchInterceptor(env, cfg.Warn); ic != nil {
+				ics = append(ics, ic)
+			}
 		}
 		if traceOn && cfg.Rusage {
 			ics = append(ics, toolusage.Interceptor())
@@ -114,23 +116,6 @@ func toolTracing(cfg tracing.Config, parent trace.SpanContext, tp trace.TracerPr
 	})
 	return func(ctx context.Context, inv *ptoolexec.Invocation, next ptoolexec.Handler) ptoolexec.Result {
 		return span(trace.ContextWithRemoteSpanContext(ctx, parent), inv, next)
-	}
-}
-
-// dispatchInterceptor adapts the dispatch hook to the chain until dispatch
-// becomes its own interceptor (#141). It writes the decision to the span in
-// ctx and returns the remote compile's Result when it handled the tool.
-func dispatchInterceptor(d func(ev *ptoolexec.Event, env []string, stdout, stderr io.Writer) (bool, int, string)) ptoolexec.Interceptor {
-	return func(ctx context.Context, inv *ptoolexec.Invocation, next ptoolexec.Handler) ptoolexec.Result {
-		ev := inv.Event()
-		handled, code, decision := d(&ev, inv.Env(), inv.Stdout(), inv.Stderr())
-		if decision != "" {
-			trace.SpanFromContext(ctx).SetAttributes(attribute.String(tracing.DispatchAttr, decision))
-		}
-		if handled {
-			return ptoolexec.Result{ExitCode: code}
-		}
-		return next(ctx, inv)
 	}
 }
 

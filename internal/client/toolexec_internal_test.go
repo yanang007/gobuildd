@@ -6,95 +6,87 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/yanang007/gobuildd/internal/dispatch"
 	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/tracing"
 	ptoolexec "github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
-func TestDispatchInterceptorWritesTheDecisionToTheCtxSpan(t *testing.T) {
-	for _, c := range []struct {
-		handled  bool
-		decision string
-		wantNext bool
-		wantCode int
-	}{
-		{true, "remote", false, 4},
-		{false, "fallback:network", true, 9},
-		{false, "", true, 9},
+// runTraced runs ic on a compile of pkg inside a recorded tool span and
+// returns the result, whether next ran, and the span's gobuildd.dispatch.
+func runTraced(t *testing.T, ic ptoolexec.Interceptor, pkg string) (ptoolexec.Result, bool, string) {
+	t.Helper()
+	dir := t.TempDir()
+	parent := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}})
+	ctx, span := tracing.Config{SessionDir: dir}.TracerProvider().Tracer("t").Start(trace.ContextWithRemoteSpanContext(context.Background(), parent), "compile "+pkg)
+	inv := ptoolexec.NewInvocation(ptoolexec.Parse([]string{"compile", "a.go"}, pkg), nil, "", nil, io.Discard, io.Discard)
+	called := false
+	res := ic(ctx, inv, func(context.Context, *ptoolexec.Invocation) ptoolexec.Result {
+		called = true
+		return ptoolexec.Result{ExitCode: 9}
+	})
+	span.End()
+	var got string
+	for _, s := range readSpans(t, dir) {
+		for _, a := range s.Attrs {
+			if a.Key == tracing.DispatchAttr {
+				got = a.Value.String()
+			}
+		}
+	}
+	return res, called, got
+}
+
+func TestDispatchRecordsTheDecisionOnTheSpanAndInTheSpool(t *testing.T) {
+	cfg, ok, err := dispatch.ConfigFromEnv([]string{dispatch.PackagesEnv + "=^example/"})
+	if err != nil || !ok {
+		t.Fatalf("config: ok = %v, err = %v", ok, err)
+	}
+	spool := filepath.Join(t.TempDir(), "1.log")
+	if err := dispatch.CreateSpool(spool); err != nil {
+		t.Fatal(err)
+	}
+	var warn bytes.Buffer
+	ic := newDispatcher(cfg, &warn, spool).Interceptor()
+	for _, c := range []struct{ pkg, want string }{
+		{"example/p", "fallback:no_url"}, // selected, but no GOBUILDD_EXEC_URL
+		{"other/q", "local"},
 	} {
-		dir := t.TempDir()
-		parent := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}})
-		ctx, span := tracing.Config{SessionDir: dir}.TracerProvider().Tracer("t").Start(trace.ContextWithRemoteSpanContext(context.Background(), parent), "compile p")
-
-		var out bytes.Buffer
-		d := func(ev *ptoolexec.Event, _ []string, stdout, _ io.Writer) (bool, int, string) {
-			if ev.Tool != "compile" {
-				t.Errorf("dispatcher got tool %q", ev.Tool)
-			}
-			io.WriteString(stdout, "remote output")
-			return c.handled, 4, c.decision
+		res, called, got := runTraced(t, ic, c.pkg)
+		if !called || res.ExitCode != 9 {
+			t.Errorf("%s: next called %v, result %+v; want the local compile", c.pkg, called, res)
 		}
-		inv := ptoolexec.NewInvocation(ptoolexec.Parse([]string{"compile", "a.go"}, "p"), nil, "", nil, &out, io.Discard)
-		called := false
-		next := func(context.Context, *ptoolexec.Invocation) ptoolexec.Result {
-			called = true
-			return ptoolexec.Result{ExitCode: 9}
+		if got != c.want {
+			t.Errorf("%s: gobuildd.dispatch = %q, want %q", c.pkg, got, c.want)
 		}
-		res := dispatchInterceptor(d)(ctx, inv, next)
-		span.End()
-
-		if called != c.wantNext || res.ExitCode != c.wantCode || out.String() != "remote output" {
-			t.Errorf("%s: next called %v, result %+v, stdout %q", c.decision, called, res, out.String())
-		}
-		var got string
-		for _, s := range readSpans(t, dir) {
-			for _, a := range s.Attrs {
-				if a.Key == tracing.DispatchAttr {
-					got = a.Value.String()
-				}
-			}
-		}
-		if got != c.decision {
-			t.Errorf("gobuildd.dispatch = %q, want %q", got, c.decision)
-		}
+	}
+	sum, err := dispatch.ReadSpool(spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sum.String(), "dispatch=0 fallback=1(no_url)"; got != want {
+		t.Errorf("spool = %q, want %q", got, want)
+	}
+	if warn.Len() != 0 {
+		t.Errorf("warnings %q, want none", warn.String())
 	}
 }
 
-// TestDispatchSharesTheCompileParse checks that the Event the dispatcher
-// gets shares the invocation's cached compile view with the Events other
-// interceptors read. Compile caches the parse error, so a second parse
-// would show up as a different error value.
-func TestDispatchSharesTheCompileParse(t *testing.T) {
-	var errs []error
-	read := func(ev ptoolexec.Event) {
-		_, err := ev.Compile()
-		errs = append(errs, err)
+func TestDispatchIsLeftOutOfTheChainWhenOff(t *testing.T) {
+	var warn bytes.Buffer
+	if ic := dispatchInterceptor([]string{dispatch.PackagesEnv + "=none"}, &warn); ic != nil || warn.Len() != 0 {
+		t.Errorf("none: interceptor %v, warnings %q; want neither", ic != nil, warn.String())
 	}
-	outer := func(ctx context.Context, inv *ptoolexec.Invocation, next ptoolexec.Handler) ptoolexec.Result {
-		read(inv.Event())
-		return next(ctx, inv)
+	if ic := dispatchInterceptor([]string{dispatch.PackagesEnv + "=^example/,![bad"}, &warn); ic != nil {
+		t.Error("a bad rule must leave dispatch out of the chain")
 	}
-	d := func(ev *ptoolexec.Event, _ []string, _, _ io.Writer) (bool, int, string) {
-		read(*ev)
-		read(*ev)
-		return true, 0, "remote"
-	}
-	args := []string{"compile", "-newflag", "-o", "x.a", "-p", "p", "a.go"}
-	inv := ptoolexec.NewInvocation(ptoolexec.Parse(args, "p"), nil, "", nil, io.Discard, io.Discard)
-	if res := ptoolexec.Chain(ptoolexec.Exec, outer, dispatchInterceptor(d))(context.Background(), inv); res.ExitCode != 0 || res.Err != nil {
-		t.Fatalf("result %+v, want the dispatcher's exit 0", res)
-	}
-	if len(errs) != 3 {
-		t.Fatalf("compile view read %d times, want 3", len(errs))
-	}
-	for i, err := range errs {
-		if err == nil || err != errs[0] {
-			t.Errorf("read %d: error %p (%v), read 0 got %p: want the same unknown-flag error, parsed once", i, err, err, errs[0])
-		}
+	if got := warn.String(); !strings.Contains(got, "dispatch disabled") || !strings.Contains(got, "![bad") {
+		t.Errorf("warnings = %q, want dispatch disabled naming ![bad", got)
 	}
 }
 

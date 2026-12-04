@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Go API (unstable):** `protocol/toolexec` exports the compile flag table as `FlagKind` (`FlagBool`, `FlagValue`, `FlagOptional`, `FlagInput`, `FlagOutput`, `FlagPath`) with `CompileFlagKind`, and the `-trimpath` matching compile applies as `MatchTrimpath`. `Event.Compile()` returns the compile view of a compile event: `Parse` leaves it unparsed, the first call parses the arguments with `ParseCompile`, and later calls and copies made by `Event.Clone` share the cached result (or error). `Event.Clone` copies an event deeply.
 - **Go API (unstable):** `executor/tracing` and `executor/rusage` are the tool span and resource usage interceptors for the `protocol/toolexec` chain. They depend only on the OpenTelemetry API, and the tracing interceptor receives its `TracerProvider` from the program that builds the chain. `gobuildd toolexec` now runs each tool through tracing, dispatch, rusage and `Exec`, in that order, adding each interceptor only when it is enabled; with none enabled the tool goes straight to `Exec`.
 - **Go API (unstable):** `executor/sigforward` is a `protocol/toolexec` interceptor that, while the tool runs, catches interrupt and terminate signals (or the signals it is given) and forwards them to the tool through a `ProcessHook`, so the wrapper survives them. `gobuildd trace exec` installs it; `gobuildd toolexec` does not.
+- **Go API (unstable):** `executor/dispatch` is the remote dispatch interceptor for the `protocol/toolexec` chain. `dispatch.New` builds a `Dispatcher` once from `Options`: the `executor.Executor`, the package selection, a timeout, an optional recorder and an outcome reporter. `Dispatcher.Interceptor` keeps a remote run by returning its `Result` and falls back to a local compile by calling `next`. It reads the compile view cached on the `Event`, never parsing the arguments again, and writes its decision, including the fallback reason, to `gobuildd.dispatch` (`dispatch.Attr`) on the span in ctx. It imports no `internal/` package, which a test enforces. `gobuildd toolexec` builds the dispatcher once when it assembles the chain and behaves as before, including `GOBUILDD_EXEC_DEBUG_RECORD` and the dispatch counts in the `gobuildd prog` stats line.
 
 ### Changed
 
@@ -26,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **Breaking (Go API):** `executor.ErrFallback`, which nothing returned. Whether a failed dispatch may fall back is `executor.Result.Fallback`.
 - **Breaking (Go API):** `toolexec.ErrNoTrimpath`. Check `len(Compile.Trimpath) == 0` instead; dispatch still falls back with `no_trimpath`.
 
 ### Fixed

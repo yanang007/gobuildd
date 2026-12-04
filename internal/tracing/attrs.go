@@ -3,6 +3,7 @@ package tracing
 import (
 	"go.opentelemetry.io/otel/attribute"
 
+	tooldispatch "github.com/yanang007/gobuildd/executor/dispatch"
 	toolusage "github.com/yanang007/gobuildd/executor/rusage"
 	toolspan "github.com/yanang007/gobuildd/executor/tracing"
 	ptoolexec "github.com/yanang007/gobuildd/protocol/toolexec"
@@ -22,9 +23,10 @@ const (
 	PackageAttr      = toolspan.PackageAttr
 	OutputAttr       = toolspan.OutputAttr
 	ToolExitCodeAttr = toolspan.ExitCodeAttr
-	// DispatchAttr says where a compile ran when dispatch is on (ADR 0010):
+	// DispatchAttr says where a compile ran when dispatch is on (ADR 0010),
+	// recorded by executor/dispatch:
 	// "remote", "local" (not selected) or "fallback:<reason>".
-	DispatchAttr = "gobuildd.dispatch"
+	DispatchAttr = tooldispatch.Attr
 
 	// Resource usage of a child process, with GOBUILDD_TRACE_RUSAGE: CPU
 	// time in seconds (double) and peak memory in bytes (int), recorded by
