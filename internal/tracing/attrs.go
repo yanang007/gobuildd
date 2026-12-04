@@ -1,9 +1,10 @@
 package tracing
 
 import (
+	"go.opentelemetry.io/otel/attribute"
+
 	toolusage "github.com/yanang007/gobuildd/executor/rusage"
 	toolspan "github.com/yanang007/gobuildd/executor/tracing"
-	"github.com/yanang007/gobuildd/internal/rusage"
 	ptoolexec "github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
@@ -26,7 +27,8 @@ const (
 	DispatchAttr = "gobuildd.dispatch"
 
 	// Resource usage of a child process, with GOBUILDD_TRACE_RUSAGE: CPU
-	// time in seconds (double) and peak memory in bytes (int).
+	// time in seconds (double) and peak memory in bytes (int), recorded by
+	// executor/rusage.
 	CPUUserAttr    = toolusage.CPUUserAttr
 	CPUSystemAttr  = toolusage.CPUSystemAttr
 	MemoryPeakAttr = toolusage.MemoryPeakAttr
@@ -45,15 +47,7 @@ func ExitStatus(code int, err error) Status {
 	return Status{}
 }
 
-// UsageAttrs are the resource usage attributes of a child process: CPU
-// user and system seconds, and peak memory when it is known.
-func UsageAttrs(u rusage.Usage) []Attr {
-	attrs := []Attr{
-		{Key: CPUUserAttr, Value: Double(u.User.Seconds())},
-		{Key: CPUSystemAttr, Value: Double(u.System.Seconds())},
-	}
-	if u.PeakMemory > 0 {
-		attrs = append(attrs, Attr{Key: MemoryPeakAttr, Value: Int(u.PeakMemory)})
-	}
-	return attrs
-}
+// FromOTel converts OpenTelemetry attributes, such as those an interceptor
+// writes to the span in its context, to span attributes. Values other than
+// scalars become their string form.
+func FromOTel(kvs []attribute.KeyValue) []Attr { return attrsFromOTel(kvs) }
