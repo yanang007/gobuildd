@@ -87,7 +87,7 @@ By default, `gobuildd prog` uses a private local cache directory, `<user cache d
 | `GOBUILDD_DIR`           | `<user cache dir>/gobuildd`   | Local cache directory, created if missing. `<user cache dir>` is `$XDG_CACHE_HOME` or `~/.cache` on Linux. |
 | `GOBUILDD_URL`           | unset                         | Server base URL. Unset means local disk only. |
 | `GOBUILDD_TOKEN`         | unset                         | Shared token, sent as `Authorization: Bearer <token>`. |
-| `GOBUILDD_NODE_TAG`      | unset                         | A name for this node or repository, such as `ci-linux/backend`, sent as the `Gobuildd-Node-Tag` header. The server records it as the `node_tag` label on its metrics and in its error logs. Letters, digits, `.`, `_`, `-` and `/`, at most 128 bytes; anything else makes `gobuildd` exit at startup. |
+| `GOBUILDD_NODE_TAG`      | unset                         | A name for this node or repository, such as `ci-linux/backend`, sent as the `Gobuildd-Node-Tag` header. The server records it as the `node_tag` label on its metrics and in its error logs. Letters, digits, `.`, `_`, `-` and `/`, at most 128 bytes. Anything else is a configuration error naming the variable: `gobuildd prog` exits at startup, a `gobuildd trace` command exits 2, and `gobuildd toolexec`, with tracing or dispatch on, runs no tool and exits 2. |
 | `GOBUILDD_TIMEOUT`       | `2s`                          | Remote get timeout: how long to wait for the server's response headers. Reading the body is bounded separately (30s). |
 | `GOBUILDD_DRAIN_TIMEOUT` | `60s`                         | How long the client waits for pending uploads when the go command ends. |
 | `GOBUILDD_QUIET`         | unset                         | Set to `1` to silence the stats line. |
@@ -268,7 +268,7 @@ go splits `GOFLAGS` into flags at spaces unless a flag is quoted, so the whole `
 
 **Windows limitation.** With any `-toolexec` wrapper, go stops passing long tool arguments in `@` response files ([golang/go#70046](https://github.com/golang/go/issues/70046)). A package whose compile command line exceeds Windows' 32 KiB limit then fails with `The filename or extension is too long`. That needs a package with many files under a long path, such as a large generated SDK package (about 130 files) in a module cache path of over 100 characters. Keep `GOMODCACHE` and the checkout path short. Each tool run also costs about 55 ms more. See `docs/research/toolexec-windows.md`.
 
-Without `GOBUILDD_TRACE` or `GOBUILDD_DISPATCH_PACKAGES` it only runs the tool and reads nothing else.
+Without `GOBUILDD_TRACE`, and with `GOBUILDD_DISPATCH_PACKAGES` unset, empty, `none` or only commas, it only runs the tool and reads nothing else.
 
 ## Remote compile dispatch
 
@@ -286,7 +286,7 @@ export GOBUILDD_EXEC_URL=http://exec.intranet:8080   # defaults to GOBUILDD_URL
 
 | Variable                     | Default          | Meaning |
 | ---------------------------- | ---------------- | ------- |
-| `GOBUILDD_DISPATCH_PACKAGES` | empty (off)      | Comma-separated RE2 rules matched against each compile's import path, with the same syntax as `GOBUILDD_SKIP_COMMANDS`: a `!` prefix makes a rule negative, the first match wins, `none` disables. The import path is `TOOLEXEC_IMPORTPATH` with its ` [p.test]` suffix removed, so `^example\.com/big$` matches the package and its internal test compile, `^example\.com/big(_test)?$` also matches the external test package, and `example\.com/big\.test` is the test main. Empty keeps toolexec's zero-cost exec path. An invalid rule fails `gobuildd prog` at startup, naming the variable. |
+| `GOBUILDD_DISPATCH_PACKAGES` | empty (off)      | Comma-separated RE2 rules matched against each compile's import path, with the same syntax as `GOBUILDD_SKIP_COMMANDS`: a `!` prefix makes a rule negative, the first match wins, `none` disables. The import path is `TOOLEXEC_IMPORTPATH` with its ` [p.test]` suffix removed, so `^example\.com/big$` matches the package and its internal test compile, `^example\.com/big(_test)?$` also matches the external test package, and `example\.com/big\.test` is the test main. Empty, `none` or only commas and spaces keeps toolexec's zero-cost exec path. With dispatch on, an invalid dispatch setting, such as a bad rule, `GOBUILDD_DISPATCH_TIMEOUT=bad` or a bad `GOBUILDD_NODE_TAG`, is a configuration error naming the variable: `gobuildd prog` fails at startup, and `gobuildd toolexec` runs no tool and exits 2, so the build stops at its first tool instead of compiling everything locally. |
 | `GOBUILDD_EXEC_URL`          | `GOBUILDD_URL`   | The remote executor's base URL. `GOBUILDD_TOKEN` and `GOBUILDD_NODE_TAG` are sent as for the cache. |
 | `GOBUILDD_DISPATCH_TIMEOUT`  | `10m`            | Total time for queueing and running one compile. The client sends it to the server, which answers `queue_timeout` at 90% of it, so the client compiles locally instead of waiting. |
 | `GOBUILDD_EXEC_DEBUG_RECORD` | unset            | A directory for exec debug output. Every action that ran remotely is recorded there with all its input blobs and its result, which is enough to replay it against an empty server. Recording problems go to the trace session's `warnings.log`. |
@@ -295,7 +295,7 @@ export GOBUILDD_EXEC_URL=http://exec.intranet:8080   # defaults to GOBUILDD_URL
 
 ### What falls back
 
-Any failure compiles locally instead, and nothing is written to the tool's output: go caches a compile's output and replays it on every cache hit (ADR 0006). The remote executor decides whether a failure allows it. A compile error never falls back: a local compile would fail the same way, so the error is printed as go prints a local one.
+Any failure compiles locally instead, and nothing is written to the tool's output: go caches a compile's output and replays it on every cache hit (ADR 0006). The remote executor decides whether a failure allows it. A compile error never falls back: a local compile would fail the same way, so the error is printed as go prints a local one. An invalid dispatch setting does not fall back either: it is a configuration error (see `GOBUILDD_DISPATCH_PACKAGES` above).
 
 | Reason | Cause |
 | --- | --- |
@@ -448,7 +448,7 @@ Span attributes are typed in OTLP JSON. `process.exit.code`, `gobuildd.exit_code
 | `GOBUILDD_TRACE_EXPORT_BATCH`, `GOBUILDD_TRACE_EXPORT_CONCURRENCY` | Most spans per export request (default 512) and most requests at once (default 4). |
 | `GOBUILDD_TRACE_URL_TEMPLATE` | Trace URL printed after an export, with `{trace_id}` replaced. |
 
-Tracing never blocks or changes go's own build, even if every tracing part is broken (for example, a future go version that the parsing does not understand). A misused trace command (a bad flag, an unknown subcommand) fails with a non-zero exit. On runtime errors (a malformed `TRACEPARENT`, an unwritable directory, an unreachable collector) trace commands print a warning on stderr and exit 0, and `begin` and `end` print the unchanged `TRACEPARENT`. A `begin` that finds its own span still open from a crashed run with the same `GOBUILDD_TRACE_KEY` warns and restarts it. See `docs/adr/0007-trace-context-in-traceparent-spans-in-a-spool.md`.
+With valid settings, tracing never blocks or changes go's own build, even if every tracing part is broken (for example, a future go version that the parsing does not understand). An invalid tracing setting, such as `GOBUILDD_TRACE_EXPORT_BATCH=0` or a malformed `GOBUILDD_TRACE_ATTRS`, is a configuration error: it is reported with the variable and its value, and stops the command that read it, as described below for toolexec and prog. A misused trace command (a bad flag, an unknown subcommand) or an invalid tracing setting makes a trace command exit 2 before it does anything. On runtime errors (a malformed `TRACEPARENT`, an unwritable directory, an unreachable collector) trace commands print a warning on stderr and exit 0, and `begin` and `end` print the unchanged `TRACEPARENT`. A `begin` that finds its own span still open from a crashed run with the same `GOBUILDD_TRACE_KEY` warns and restarts it. See `docs/adr/0007-trace-context-in-traceparent-spans-in-a-spool.md`.
 
 ### toolexec spans
 
@@ -463,7 +463,7 @@ A span is named `<tool> <package>`, such as `compile example.com/p`, or just `<t
 
 `GOBUILDD_TRACE_SKIP` takes a comma list of skip keys not to record: `tool.compile`, `tool.asm`, `tool.link`, `tool.cgo`, `tool.vet`, and `tool.other` for any other tool, e.g. `GOBUILDD_TRACE_SKIP=tool.vet,tool.other`.
 
-A tracing failure never fails the tool and never reaches its stderr: go caches a compile's or link's output and replays it on every cache hit. Warnings are appended to `warnings.log` in the trace session directory (up to 64 KiB, then one "further warnings dropped" line), and `trace export` prints them on its own stderr and removes the file. Without a session directory they are dropped. Only a tool that cannot be started is reported on stderr, and that build fails anyway.
+A tracing failure at run time never fails the tool and never reaches its stderr: go caches a compile's or link's output and replays it on every cache hit. An invalid tracing setting is different: with `GOBUILDD_TRACE` or dispatch on, `gobuildd toolexec` runs no tool, prints an error naming the variable on stderr and exits 2, so the build stops at its first tool. A failed tool is not cached, so the error is not replayed. A malformed `TRACEPARENT` is still only a warning. Warnings are appended to `warnings.log` in the trace session directory (up to 64 KiB, then one "further warnings dropped" line), and `trace export` prints them on its own stderr and removes the file. Without a session directory they are dropped. Only a tool that cannot be started is reported on stderr, and that build fails anyway.
 
 ### GOCACHEPROG spans
 
@@ -480,7 +480,7 @@ A `cache upload` span has a span link to the `cache put` span of each object in 
 
 When the session has no remote backend, because `GOBUILDD_URL` is unset or a `GOBUILDD_SKIP_COMMANDS` rule matched, every `cache get` and `cache put` span also carries `gobuildd.local_only` (a bool, `true`). It is a separate marker: `gobuildd.cache.result` and `gobuildd.upload` keep their meaning.
 
-Every span but `gocacheprog` and `cache upload` carries `gobuildd.action_id`, the 20-character form go uses as the first part of a compile's `-buildid`, so a miss and the compile that follows it share it. `GOBUILDD_TRACE_SKIP` takes a comma-separated list of skip keys not to record, e.g. `GOBUILDD_TRACE_SKIP=cache.get.hit,cache.upload`; by default all are recorded. go does not cache prog's stderr, so a tracing failure is a warning there: prog's answers to go and its stats line do not change.
+Every span but `gocacheprog` and `cache upload` carries `gobuildd.action_id`, the 20-character form go uses as the first part of a compile's `-buildid`, so a miss and the compile that follows it share it. `GOBUILDD_TRACE_SKIP` takes a comma-separated list of skip keys not to record, e.g. `GOBUILDD_TRACE_SKIP=cache.get.hit,cache.upload`; by default all are recorded. go does not cache prog's stderr, so a tracing failure at run time is a warning there: prog's answers to go and its stats line do not change. An invalid tracing setting stops prog at startup with an error naming the variable, as a bad `GOBUILDD_DISPATCH_PACKAGES` does; a malformed `TRACEPARENT` is a warning, and prog then records nothing.
 
 ## Entry kinds
 

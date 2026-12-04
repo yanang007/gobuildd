@@ -469,22 +469,37 @@ func TestExportRemovesLeftoverAttributeFiles(t *testing.T) {
 	}
 }
 
-func TestInvalidBatchSettingsNameTheVariableAndValue(t *testing.T) {
+// An invalid batch setting rejects the whole config: the error names the
+// variable and its value, and no field of the config is read.
+func TestInvalidBatchSettingsRejectTheWholeConfig(t *testing.T) {
 	for kv, want := range map[string]string{
-		"GOBUILDD_TRACE_EXPORT_BATCH=0":        `GOBUILDD_TRACE_EXPORT_BATCH "0": want a positive integer`,
-		"GOBUILDD_TRACE_EXPORT_BATCH=x":        `GOBUILDD_TRACE_EXPORT_BATCH "x": want a positive integer`,
-		"GOBUILDD_TRACE_EXPORT_CONCURRENCY=-1": `GOBUILDD_TRACE_EXPORT_CONCURRENCY "-1": want a positive integer`,
+		"GOBUILDD_TRACE_EXPORT_BATCH=0":        `GOBUILDD_TRACE_EXPORT_BATCH "0": must be positive`,
+		"GOBUILDD_TRACE_EXPORT_BATCH=x":        `GOBUILDD_TRACE_EXPORT_BATCH "x": want a whole number`,
+		"GOBUILDD_TRACE_EXPORT_CONCURRENCY=-1": `GOBUILDD_TRACE_EXPORT_CONCURRENCY "-1": must be positive`,
 	} {
-		cfg, err := tracing.ConfigFromEnviron([]string{kv, "GOBUILDD_TRACE_KEY=still-read"}, nil)
+		cfg, err := tracing.ConfigFromEnviron([]string{kv, "GOBUILDD_TRACE_KEY=not-read"}, nil)
 		if err == nil || err.Error() != want {
 			t.Errorf("%s: err = %v, want %q", kv, err, want)
 		}
-		if cfg.Key != "still-read" {
-			t.Errorf("%s: the rest of the config was not read: %+v", kv, cfg)
+		if cfg.Key != "" {
+			t.Errorf("%s: config half read: %+v", kv, cfg)
 		}
 	}
-	cfg, err := tracing.ConfigFromEnviron([]string{"GOBUILDD_TRACE_EXPORT_BATCH=7", "GOBUILDD_TRACE_EXPORT_CONCURRENCY=3"}, nil)
-	if err != nil || cfg.Batch != 7 || cfg.Concurrency != 3 {
-		t.Errorf("batch %d, concurrency %d, err %v; want 7, 3, nil", cfg.Batch, cfg.Concurrency, err)
+}
+
+func TestBatchSettings(t *testing.T) {
+	for _, tc := range []struct {
+		env               []string
+		batch, concurrent int
+	}{
+		{[]string{"GOBUILDD_TRACE_EXPORT_BATCH=7", "GOBUILDD_TRACE_EXPORT_CONCURRENCY=3"}, 7, 3},
+		// Unset or empty keeps the default, which Config reports as 0.
+		{nil, 0, 0},
+		{[]string{"GOBUILDD_TRACE_EXPORT_BATCH=", "GOBUILDD_TRACE_EXPORT_CONCURRENCY="}, 0, 0},
+	} {
+		cfg, err := tracing.ConfigFromEnviron(tc.env, nil)
+		if err != nil || cfg.Batch != tc.batch || cfg.Concurrency != tc.concurrent {
+			t.Errorf("%q: batch %d, concurrency %d, err %v; want %d, %d, nil", tc.env, cfg.Batch, cfg.Concurrency, err, tc.batch, tc.concurrent)
+		}
 	}
 }

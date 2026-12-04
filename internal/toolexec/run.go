@@ -54,6 +54,9 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	}
 	ev := toolexec.Event{Path: args[0], Args: args[1:]}
 	if len(opts.Interceptors) > 0 {
+		// Raw read on purpose: TOOLEXEC_IMPORTPATH is set by go for each
+		// tool, part of the toolexec protocol rather than gobuildd config,
+		// and protocol/toolexec reads it the same way.
 		ev = parse(args, envx.Get(env, "TOOLEXEC_IMPORTPATH"))
 	}
 	inv := toolexec.NewInvocation(ev, env, "", opts.Stdin, opts.Stdout, opts.Stderr)

@@ -8,8 +8,8 @@ import (
 	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/cache/disk"
+	"github.com/yanang007/gobuildd/internal/conf"
 	"github.com/yanang007/gobuildd/internal/procx"
-	"github.com/yanang007/gobuildd/internal/rules"
 )
 
 // stubBackend is a minimal backend.Backend for tests that only check
@@ -38,9 +38,9 @@ func testChain(t *testing.T) *chain.Chain {
 	return chain.New(local, stubBackend{})
 }
 
-func mustRules(t *testing.T, v string) rules.Rules[struct{}] {
+func mustRules(t *testing.T, v string) conf.Rules[struct{}] {
 	t.Helper()
-	var rs rules.Rules[struct{}]
+	var rs conf.Rules[struct{}]
 	if err := rs.UnmarshalText([]byte(v)); err != nil {
 		t.Fatal(err)
 	}

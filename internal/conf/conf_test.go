@@ -1,10 +1,10 @@
-package envconf_test
+package conf_test
 
 import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gobuildd/internal/envconf"
+	"github.com/yanang007/gobuildd/internal/conf"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
@@ -12,8 +12,8 @@ import (
 func skipKinds(t *testing.T, value string) (gocache.Set, error) {
 	t.Helper()
 	t.Setenv("GOBUILDD_SKIP_KINDS", value)
-	var cfg struct{ envconf.SkipKindsEnv }
-	err := envconf.Parse(&cfg)
+	var cfg struct{ conf.SkipKindsEnv }
+	err := conf.Parse(&cfg)
 	return gocache.Set(cfg.SkipKinds), err
 }
 

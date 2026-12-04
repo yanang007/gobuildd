@@ -1,11 +1,19 @@
-// Package envconf holds the environment configuration shared by the client
-// and the server: value types, the parser that names a bad variable, and
-// the settings both roles read.
-package envconf
+// Package conf holds the configuration shared by every gobuildd process:
+// the env parser that names a bad variable (Parse, ParseEnviron, ParseMap),
+// the generic value types config fields are made of (Duration, Count, Flag,
+// Toggle, KindSet, NameSet, NodeTag, Rules), and the settings both the
+// client and the server read. Each type validates in its own UnmarshalText,
+// so a field is valid once parsed. Packages define their own env-tagged
+// config structs from these types. Some library packages also provide the
+// assembly of their config from a KEY=value list, such as
+// tracing.ConfigFromEnviron, which the commands call; the decoding itself
+// always goes through this package's parser.
+package conf
 
 import (
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -13,6 +21,7 @@ import (
 
 	"github.com/caarlos0/env/v11"
 
+	"github.com/yanang007/gobuildd/internal/envx"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
@@ -21,11 +30,19 @@ import (
 type CacheDirEnv struct {
 	Dir    string `env:"GOBUILDD_DIR"`
 	Shared Flag   `env:"GOBUILDD_SHARE"`
+	// GOCACHE is go's own variable, the shared-mode fallback when `go env
+	// GOCACHE` fails.
+	GOCACHE string `env:"GOCACHE"`
 }
 
 // Resolve replaces Dir with the resolved cache dir.
 func (e *CacheDirEnv) Resolve() error {
-	dir, err := gocache.Resolve(gocache.ResolveOptions{Dir: e.Dir, Shared: bool(e.Shared)})
+	dir, err := gocache.Resolve(gocache.ResolveOptions{
+		Dir:    e.Dir,
+		Shared: bool(e.Shared),
+		// Resolve reads only GOCACHE, already parsed here.
+		Getenv: func(string) string { return e.GOCACHE },
+	})
 	e.Dir = dir
 	return err
 }
@@ -52,6 +69,12 @@ func Parse(cfg any) error {
 	return ParseMap(cfg, nil)
 }
 
+// ParseEnviron is Parse reading from environ, a list of KEY=value pairs such
+// as os.Environ or exec.Cmd.Env, resolved as os/exec does (envx.Map).
+func ParseEnviron(cfg any, environ []string) error {
+	return ParseMap(cfg, envx.Map(environ))
+}
+
 // ParseMap is Parse reading from values instead of the process environment.
 // A nil map reads the process environment.
 func ParseMap(cfg any, values map[string]string) error {
@@ -60,22 +83,31 @@ func ParseMap(cfg any, values map[string]string) error {
 	if !errors.As(err, &agg) {
 		return err
 	}
+	value := func(name string) string {
+		if values == nil {
+			// The parser itself reads the process environment when no map
+			// is given; this only echoes the value it already read.
+			return os.Getenv(name)
+		}
+		return values[name]
+	}
 	errs := make([]error, len(agg.Errors))
 	for i, e := range agg.Errors {
 		errs[i] = e
 		var pe env.ParseError
 		if errors.As(e, &pe) {
-			errs[i] = fmt.Errorf("invalid %s %w", envName(reflect.TypeOf(cfg).Elem(), pe.Name), pe.Err)
+			name := envName(reflect.TypeOf(cfg).Elem(), pe.Name)
+			errs[i] = fmt.Errorf("%s %q: %w", name, value(name), pe.Err)
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// envName returns the env tag of the field called name in struct type t,
-// searching embedded structs too.
+// envName returns the variable in the env tag of the field called name in
+// struct type t, searching embedded structs too.
 func envName(t reflect.Type, name string) string {
 	if f, ok := t.FieldByName(name); ok {
-		if tag := f.Tag.Get("env"); tag != "" {
+		if tag, _, _ := strings.Cut(f.Tag.Get("env"), ","); tag != "" {
 			return tag
 		}
 	}
@@ -93,12 +125,12 @@ func (d *Duration) UnmarshalText(text []byte) error {
 	if err != nil {
 		secs, ferr := strconv.ParseFloat(v, 64)
 		if ferr != nil {
-			return fmt.Errorf("%q: want a duration such as 2s or a number of seconds", v)
+			return errors.New("want a duration such as 2s or a number of seconds")
 		}
 		p = time.Duration(secs * float64(time.Second))
 	}
 	if p <= 0 {
-		return fmt.Errorf("%q: must be positive", v)
+		return errors.New("must be positive")
 	}
 	*d = Duration(p)
 	return nil
@@ -113,10 +145,10 @@ func (c *Count) UnmarshalText(text []byte) error {
 	v := string(text)
 	n, err := strconv.ParseInt(v, 10, 64)
 	if err != nil {
-		return fmt.Errorf("%q: want a whole number", v)
+		return errors.New("want a whole number")
 	}
 	if n <= 0 {
-		return fmt.Errorf("%q: must be positive", v)
+		return errors.New("must be positive")
 	}
 	*c = Count(n)
 	return nil
@@ -142,7 +174,7 @@ func (s *KindSet) UnmarshalText(text []byte) error {
 	for _, name := range strings.Split(v, ",") {
 		k := gocache.Kind(strings.TrimSpace(name))
 		if !k.Known() {
-			return fmt.Errorf("%q: unknown kind %q, want none, all or a list of %s", v, k, kindNames())
+			return fmt.Errorf("unknown kind %q, want none, all or a list of %s", k, kindNames())
 		}
 		set = set.With(k)
 	}
@@ -159,10 +191,12 @@ func kindNames() string {
 	return strings.Join(parts, ", ")
 }
 
-// Flag is a switch that is on only when set to "1".
+// Flag is a strict switch: it is on only when set to exactly "1". Every
+// other value, "true" and "yes" included, is off, and so is an unset or
+// empty variable. Compare Toggle, which is on for most values.
 type Flag bool
 
-// UnmarshalText sets f to whether text is "1".
+// UnmarshalText sets f to whether text is exactly "1".
 func (f *Flag) UnmarshalText(text []byte) error {
 	*f = string(text) == "1"
 	return nil

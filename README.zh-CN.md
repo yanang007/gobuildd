@@ -87,7 +87,7 @@ gobuildd: get=812 hit_local=3 hit_remote=790 miss=19 put=19 upload_ok=12 upload_
 | `GOBUILDD_DIR`           | `<用户缓存目录>/gobuildd`   | 本地缓存目录，不存在时自动创建。Linux 上 `<用户缓存目录>` 是 `$XDG_CACHE_HOME` 或 `~/.cache`。 |
 | `GOBUILDD_URL`           | 未设置                      | 服务端地址。未设置时只使用本地磁盘。 |
 | `GOBUILDD_TOKEN`         | 未设置                      | 共享 token，以 `Authorization: Bearer <token>` 发送。 |
-| `GOBUILDD_NODE_TAG`      | 未设置                      | 本节点或仓库的名称，如 `ci-linux/backend`，以 `Gobuildd-Node-Tag` 请求头发送。服务端将其记录为指标的 `node_tag` 标签，并写入错误日志。只允许字母、数字、`.`、`_`、`-` 和 `/`，最长 128 字节；否则 `gobuildd` 启动即报错退出。 |
+| `GOBUILDD_NODE_TAG`      | 未设置                      | 本节点或仓库的名称，如 `ci-linux/backend`，以 `Gobuildd-Node-Tag` 请求头发送。服务端将其记录为指标的 `node_tag` 标签，并写入错误日志。只允许字母、数字、`.`、`_`、`-` 和 `/`，最长 128 字节。其他值属于配置错误，报错时指明该变量：`gobuildd prog` 启动即退出，`gobuildd trace` 命令以 2 退出，开启追踪或 dispatch 时 `gobuildd toolexec` 不运行工具并以 2 退出。 |
 | `GOBUILDD_TIMEOUT`       | `2s`                        | 远端 get 超时：等待服务端响应头的时间。读取响应体另有上限（30s）。 |
 | `GOBUILDD_DRAIN_TIMEOUT` | `60s`                       | go 命令结束时，等待未完成上传的时间。 |
 | `GOBUILDD_QUIET`         | 未设置                      | 设为 `1` 时不输出统计行。 |
@@ -268,7 +268,7 @@ go 会在空格处把 `GOFLAGS` 拆成多个 flag，除非 flag 被引号括起�
 
 **Windows 限制。** 设置任何 `-toolexec` 包装器后，go 不再用 `@` 响应文件传递过长的工具参数（[golang/go#70046](https://github.com/golang/go/issues/70046)）。编译命令行超过 Windows 32 KiB 上限的包会以 `The filename or extension is too long` 失败。这需要一个文件很多、路径又很长的包，例如位于超过 100 个字符的模块缓存路径下的大型生成 SDK 包（约 130 个文件）。请让 `GOMODCACHE` 和检出路径保持简短。每次工具运行还会多花约 55 ms。见 `docs/research/toolexec-windows.md`。
 
-未设置 `GOBUILDD_TRACE` 和 `GOBUILDD_DISPATCH_PACKAGES` 时，它只运行工具，不读取任何其他内容。
+未设置 `GOBUILDD_TRACE`，且 `GOBUILDD_DISPATCH_PACKAGES` 未设置、为空、为 `none` 或只有逗号时，它只运行工具，不读取任何其他内容。
 
 ## 远程编译分发
 
@@ -286,7 +286,7 @@ export GOBUILDD_EXEC_URL=http://exec.intranet:8080   # 默认取 GOBUILDD_URL
 
 | 变量                         | 默认值           | 含义 |
 | ---------------------------- | ---------------- | ---- |
-| `GOBUILDD_DISPATCH_PACKAGES` | 空（关闭）       | 逗号分隔的 RE2 规则，与每次编译的导入路径匹配，语法与 `GOBUILDD_SKIP_COMMANDS` 相同：`!` 前缀表示反向规则，第一条匹配的规则生效，`none` 表示关闭。导入路径是去掉 ` [p.test]` 后缀的 `TOOLEXEC_IMPORTPATH`，因此 `^example\.com/big$` 匹配包本身及其内部测试编译，`^example\.com/big(_test)?$` 还匹配外部测试包，`example\.com/big\.test` 是测试主程序。为空时 toolexec 保持零开销的 exec 路径。规则无效时，`gobuildd prog` 在启动时报错并指出该变量。 |
+| `GOBUILDD_DISPATCH_PACKAGES` | 空（关闭）       | 逗号分隔的 RE2 规则，与每次编译的导入路径匹配，语法与 `GOBUILDD_SKIP_COMMANDS` 相同：`!` 前缀表示反向规则，第一条匹配的规则生效，`none` 表示关闭。导入路径是去掉 ` [p.test]` 后缀的 `TOOLEXEC_IMPORTPATH`，因此 `^example\.com/big$` 匹配包本身及其内部测试编译，`^example\.com/big(_test)?$` 还匹配外部测试包，`example\.com/big\.test` 是测试主程序。为空、为 `none` 或只有逗号和空格时，toolexec 保持零开销的 exec 路径。开启 dispatch 时，无效的 dispatch 设置（例如错误的规则、`GOBUILDD_DISPATCH_TIMEOUT=bad` 或错误的 `GOBUILDD_NODE_TAG`）属于配置错误，报错时指明该变量：`gobuildd prog` 在启动时失败，`gobuildd toolexec` 不运行工具并以 2 退出，因此构建在第一个工具处停止，而不是全部改为本地编译。 |
 | `GOBUILDD_EXEC_URL`          | `GOBUILDD_URL`   | 远程执行器的基础 URL。`GOBUILDD_TOKEN` 和 `GOBUILDD_NODE_TAG` 与缓存一样随请求发送。 |
 | `GOBUILDD_DISPATCH_TIMEOUT`  | `10m`            | 一次编译排队加运行的总时长。客户端把它发给服务端，服务端在其 90% 时回答 `queue_timeout`，于是客户端改为本地编译，而不是一直等待。 |
 | `GOBUILDD_EXEC_DEBUG_RECORD` | 未设置           | exec 调试输出的目录。每个在远端运行过的动作都会连同全部输入 blob 和结果记录在这里，足以在一台空服务端上重放。记录出错时写入 trace 会话的 `warnings.log`。 |
@@ -295,7 +295,7 @@ export GOBUILDD_EXEC_URL=http://exec.intranet:8080   # 默认取 GOBUILDD_URL
 
 ### 哪些情况会回退
 
-任何失败都会改为本地编译，并且不会向工具的输出写入任何内容：go 会缓存一次编译的输出，并在每次缓存命中时重放（ADR 0006）。是否允许回退由远程执行器决定。编译错误从不回退：本地编译也会以同样方式失败，因此错误会像本地编译那样由 go 打印出来。
+任何失败都会改为本地编译，并且不会向工具的输出写入任何内容：go 会缓存一次编译的输出，并在每次缓存命中时重放（ADR 0006）。是否允许回退由远程执行器决定。编译错误从不回退：本地编译也会以同样方式失败，因此错误会像本地编译那样由 go 打印出来。无效的 dispatch 设置也不回退：它属于配置错误（见上文 `GOBUILDD_DISPATCH_PACKAGES`）。
 
 | 原因 | 起因 |
 | --- | --- |
@@ -448,7 +448,7 @@ span 属性在 OTLP JSON 中带有类型。`process.exit.code`、`gobuildd.exit_
 | `GOBUILDD_TRACE_EXPORT_BATCH`、`GOBUILDD_TRACE_EXPORT_CONCURRENCY` | 每个导出请求最多的 span 数（默认 512）和同时进行的最多请求数（默认 4）。 |
 | `GOBUILDD_TRACE_URL_TEMPLATE` | 导出后打印的 trace URL，其中 `{trace_id}` 被替换。 |
 
-追踪从不阻塞或改变 go 自身的构建，即使所有追踪组件都失效（例如未来的 go 版本让解析失效）也是如此。追踪命令的误用（错误的 flag、未知的子命令）会以非零状态退出。遇到运行时错误（`TRACEPARENT` 格式错误、目录不可写、收集器不可达）时，追踪命令在 stderr 打印警告并以 0 退出，`begin` 和 `end` 会原样打印 `TRACEPARENT`。`begin` 若发现同一 `GOBUILDD_TRACE_KEY` 的崩溃运行留下的自身 span 仍处于打开状态，会给出警告并重新开始该 span。参见 `docs/adr/0007-trace-context-in-traceparent-spans-in-a-spool.md`。
+设置有效时，追踪从不阻塞或改变 go 自身的构建，即使所有追踪组件都失效（例如未来的 go 版本让解析失效）也是如此。无效的追踪设置（例如 `GOBUILDD_TRACE_EXPORT_BATCH=0` 或格式错误的 `GOBUILDD_TRACE_ATTRS`）属于配置错误：报错时给出变量及其值，并让读取它的命令停止，toolexec 和 prog 的情况见下文。追踪命令的误用（错误的 flag、未知的子命令）或无效的追踪设置会让追踪命令在执行任何操作之前以 2 退出。遇到运行时错误（`TRACEPARENT` 格式错误、目录不可写、收集器不可达）时，追踪命令在 stderr 打印警告并以 0 退出，`begin` 和 `end` 会原样打印 `TRACEPARENT`。`begin` 若发现同一 `GOBUILDD_TRACE_KEY` 的崩溃运行留下的自身 span 仍处于打开状态，会给出警告并重新开始该 span。参见 `docs/adr/0007-trace-context-in-traceparent-spans-in-a-spool.md`。
 
 ### toolexec span
 
@@ -463,7 +463,7 @@ span 名为 `<tool> <package>`，例如 `compile example.com/p`；go 没有给�
 
 `GOBUILDD_TRACE_SKIP` 接受逗号分隔的跳过键列表，列出的不记录：`tool.compile`、`tool.asm`、`tool.link`、`tool.cgo`、`tool.vet`，其他工具为 `tool.other`，例如 `GOBUILDD_TRACE_SKIP=tool.vet,tool.other`。
 
-追踪失败绝不会让工具失败，也绝不会写入工具的 stderr：go 会缓存 compile 和 link 的输出，并在每次命中缓存时重放。警告会追加到 trace 会话目录中的 `warnings.log`（最多 64 KiB，之后追加一行 "further warnings dropped"），`trace export` 会在自己的 stderr 上打印它们并删除该文件。没有会话目录时警告被丢弃。只有无法启动的工具才会报告在 stderr 上，而这种情况下构建本来就会失败。
+运行时的追踪失败绝不会让工具失败，也绝不会写入工具的 stderr：go 会缓存 compile 和 link 的输出，并在每次命中缓存时重放。无效的追踪设置则不同：开启 `GOBUILDD_TRACE` 或 dispatch 时，`gobuildd toolexec` 不运行工具，在 stderr 上打印指明该变量的错误并以 2 退出，因此构建在第一个工具处停止。失败的工具不会被缓存，所以该错误不会被重放。格式错误的 `TRACEPARENT` 仍然只是警告。警告会追加到 trace 会话目录中的 `warnings.log`（最多 64 KiB，之后追加一行 "further warnings dropped"），`trace export` 会在自己的 stderr 上打印它们并删除该文件。没有会话目录时警告被丢弃。只有无法启动的工具才会报告在 stderr 上，而这种情况下构建本来就会失败。
 
 ### GOCACHEPROG span
 
@@ -480,7 +480,7 @@ span 名为 `<tool> <package>`，例如 `compile example.com/p`；go 没有给�
 
 session 没有远端后端时（`GOBUILDD_URL` 未设置，或命中了 `GOBUILDD_SKIP_COMMANDS` 规则），每个 `cache get` 和 `cache put` span 还会带有 `gobuildd.local_only`（bool，值为 `true`）。它是单独的标记：`gobuildd.cache.result` 和 `gobuildd.upload` 的含义不变。
 
-除 `gocacheprog` 和 `cache upload` 外，每个 span 都带有 `gobuildd.action_id`，即 go 用作 compile `-buildid` 第一段的 20 字符形式，因此一次未命中与随后的 compile 拥有相同的值。`GOBUILDD_TRACE_SKIP` 接受逗号分隔的跳过键列表，列出的不记录，例如 `GOBUILDD_TRACE_SKIP=cache.get.hit,cache.upload`；默认全部记录。go 不会缓存 prog 的 stderr，因此追踪失败只会在那里打印警告：prog 对 go 的应答和统计行都不会改变。
+除 `gocacheprog` 和 `cache upload` 外，每个 span 都带有 `gobuildd.action_id`，即 go 用作 compile `-buildid` 第一段的 20 字符形式，因此一次未命中与随后的 compile 拥有相同的值。`GOBUILDD_TRACE_SKIP` 接受逗号分隔的跳过键列表，列出的不记录，例如 `GOBUILDD_TRACE_SKIP=cache.get.hit,cache.upload`；默认全部记录。go 不会缓存 prog 的 stderr，因此运行时的追踪失败只会在那里打印警告：prog 对 go 的应答和统计行都不会改变。无效的追踪设置会让 prog 在启动时报错并指明该变量，与错误的 `GOBUILDD_DISPATCH_PACKAGES` 相同；格式错误的 `TRACEPARENT` 只是警告，此时 prog 不记录任何内容。
 
 ## 缓存条目类型
 

@@ -3,7 +3,7 @@ package client
 import (
 	"io"
 	"net/http"
-	"os"
+	"time"
 
 	"github.com/yanang007/gobuildd/executor"
 	rdispatch "github.com/yanang007/gobuildd/executor/dispatch"
@@ -11,41 +11,21 @@ import (
 	"github.com/yanang007/gobuildd/internal/dispatch"
 	"github.com/yanang007/gobuildd/internal/execrecord"
 	"github.com/yanang007/gobuildd/internal/wire"
-	ptoolexec "github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
-// dispatchInterceptor builds the executor/dispatch interceptor (ADR 0010)
-// once, when Toolexec assembles the chain: it reads the dispatch config
-// from env and creates the executor client and the recorder. It returns nil,
-// leaving dispatch out of the chain, when GOBUILDD_DISPATCH_PACKAGES selects
-// nothing or a dispatch setting is bad. A bad setting is reported to warn,
-// never to the tool's stderr, and the tool runs locally: toolexec fails
-// open, as `gobuildd prog` has already failed the build at startup.
-func dispatchInterceptor(env []string, warn io.Writer) ptoolexec.Interceptor {
-	cfg, ok, err := dispatch.ConfigFromEnv(env)
-	if err != nil {
-		warnf(warn, "dispatch disabled: %v", err)
-		return nil
-	}
-	if !ok {
-		return nil
-	}
-	// go is the parent of prog and of every toolexec it runs.
-	return newDispatcher(cfg, warn, dispatch.SpoolPath(os.Getppid())).Interceptor()
-}
-
-// newDispatcher returns the dispatcher for cfg. Each outcome's error goes
-// to warn, and each decision other than local is appended to the dispatch
-// spool at spool for `gobuildd prog`'s stats line. With
-// GOBUILDD_EXEC_DEBUG_RECORD set, every action that ran remotely is
-// recorded there by execrecord.
+// newDispatcher returns the dispatcher (ADR 0010) for cfg, a config that
+// loadDispatch has already validated. Toolexec builds it once, when it
+// assembles the chain. Each outcome's error goes to warn, and each decision
+// other than local is appended to the dispatch spool at spool for `gobuildd
+// prog`'s stats line. With GOBUILDD_EXEC_DEBUG_RECORD set, every action that
+// ran remotely is recorded there by execrecord.
 func newDispatcher(cfg dispatch.Config, warn io.Writer, spool string) *rdispatch.Dispatcher {
 	o := rdispatch.Options{
 		Select: func(pkg string) bool {
 			_, ok := cfg.Packages.Select(pkg)
 			return ok
 		},
-		Timeout: cfg.Timeout,
+		Timeout: time.Duration(cfg.Timeout),
 		Report: func(out rdispatch.Outcome) {
 			decision := out.Decision()
 			if out.Err != nil {
@@ -58,9 +38,9 @@ func newDispatcher(cfg dispatch.Config, warn io.Writer, spool string) *rdispatch
 			}
 		},
 	}
-	if cfg.URL != "" {
-		hc := &http.Client{Transport: wire.NodeTagTransport(cfg.NodeTag, nil)}
-		o.Executor = remote.New(cfg.URL, cfg.Token, hc)
+	if url := cfg.ExecutorURL(); url != "" {
+		hc := &http.Client{Transport: wire.NodeTagTransport(string(cfg.NodeTag), nil)}
+		o.Executor = remote.New(url, cfg.Token, hc)
 	}
 	if cfg.RecordDir != "" {
 		o.Record = func(action executor.Action, blobs []rdispatch.Blob, res executor.Result) error {

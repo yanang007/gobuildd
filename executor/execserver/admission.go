@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/yanang007/gobuildd/internal/rules"
+	"github.com/yanang007/gobuildd/internal/conf"
 )
 
 // Resources is an amount of abstract, unitless resources by dimension, such
@@ -189,14 +189,14 @@ func (a *Admission) startLocked() {
 // GOBUILDD_SKIP_COMMANDS, ADR 0009); a "!" rule or no match gives the
 // default.
 type Demand struct {
-	rules rules.Rules[Resources]
+	rules conf.Rules[Resources]
 	def   Resources
 }
 
 // NewDemand returns the demand given by rs, a decoded
 // "regex=>name=n,…;regex=>…" list (GOBUILDD_EXEC_DEMAND), with def for a
 // package no positive rule matches.
-func NewDemand(rs rules.Rules[Resources], def Resources) *Demand {
+func NewDemand(rs conf.Rules[Resources], def Resources) *Demand {
 	return &Demand{rules: rs, def: def}
 }
 
