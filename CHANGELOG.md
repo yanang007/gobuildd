@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-05
+
 ### Added
 
 - **Go API (unstable):** `protocol/toolexec` runs tools through an interceptor chain: `Invocation`, `Handler`, `Interceptor`, `Chain`, the pass-through terminal `Exec` (ctx cancellation, a bounded wait delay, and shell exit codes: the child's code, 128+N on signal N, 127 not found, 126 not executable, 1 other start failure), `ProcessHook` and `Run`, the main of a `-toolexec` program. The package imports only the standard library, which a test enforces. `examples/noop-toolexec` is the smallest `-toolexec` program built on it. `gobuildd toolexec` behaves as before. See `docs/adr/0011-toolexec-interceptor-chain.md`.
@@ -18,7 +20,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking (Go API):** `CheckCompileInRoot` moves from `protocol/toolexec` to `executor`, and `execserver.InputRootPlaceholder` becomes `executor.InputRootPlaceholder`. `toolexec.ParseCompile` no longer fails on a missing `-trimpath`: `Compile.Trimpath` is then empty. A compile `Event.Outputs` now includes the `-asmhdr` file.
-
 - With dispatch on, an invalid dispatch setting, such as a bad `GOBUILDD_DISPATCH_PACKAGES` rule or `GOBUILDD_DISPATCH_TIMEOUT=bad`, now fails `gobuildd prog` at startup with an error naming the variable and its value, and makes `gobuildd toolexec` run no tool and exit 2. Before, it was only a warning in the trace session's `warnings.log`, and every compile ran locally. A `GOBUILDD_DISPATCH_PACKAGES` that is empty, `none` or only commas and spaces leaves dispatch off, and toolexec then reads no other setting.
 - `GOBUILDD_EXEC_DEMAND` accepts `none` for no rules, like the other rule variables. One parser now decodes `GOBUILDD_SKIP_COMMANDS`, `GOBUILDD_DISPATCH_PACKAGES` and `GOBUILDD_EXEC_DEMAND`, and an invalid value names the variable and the failing rule.
 - Tool spans record only what happened to the tool. `gobuildd.exit_code` is set only when the tool exited by itself, to its real code. A tool that could not be started or was killed by a signal no longer gets `gobuildd.exit_code` 1: the attribute is left out, and the span has status error. Its description is the start error, or the signal followed on the next line by any separate error of the run (such as a wait error), and the wrapper prints the same text on stderr, where it used to print only the error and drop the signal. The wrapper's own exit code is unchanged.
@@ -186,6 +187,7 @@ Configuration changes break compatibility with v0.1.0.
 
 - Initial release: `gocached prog` GOCACHEPROG client and `gocached serve` HTTP cache server.
 
+[0.10.0]: https://github.com/yanang007/gobuildd/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/yanang007/gobuildd/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/yanang007/gobuildd/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/yanang007/gobuildd/compare/v0.6.2...v0.7.0
