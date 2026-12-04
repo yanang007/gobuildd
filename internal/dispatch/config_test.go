@@ -10,13 +10,12 @@ func TestConfigFromEnvDecodesPackages(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("ok = %t, err = %v", ok, err)
 	}
-	d := &Dispatcher{cfg: cfg}
 	for pkg, want := range map[string]bool{
 		"example/skip":  false,
 		"example/build": true,
 		"other/x":       false,
 	} {
-		if got := d.selected(pkg); got != want {
+		if _, got := cfg.Packages.Select(pkg); got != want {
 			t.Errorf("selected(%q) = %t, want %t", pkg, got, want)
 		}
 	}
