@@ -11,7 +11,6 @@ package executor
 
 import (
 	"context"
-	"errors"
 	"io"
 	"time"
 )
@@ -87,6 +86,3 @@ type Executor interface {
 	// Upload stores one blob. The executor addresses it by its digest.
 	Upload(ctx context.Context, digest Digest, r io.Reader) error
 }
-
-// ErrFallback marks an error after which the caller may compile locally.
-var ErrFallback = errors.New("executor: fall back to local compile")

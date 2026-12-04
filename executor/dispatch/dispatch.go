@@ -1,7 +1,26 @@
-// Package dispatch sends the compile of selected packages from
-// `gobuildd toolexec` to an executor (ADR 0010). It never writes gobuildd
-// text to the tool's stdout or stderr: any failure falls back to a local
-// compile, and only the compile's own output is replayed.
+// Package dispatch is a protocol/toolexec interceptor that sends the
+// compile of selected packages to an executor instead of running it on the
+// client machine (ADR 0010).
+//
+// The interceptor keeps the remote run, returning its Result without
+// calling next, when the compile ran remotely: it exited zero, or it failed
+// with a compile error that the executor does not let fall back. Any other
+// outcome is a fallback, and the interceptor calls next so that the tool
+// compiles locally.
+//
+// It reads the Event and the compile view cached on it (Event.Compile) and
+// never parses the arguments itself. It records its Decision, including
+// the fallback reason, on the span in ctx as Attr, through the
+// OpenTelemetry API only; with tracing off that is a no-op span. It follows
+// the contract of protocol/toolexec: it never writes text of its own to the
+// tool's stdout or stderr, where only a kept remote compile's own output is
+// replayed, and it reports every Outcome, with any error, to
+// Options.Report.
+//
+// The package imports none of gobuildd's internal packages. The program
+// that builds the chain creates the Dispatcher once and injects the
+// Executor (such as executor/remote), the package selection and an
+// optional recorder.
 package dispatch
 
 import (
@@ -10,90 +29,88 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/yanang007/gobuildd/executor"
-	"github.com/yanang007/gobuildd/executor/remote"
-	"github.com/yanang007/gobuildd/internal/envconf"
-	"github.com/yanang007/gobuildd/internal/envx"
-	"github.com/yanang007/gobuildd/internal/execrecord"
-	"github.com/yanang007/gobuildd/internal/rules"
-	"github.com/yanang007/gobuildd/internal/wire"
 	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
-// PackagesEnv selects the packages to dispatch. Empty means dispatch is off
-// and toolexec keeps its zero-cost exec path.
-const PackagesEnv = "GOBUILDD_DISPATCH_PACKAGES"
+// Attr is the span attribute holding a compile's Decision: "remote",
+// "local" or "fallback:<reason>".
+const Attr = "gobuildd.dispatch"
 
-// DefaultTimeout bounds queueing and execution of one dispatched compile.
-const DefaultTimeout = 10 * time.Minute
-
-// Config is the client's dispatch environment.
-type Config struct {
-	// Packages is GOBUILDD_DISPATCH_PACKAGES, decoded once by the env parser
-	// in ConfigFromEnv.
-	Packages rules.Rules[struct{}]
-	URL      string // GOBUILDD_EXEC_URL, defaulting to GOBUILDD_URL
-	Token    string
-	NodeTag  string
-	Timeout  time.Duration
-	// RecordDir is GOBUILDD_EXEC_DEBUG_RECORD: when set, every action that
-	// ran remotely is recorded there for replay.
-	RecordDir string
+// Blob is one input blob of an action that ran remotely, for Options.Record.
+type Blob struct {
+	Digest executor.Digest
+	Open   func() (io.ReadCloser, error)
 }
 
-// ConfigFromEnv reads Config from env. It returns ok=false when
-// GOBUILDD_DISPATCH_PACKAGES is empty.
-func ConfigFromEnv(env []string) (cfg Config, ok bool, err error) {
-	if strings.TrimSpace(envx.Get(env, PackagesEnv)) == "" {
-		return Config{}, false, nil
-	}
-	// Only the package rules are decoded by the env parser for now; the
-	// other fields move to it with the dispatch config unification (#144).
-	var decoded struct {
-		Packages rules.Rules[struct{}] `env:"GOBUILDD_DISPATCH_PACKAGES"`
-	}
-	if err := envconf.ParseMap(&decoded, envx.Map(env)); err != nil {
-		return Config{}, false, err
-	}
-	cfg.Packages = decoded.Packages
-	if len(cfg.Packages) == 0 {
-		return Config{}, false, nil
-	}
-	cfg.URL = envx.Get(env, "GOBUILDD_EXEC_URL")
-	if cfg.URL == "" {
-		cfg.URL = envx.Get(env, "GOBUILDD_URL")
-	}
-	cfg.Token = envx.Get(env, "GOBUILDD_TOKEN")
-	cfg.NodeTag = envx.Get(env, "GOBUILDD_NODE_TAG")
-	cfg.RecordDir = envx.Get(env, "GOBUILDD_EXEC_DEBUG_RECORD")
-	cfg.Timeout = DefaultTimeout
-	if s := envx.Get(env, "GOBUILDD_DISPATCH_TIMEOUT"); s != "" {
-		var d envconf.Duration
-		if err := d.UnmarshalText([]byte(s)); err != nil {
-			return Config{}, false, fmt.Errorf("GOBUILDD_DISPATCH_TIMEOUT: %w", err)
-		}
-		cfg.Timeout = time.Duration(d)
-	}
-	return cfg, true, nil
+// Options configures New.
+type Options struct {
+	// Executor runs dispatched compiles. Nil means none is configured, and
+	// every selected compile falls back with reason no_url.
+	Executor executor.Executor
+	// Select reports whether the compile of a package is dispatched, given
+	// its import path as toolexec.MatchImportPath returns it. Nil selects
+	// none.
+	Select func(importPath string) bool
+	// Timeout bounds queueing and execution of one dispatched compile; zero
+	// means no bound beyond ctx.
+	Timeout time.Duration
+	// Record, if set, is called with every action that ran remotely (it
+	// exited zero or failed with a compile error), its input blobs and its
+	// result, e.g. to write a debug recording for replay. An error is
+	// reported in the Outcome and changes nothing else.
+	Record func(action executor.Action, blobs []Blob, res executor.Result) error
+	// Report, if set, receives the Outcome of every invocation the
+	// interceptor sees, for warnings and statistics. It must never write to
+	// the tool's stdout or stderr.
+	Report func(Outcome)
 }
 
-// Dispatcher dispatches matching compiles.
+// Dispatcher dispatches selected compiles. It is built once, when the
+// chain is assembled.
 type Dispatcher struct {
-	cfg  Config
-	exec executor.Executor
+	exec    executor.Executor
+	sel     func(string) bool
+	timeout time.Duration
+	record  func(executor.Action, []Blob, executor.Result) error
+	report  func(Outcome)
+	// version runs `<compile> -V=full`; nil means versionFull. Tests
+	// replace it.
+	version func(compile string, env []string) (string, error)
 }
 
-// New returns a Dispatcher for cfg.
-func New(cfg Config) *Dispatcher {
-	hc := &http.Client{Transport: wire.NodeTagTransport(cfg.NodeTag, nil)}
-	return &Dispatcher{cfg: cfg, exec: remote.New(cfg.URL, cfg.Token, hc)}
+// New returns a Dispatcher for o.
+func New(o Options) *Dispatcher {
+	return &Dispatcher{exec: o.Executor, sel: o.Select, timeout: o.Timeout, record: o.Record, report: o.Report}
+}
+
+// Interceptor returns the dispatch interceptor. For each invocation it
+// calls Try, sets Attr to the Decision on the span in ctx and passes the
+// Outcome to Options.Report. It returns the remote compile's exit code when
+// the remote run is kept, and otherwise calls next.
+func (d *Dispatcher) Interceptor() toolexec.Interceptor {
+	return func(ctx context.Context, inv *toolexec.Invocation, next toolexec.Handler) toolexec.Result {
+		ev := inv.Event()
+		out := d.Try(ctx, &ev, inv.Env(), inv.Stdout(), inv.Stderr())
+		trace.SpanFromContext(ctx).SetAttributes(attribute.String(Attr, out.Decision()))
+		if d.report != nil {
+			d.report(out)
+		}
+		if out.Handled {
+			return toolexec.Result{ExitCode: out.ExitCode}
+		}
+		return next(ctx, inv)
+	}
 }
 
 // Outcome is what a dispatch attempt did.
@@ -112,8 +129,8 @@ type Outcome struct {
 	Err error
 }
 
-// Decision is the gobuildd.dispatch span attribute value and the spool
-// record: "remote", "local" or "fallback:<reason>".
+// Decision is the Attr span attribute value and the spool record:
+// "remote", "local" or "fallback:<reason>".
 func (o Outcome) Decision() string {
 	switch {
 	case o.Handled:
@@ -124,49 +141,58 @@ func (o Outcome) Decision() string {
 	return "fallback:" + o.Reason
 }
 
-// Try dispatches the tool invocation ev, as parsed by the toolexec wrapper,
-// when it is a selected compile. It reads the compile view cached on ev and
-// never parses the arguments itself. stdout and stderr receive only the
-// compile's own output.
-func (d *Dispatcher) Try(ev *toolexec.Event, env []string, stdout, stderr io.Writer) Outcome {
+// Try dispatches the tool invocation ev when it is a selected compile,
+// within ctx and Options.Timeout. It reads the compile view cached on ev
+// and never parses the arguments itself. stdout and stderr receive only the
+// compile's own output, and only when the remote run is kept.
+func (d *Dispatcher) Try(ctx context.Context, ev *toolexec.Event, env []string, stdout, stderr io.Writer) Outcome {
 	if ev.Tool != executor.ToolCompile || ev.VersionProbe {
 		return Outcome{Reason: "local"}
 	}
 	pkg := toolexec.MatchImportPath(ev.ImportPath)
-	if !d.selected(pkg) {
+	if d.sel == nil || !d.sel(pkg) {
 		return Outcome{Reason: "local"}
 	}
-	if d.cfg.URL == "" {
+	if d.exec == nil {
 		return Outcome{Reason: "no_url"}
 	}
 	p, err := plan(ev)
 	if err != nil {
 		return Outcome{Reason: planReason(err), Err: err}
 	}
-	version, err := versionFull(ev.Path, env)
+	versionOf := d.version
+	if versionOf == nil {
+		versionOf = versionFull
+	}
+	version, err := versionOf(ev.Path, env)
 	if err != nil {
 		return Outcome{Reason: "version_probe", Err: err}
 	}
 	p.action.Toolchain = version
 	p.action.Env = allowedEnv(env)
+	goos, _ := lookupEnv(env, "GOOS")
+	goarch, _ := lookupEnv(env, "GOARCH")
 	p.action.Platform = map[string]string{
 		executor.PropTool:    executor.ToolCompile,
 		executor.PropVersion: version,
-		executor.PropGOOS:    envx.Get(env, "GOOS"),
-		executor.PropGOARCH:  envx.Get(env, "GOARCH"),
+		executor.PropGOOS:    goos,
+		executor.PropGOARCH:  goarch,
 		executor.PropPackage: pkg,
 	}
-	p.action.Timeout = d.cfg.Timeout
+	p.action.Timeout = d.timeout
 
-	ctx, cancel := context.WithTimeout(context.Background(), d.cfg.Timeout)
-	defer cancel()
+	if d.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, d.timeout)
+		defer cancel()
+	}
 	res, err := d.run(ctx, p)
 	if err != nil {
 		return Outcome{Reason: "network", Err: err}
 	}
 	var recErr error
-	if d.cfg.RecordDir != "" && (res.Status == "" || res.Status == executor.StatusCompileError) {
-		if err := execrecord.Write(d.cfg.RecordDir, p.action, p.recordBlobs(), res); err != nil {
+	if d.record != nil && (res.Status == "" || res.Status == executor.StatusCompileError) {
+		if err := d.record(p.action, p.recordBlobs(), res); err != nil {
 			recErr = fmt.Errorf("record action: %w", err)
 		}
 	}
@@ -220,11 +246,6 @@ func planReason(err error) string {
 	return "not_dispatchable"
 }
 
-func (d *Dispatcher) selected(importPath string) bool {
-	_, ok := d.cfg.Packages.Select(importPath)
-	return ok
-}
-
 // run uploads the missing inputs and executes, uploading once more and
 // retrying when the server still reports missing inputs.
 func (d *Dispatcher) run(ctx context.Context, p *dispatchPlan) (executor.Result, error) {
@@ -271,12 +292,12 @@ func (d *Dispatcher) upload(ctx context.Context, p *dispatchPlan) error {
 	return nil
 }
 
-// recordBlobs returns every input blob of the plan, for the recorder.
-func (p *dispatchPlan) recordBlobs() []execrecord.Blob {
-	out := make([]execrecord.Blob, 0, len(p.blobs))
+// recordBlobs returns every input blob of the plan, for Options.Record.
+func (p *dispatchPlan) recordBlobs() []Blob {
+	out := make([]Blob, 0, len(p.blobs))
 	for key, b := range p.blobs {
 		dg, _ := executor.DecodeDigest(key)
-		out = append(out, execrecord.Blob{Digest: dg, Open: func() (io.ReadCloser, error) {
+		out = append(out, Blob{Digest: dg, Open: func() (io.ReadCloser, error) {
 			if b.local == "" {
 				return io.NopCloser(bytes.NewReader(b.data)), nil
 			}
@@ -299,7 +320,7 @@ func uploadBlob(ctx context.Context, e executor.Executor, dg executor.Digest, b 
 }
 
 // writeOutputs writes each downloaded output to its local path, replacing
-// the file atomically. The remote client has already checked each digest.
+// the file atomically. The executor client has already checked each digest.
 func (p *dispatchPlan) writeOutputs(outputs map[string][]byte) error {
 	for remotePath, local := range p.outputs {
 		data, ok := outputs[remotePath]
@@ -343,11 +364,23 @@ func versionFull(compile string, env []string) (string, error) {
 func allowedEnv(env []string) []string {
 	var out []string
 	for _, k := range executor.EnvAllowlist {
-		if v, ok := envx.Lookup(env, k); ok {
+		if v, ok := lookupEnv(env, k); ok {
 			out = append(out, k+"="+v)
 		}
 	}
 	return out
+}
+
+// lookupEnv returns the value of key in env as the tool sees it: the last
+// setting wins, and names fold case on Windows.
+func lookupEnv(env []string, key string) (string, bool) {
+	for i := len(env) - 1; i >= 0; i-- {
+		k, v, ok := strings.Cut(env[i], "=")
+		if ok && (k == key || runtime.GOOS == "windows" && strings.EqualFold(k, key)) {
+			return v, true
+		}
+	}
+	return "", false
 }
 
 func fallbackReason(res executor.Result, version string) string {

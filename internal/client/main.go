@@ -16,7 +16,6 @@ import (
 	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/cache/remote"
 	"github.com/yanang007/gobuildd/internal/dispatch"
-	"github.com/yanang007/gobuildd/internal/toolexec"
 	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/tracing"
 	"github.com/yanang007/gobuildd/internal/wire"
@@ -98,34 +97,6 @@ func progTrace() (tracing.Config, trace.SpanContext) {
 		fmt.Fprintln(os.Stderr, "gobuildd trace: warning:", err)
 	}
 	return cfg, parent
-}
-
-// dispatcher returns the toolexec dispatch hook. It appends each decision
-// to the dispatch spool of the go command for `gobuildd prog`'s stats line.
-// Problems, including a bad dispatch setting, go to warn, never to the
-// tool's stderr.
-func dispatcher(warn io.Writer) func(ev *toolexec.Event, env []string, stdout, stderr io.Writer) (bool, int, string) {
-	return func(ev *toolexec.Event, env []string, stdout, stderr io.Writer) (bool, int, string) {
-		cfg, ok, err := dispatch.ConfigFromEnv(env)
-		if err != nil {
-			warnf(warn, "dispatch disabled: %v", err)
-			return false, 0, ""
-		}
-		if !ok {
-			return false, 0, ""
-		}
-		out := dispatch.New(cfg).Try(ev, env, stdout, stderr)
-		decision := out.Decision()
-		if out.Err != nil {
-			warnf(warn, "dispatch %s: %v", decision, out.Err)
-		}
-		if decision != "local" {
-			if err := dispatch.AppendRecord(dispatch.SpoolPath(os.Getppid()), decision); err != nil {
-				warnf(warn, "dispatch spool: %v", err)
-			}
-		}
-		return out.Handled, out.ExitCode, decision
-	}
 }
 
 func warnf(w io.Writer, format string, args ...any) {
