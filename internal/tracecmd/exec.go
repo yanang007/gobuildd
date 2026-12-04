@@ -26,7 +26,7 @@ const exitCannotRun = 127
 // and the environment of each enabled preset, then End it with the exit
 // code, exporting the session when it was the outermost span. It returns
 // cmd's exit code; tracing errors only warn.
-func execCmd(args []string, opts Options) int {
+func execCmd(args []string, opts Options, cfg tracing.Config) int {
 	fs := newFlagSet("trace exec", opts)
 	var sf SpanFlags
 	sf.Register(fs, "")
@@ -49,14 +49,24 @@ func execCmd(args []string, opts Options) int {
 			return exitCannotRun
 		}
 		opts.Environ = env
+		// The preset sets tracing variables (GOBUILDD_TRACE_RUSAGE,
+		// GOBUILDD_TRACE_FILE), so the config is read again from the new
+		// environment. The preset only adds valid values to settings Run
+		// has already checked.
+		var err error
+		if cfg, err = tracing.ConfigFromEnviron(env, opts.Stderr); err != nil {
+			configError(opts.Stderr, "exec", err)
+			return 2
+		}
 	}
-	return execSpan(argv, sf, opts)
+	return execSpan(argv, sf, opts, cfg)
 }
 
-// execSpan runs argv in a span described by sf, as `trace exec` does.
-func execSpan(argv []string, sf SpanFlags, opts Options) int {
+// execSpan runs argv in a span described by sf, with the tracing config
+// cfg, as `trace exec` does.
+func execSpan(argv []string, sf SpanFlags, opts Options, cfg tracing.Config) int {
 	environ := opts.Environ
-	tp, beginErr := Begin(opts.Environ, sf, BeginFlags{}, opts.Stderr)
+	tp, beginErr := Begin(opts.Environ, cfg, sf, BeginFlags{})
 	if beginErr != nil {
 		warn(opts.Stderr, "exec", beginErr)
 	} else {
@@ -80,7 +90,7 @@ func execSpan(argv []string, sf SpanFlags, opts Options) int {
 
 	attrs := []tracing.Attr{{Key: tracing.ExitCodeAttr, Value: tracing.Int(int64(res.ExitCode))}}
 	status := tracing.ExitStatus(res.ExitCode, runErr)
-	_, err := closeSpan("exec", environ, attrs, usage, status, func(outermost bool) bool { return outermost }, opts.Stderr)
+	_, err := closeSpan(environ, cfg, attrs, usage, status, func(outermost bool) bool { return outermost })
 	if err != nil {
 		warn(opts.Stderr, "exec", err)
 	}

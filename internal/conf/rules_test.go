@@ -1,4 +1,4 @@
-package rules_test
+package conf_test
 
 import (
 	"encoding"
@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gobuildd/internal/rules"
+	"github.com/yanang007/gobuildd/internal/conf"
 )
 
 const defaultSkip = `!^go list .*-(export|compiled)(=true)?( |$),^go list( |$)`
 
-func plain(t *testing.T, v string) rules.Rules[struct{}] {
+func plain(t *testing.T, v string) conf.Rules[struct{}] {
 	t.Helper()
-	var rs rules.Rules[struct{}]
+	var rs conf.Rules[struct{}]
 	if err := rs.UnmarshalText([]byte(v)); err != nil {
 		t.Fatal(err)
 	}
@@ -33,8 +33,8 @@ func (w *weight) UnmarshalText(text []byte) error {
 	return nil
 }
 
-var _ encoding.TextUnmarshaler = (*rules.Rules[struct{}])(nil)
-var _ encoding.TextUnmarshaler = (*rules.Rules[weight])(nil)
+var _ encoding.TextUnmarshaler = (*conf.Rules[struct{}])(nil)
+var _ encoding.TextUnmarshaler = (*conf.Rules[weight])(nil)
 
 func TestUnmarshalText_NegativeAndPositive(t *testing.T) {
 	rs := plain(t, defaultSkip)
@@ -99,14 +99,14 @@ func TestSelect_FirstMatchWins(t *testing.T) {
 	if r, ok := plain(t, `^go list( |$),!^go list`).Select("go list ./..."); !ok || r.Raw != `^go list( |$)` {
 		t.Errorf("leading positive rule should win, got %q %t", r.Raw, ok)
 	}
-	var zero rules.Rules[struct{}]
+	var zero conf.Rules[struct{}]
 	if _, ok := zero.Select("go list"); ok {
 		t.Error("zero rules should select nothing")
 	}
 }
 
 func TestUnmarshalText_ValuedRules(t *testing.T) {
-	var rs rules.Rules[weight]
+	var rs conf.Rules[weight]
 	if err := rs.UnmarshalText([]byte(` !^example\.com/local$=>99 ; ^example\.com/big$=>8;^example\.com/=>2;`)); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestUnmarshalText_ValuedRules(t *testing.T) {
 }
 
 func TestUnmarshalText_ValuedRulesSplitAtLastArrow(t *testing.T) {
-	var rs rules.Rules[weight]
+	var rs conf.Rules[weight]
 	if err := rs.UnmarshalText([]byte(`^a=>b$=>3`)); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestUnmarshalText_ValuedRulesRejectBadEntries(t *testing.T) {
 		{`=>1`, `=>1`},
 		{`![bad=>1`, `![bad`},
 	} {
-		var rs rules.Rules[weight]
+		var rs conf.Rules[weight]
 		err := rs.UnmarshalText([]byte(tc.in))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("UnmarshalText(%q) err = %v, want one containing %q", tc.in, err, tc.want)

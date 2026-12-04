@@ -1,4 +1,6 @@
-// Package rules parses and matches RE2 rule lists.
+package conf
+
+// Rule lists: RE2 rule lists, parsed and matched.
 //
 // The language is shared by GOBUILDD_SKIP_COMMANDS, GOBUILDD_DISPATCH_PACKAGES
 // and the executor's demand rules (ADR 0009, ADR 0010):
@@ -15,7 +17,6 @@
 // semicolons, an entry is split at its last "=>", and the value is decoded by
 // T's own UnmarshalText. A valued pattern cannot hold "," or ";": write \x2c
 // or \x3b.
-package rules
 
 import (
 	"encoding"

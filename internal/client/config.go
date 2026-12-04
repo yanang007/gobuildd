@@ -4,9 +4,7 @@ import (
 	"time"
 
 	"github.com/yanang007/gobuildd/internal/bundler"
-	"github.com/yanang007/gobuildd/internal/envconf"
-	"github.com/yanang007/gobuildd/internal/rules"
-	"github.com/yanang007/gobuildd/internal/wire"
+	"github.com/yanang007/gobuildd/internal/conf"
 )
 
 // breakerMaxFailures is how many consecutive remote failures disable the
@@ -15,25 +13,27 @@ const breakerMaxFailures = 3
 
 // Config is the environment of `gobuildd prog`.
 type Config struct {
-	envconf.CacheDirEnv
-	URL           string           `env:"GOBUILDD_URL"` // empty means local only
-	Token         string           `env:"GOBUILDD_TOKEN"`
-	NodeTag       NodeTag          `env:"GOBUILDD_NODE_TAG"`
-	RemoteTimeout envconf.Duration `env:"GOBUILDD_TIMEOUT" envDefault:"2s"`
-	DrainTimeout  envconf.Duration `env:"GOBUILDD_DRAIN_TIMEOUT"`
-	Quiet         envconf.Flag     `env:"GOBUILDD_QUIET"`
+	conf.CacheDirEnv
+	URL           string        `env:"GOBUILDD_URL"` // empty means local only
+	Token         string        `env:"GOBUILDD_TOKEN"`
+	NodeTag       conf.NodeTag  `env:"GOBUILDD_NODE_TAG"`
+	RemoteTimeout conf.Duration `env:"GOBUILDD_TIMEOUT" envDefault:"2s"`
+	DrainTimeout  conf.Duration `env:"GOBUILDD_DRAIN_TIMEOUT"`
+	Quiet         conf.Flag     `env:"GOBUILDD_QUIET"`
+	// Trace turns on prog spans when set to any non-empty value (traceEnv).
+	Trace string `env:"GOBUILDD_TRACE"`
 	// SkipKinds lists the kinds not uploaded.
-	envconf.SkipKindsEnv
+	conf.SkipKindsEnv
 	// SkipCommands lists regex rules that, when matched against the parent
 	// process command line, cause the session to bypass the remote backend.
-	// "none" disables. The rule language is package rules.
-	SkipCommands rules.Rules[struct{}] `env:"GOBUILDD_SKIP_COMMANDS" envDefault:"!^go list .*-(export|compiled)(=true)?( |$),^go list( |$)"`
-	envconf.BatchLimits
-	SmallMax      envconf.Count    `env:"GOBUILDD_UPLOAD_SMALL_MAX"`
-	BatchDelay    envconf.Duration `env:"GOBUILDD_UPLOAD_BATCH_DELAY"`
-	Concurrency   envconf.Count    `env:"GOBUILDD_UPLOAD_CONCURRENCY"`
-	BufferBytes   envconf.Count    `env:"GOBUILDD_UPLOAD_BUFFER_BYTES"`
-	UploadTimeout envconf.Duration `env:"GOBUILDD_UPLOAD_TIMEOUT"`
+	// "none" disables. The rule language is conf.Rules.
+	SkipCommands conf.Rules[struct{}] `env:"GOBUILDD_SKIP_COMMANDS" envDefault:"!^go list .*-(export|compiled)(=true)?( |$),^go list( |$)"`
+	conf.BatchLimits
+	SmallMax      conf.Count    `env:"GOBUILDD_UPLOAD_SMALL_MAX"`
+	BatchDelay    conf.Duration `env:"GOBUILDD_UPLOAD_BATCH_DELAY"`
+	Concurrency   conf.Count    `env:"GOBUILDD_UPLOAD_CONCURRENCY"`
+	BufferBytes   conf.Count    `env:"GOBUILDD_UPLOAD_BUFFER_BYTES"`
+	UploadTimeout conf.Duration `env:"GOBUILDD_UPLOAD_TIMEOUT"`
 }
 
 // upload returns the client's upload batching options.
@@ -48,33 +48,28 @@ func (c Config) upload() bundler.Options {
 	}
 }
 
-// ConfigFromEnv reads Config from the environment and resolves the cache
-// dir.
-func ConfigFromEnv() (Config, error) {
+// DefaultConfig is Config before the environment is parsed into it: the
+// defaults that are not envDefault tags.
+func DefaultConfig() Config {
 	d := DefaultUpload
-	cfg := Config{
-		DrainTimeout:  envconf.Duration(DefaultDrainTimeout),
-		BatchLimits:   envconf.BatchLimits{BatchItems: envconf.Count(d.MaxItems), BatchBytes: envconf.Count(d.MaxBytes)},
-		SmallMax:      envconf.Count(d.Oversize),
-		BatchDelay:    envconf.Duration(d.MaxDelay),
-		Concurrency:   envconf.Count(d.Concurrency),
-		BufferBytes:   envconf.Count(d.BufferBytes),
-		UploadTimeout: envconf.Duration(DefaultUploadTimeout),
+	return Config{
+		DrainTimeout:  conf.Duration(DefaultDrainTimeout),
+		BatchLimits:   conf.BatchLimits{BatchItems: conf.Count(d.MaxItems), BatchBytes: conf.Count(d.MaxBytes)},
+		SmallMax:      conf.Count(d.Oversize),
+		BatchDelay:    conf.Duration(d.MaxDelay),
+		Concurrency:   conf.Count(d.Concurrency),
+		BufferBytes:   conf.Count(d.BufferBytes),
+		UploadTimeout: conf.Duration(DefaultUploadTimeout),
 	}
-	if err := envconf.Parse(&cfg); err != nil {
+}
+
+// ConfigFromEnv is prog's assembly of Config: DefaultConfig, the process
+// environment parsed into it, and the cache dir resolved. Any invalid value
+// is an error naming the variable, and prog refuses to start.
+func ConfigFromEnv() (Config, error) {
+	cfg := DefaultConfig()
+	if err := conf.Parse(&cfg); err != nil {
 		return cfg, err
 	}
 	return cfg, cfg.Resolve()
-}
-
-// NodeTag is a node tag sent to the server (wire.ValidNodeTag).
-type NodeTag string
-
-// UnmarshalText sets t from text, rejecting a tag wire.ValidNodeTag refuses.
-func (t *NodeTag) UnmarshalText(text []byte) error {
-	if err := wire.ValidNodeTag(string(text)); err != nil {
-		return err
-	}
-	*t = NodeTag(text)
-	return nil
 }

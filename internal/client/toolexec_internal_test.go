@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"go.opentelemetry.io/otel/trace"
@@ -43,7 +42,7 @@ func runTraced(t *testing.T, ic ptoolexec.Interceptor, pkg string) (ptoolexec.Re
 }
 
 func TestDispatchRecordsTheDecisionOnTheSpanAndInTheSpool(t *testing.T) {
-	cfg, ok, err := dispatch.ConfigFromEnv([]string{dispatch.PackagesEnv + "=^example/"})
+	cfg, ok, err := loadDispatch([]string{dispatch.PackagesEnv + "=^example/"})
 	if err != nil || !ok {
 		t.Fatalf("config: ok = %v, err = %v", ok, err)
 	}
@@ -74,19 +73,6 @@ func TestDispatchRecordsTheDecisionOnTheSpanAndInTheSpool(t *testing.T) {
 	}
 	if warn.Len() != 0 {
 		t.Errorf("warnings %q, want none", warn.String())
-	}
-}
-
-func TestDispatchIsLeftOutOfTheChainWhenOff(t *testing.T) {
-	var warn bytes.Buffer
-	if ic := dispatchInterceptor([]string{dispatch.PackagesEnv + "=none"}, &warn); ic != nil || warn.Len() != 0 {
-		t.Errorf("none: interceptor %v, warnings %q; want neither", ic != nil, warn.String())
-	}
-	if ic := dispatchInterceptor([]string{dispatch.PackagesEnv + "=^example/,![bad"}, &warn); ic != nil {
-		t.Error("a bad rule must leave dispatch out of the chain")
-	}
-	if got := warn.String(); !strings.Contains(got, "dispatch disabled") || !strings.Contains(got, "![bad") {
-		t.Errorf("warnings = %q, want dispatch disabled naming ![bad", got)
 	}
 }
 

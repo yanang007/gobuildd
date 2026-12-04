@@ -24,6 +24,8 @@ func Run(ctx context.Context, args []string, h Handler) int {
 		fmt.Fprintln(os.Stderr, "gobuildd toolexec: missing tool")
 		return exitUsage
 	}
+	// Raw read on purpose: TOOLEXEC_IMPORTPATH is go's per-tool protocol
+	// variable, and this package imports only the standard library.
 	ev := Parse(args, os.Getenv("TOOLEXEC_IMPORTPATH"))
 	inv := NewInvocation(ev, os.Environ(), "", os.Stdin, os.Stdout, os.Stderr)
 	res := h(ctx, inv)

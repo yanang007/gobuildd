@@ -1,6 +1,7 @@
 // Package tracecmd implements `gobuildd trace begin|end|set|export|exec` (ADR
-// 0007). Usage errors (bad flags, unknown command) exit 2. Otherwise every
-// command fails open: it warns on stderr and exits 0 on its own errors
+// 0007). Usage errors (bad flags, unknown command) and invalid tracing
+// settings exit 2. Otherwise every command fails open, a malformed
+// TRACEPARENT included: it warns on stderr and exits 0 on its own errors
 // (exec exits with its command's code), and begin and end print the
 // unchanged TRACEPARENT when they cannot open or close a span.
 package tracecmd
@@ -27,30 +28,46 @@ type Options struct {
 
 const usage = "usage: gobuildd trace begin [-n name] [-s service] [-k kind] [-a k=v]... [--key K] [--start T] [--no-record] | end [-a k=v]... [--exit-code N] [--status ok|error] [-m message] [--export] | set -a k=v... | export [--all] | exec [--go] [--preset name[,name]]... [-n name] [-s service] [-k kind] [-a k=v]... -- cmd [args...]"
 
+// command runs one trace command with its arguments and the tracing config
+// Run parsed from opts.Environ.
+type command func(args []string, opts Options, cfg tracing.Config) int
+
 // Run runs `gobuildd trace args...` and returns its exit code. A usage
-// error (bad flags, unknown command) is misuse and exits 2. Runtime errors
-// of tracing only warn: begin, end and export then exit 0, and exec exits
-// with its command's code.
+// error (bad flags, unknown command) or an invalid tracing setting is
+// misuse and exits 2, before the command does anything. Run parses the
+// tracing config once and passes it to the command. Runtime errors of
+// tracing, a malformed TRACEPARENT included, only warn: begin, end, set and
+// export then exit 0, and exec exits with its command's code.
 func Run(args []string, opts Options) int {
 	if len(args) == 0 {
 		fmt.Fprintln(opts.Stderr, usage)
 		return 2
 	}
-	switch args[0] {
-	case "begin":
-		return begin(args[1:], opts)
-	case "end":
-		return end(args[1:], opts)
-	case "set":
-		return set(args[1:], opts)
-	case "export":
-		return export(args[1:], opts)
-	case "exec":
-		return execCmd(args[1:], opts)
-	default:
+	// The command is looked up before the config is parsed, so an unknown
+	// command is reported as misuse whatever the environment holds.
+	cmds := map[string]command{
+		"begin":  begin,
+		"end":    end,
+		"set":    set,
+		"export": export,
+		"exec":   execCmd,
+	}
+	cmd, ok := cmds[args[0]]
+	if !ok {
 		fmt.Fprintf(opts.Stderr, "gobuildd trace: unknown command %q\n%s\n", args[0], usage)
 		return 2
 	}
+	cfg, err := tracing.ConfigFromEnviron(opts.Environ, opts.Stderr)
+	if err != nil {
+		configError(opts.Stderr, args[0], err)
+		return 2
+	}
+	return cmd(args[1:], opts, cfg)
+}
+
+// configError reports err, an invalid tracing setting, for command cmd.
+func configError(stderr io.Writer, cmd string, err error) {
+	fmt.Fprintf(stderr, "gobuildd trace %s: %v\n", cmd, err)
 }
 
 // SpanFlags are the flags that describe a span: -n name, -s service and
@@ -96,7 +113,7 @@ func (f SpanFlags) Apply(cfg tracing.Config) tracing.Config {
 	return cfg
 }
 
-func begin(args []string, opts Options) int {
+func begin(args []string, opts Options, cfg tracing.Config) int {
 	fs := newFlagSet("trace begin", opts)
 	var sf SpanFlags
 	sf.Register(fs, "span")
@@ -111,7 +128,7 @@ func begin(args []string, opts Options) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	tp, err := Begin(opts.Environ, sf, bf, opts.Stderr)
+	tp, err := Begin(opts.Environ, cfg, sf, bf)
 	fmt.Fprintln(opts.Stdout, tp)
 	if err != nil {
 		warn(opts.Stderr, "begin", err)
@@ -119,7 +136,7 @@ func begin(args []string, opts Options) int {
 	return 0
 }
 
-func end(args []string, opts Options) int {
+func end(args []string, opts Options, cfg tracing.Config) int {
 	fs := newFlagSet("trace end", opts)
 	var attrs []tracing.Attr
 	registerAttrs(fs, &attrs)
@@ -135,7 +152,7 @@ func end(args []string, opts Options) int {
 		fmt.Fprintf(opts.Stderr, "gobuildd trace end: %v\n%s\n", err, usage)
 		return 2
 	}
-	tp, err := closeSpan("end", opts.Environ, attrs, nil, status, func(bool) bool { return *export }, opts.Stderr)
+	tp, err := closeSpan(opts.Environ, cfg, attrs, nil, status, func(bool) bool { return *export })
 	fmt.Fprintln(opts.Stdout, tp)
 	if err != nil {
 		warn(opts.Stderr, "end", err)
@@ -197,18 +214,16 @@ func parseStart(s string) (time.Time, error) {
 }
 
 // Begin opens a child of the span in environ's TRACEPARENT (a root without
-// one), as sf and the `trace begin` flags bf describe, and returns its
-// traceparent. On error it returns environ's TRACEPARENT unchanged, so the
-// caller can always print the result.
-func Begin(environ []string, sf SpanFlags, bf BeginFlags, stderr io.Writer) (string, error) {
+// one) with the tracing config cfg, as sf and the `trace begin` flags bf
+// describe, and returns its traceparent. On error it returns environ's
+// TRACEPARENT unchanged, so the caller can always print the result.
+func Begin(environ []string, cfg tracing.Config, sf SpanFlags, bf BeginFlags) (string, error) {
+	// Raw read on purpose: TRACEPARENT is W3C trace context set by whatever
+	// started the build, not gobuildd config, and is echoed back unchanged.
 	unchanged := envx.Get(environ, tracectx.TraceparentEnv)
 	parent, err := tracectx.FromEnviron(environ)
 	if err != nil {
 		return unchanged, err
-	}
-	cfg, cfgErr := tracing.ConfigFromEnviron(environ, stderr)
-	if cfgErr != nil {
-		warn(stderr, "begin", cfgErr)
 	}
 	cfg = sf.Apply(cfg)
 	if bf.Key != "" {
@@ -225,28 +240,26 @@ func Begin(environ []string, sf SpanFlags, bf BeginFlags, stderr io.Writer) (str
 	return tracectx.Traceparent(sc), nil
 }
 
-// End closes the span in environ's TRACEPARENT, adding attrs, and returns
-// its parent's traceparent ("" at the root). With export set, the span's
-// session is exported afterwards; a failed export is returned as the error
-// together with the parent's traceparent. On a failure to close, End
-// returns environ's TRACEPARENT unchanged.
-func End(environ []string, attrs []tracing.Attr, export bool, stderr io.Writer) (string, error) {
-	return closeSpan("end", environ, attrs, nil, tracing.Status{}, func(bool) bool { return export }, stderr)
+// End closes the span in environ's TRACEPARENT with the tracing config cfg,
+// adding attrs, and returns its parent's traceparent ("" at the root). With
+// export set, the span's session is exported afterwards; a failed export is
+// returned as the error together with the parent's traceparent. On a
+// failure to close, End returns environ's TRACEPARENT unchanged.
+func End(environ []string, cfg tracing.Config, attrs []tracing.Attr, export bool) (string, error) {
+	return closeSpan(environ, cfg, attrs, nil, tracing.Status{}, func(bool) bool { return export })
 }
 
 // closeSpan is End with a status, and export decided from whether the span
 // was the outermost of its session. usage, the resource usage attributes
 // of the command `trace exec` ran, is added when GOBUILDD_TRACE_RUSAGE is
-// set.
-func closeSpan(cmd string, environ []string, attrs, usage []tracing.Attr, status tracing.Status, export func(outermost bool) bool, stderr io.Writer) (string, error) {
+// on.
+func closeSpan(environ []string, cfg tracing.Config, attrs, usage []tracing.Attr, status tracing.Status, export func(outermost bool) bool) (string, error) {
+	// Raw read on purpose: TRACEPARENT is W3C trace context set by whatever
+	// started the build, not gobuildd config, and is echoed back unchanged.
 	unchanged := envx.Get(environ, tracectx.TraceparentEnv)
 	cur, err := tracectx.FromEnviron(environ)
 	if err != nil {
 		return unchanged, err
-	}
-	cfg, cfgErr := tracing.ConfigFromEnviron(environ, stderr)
-	if cfgErr != nil {
-		warn(stderr, cmd, cfgErr)
 	}
 	if cfg.Rusage {
 		attrs = append(attrs, usage...)
@@ -262,54 +275,48 @@ func closeSpan(cmd string, environ []string, attrs, usage []tracing.Attr, status
 	return tp, nil
 }
 
-func set(args []string, opts Options) int {
+func set(args []string, opts Options, cfg tracing.Config) int {
 	fs := newFlagSet("trace set", opts)
 	var attrs []tracing.Attr
 	registerAttrs(fs, &attrs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if err := Set(opts.Environ, attrs, opts.Stderr); err != nil {
+	if err := Set(opts.Environ, cfg, attrs); err != nil {
 		warn(opts.Stderr, "set", err)
 	}
 	return 0
 }
 
-// Set adds attrs to the open span in environ's TRACEPARENT; End and Export
-// merge them into it. Concurrent calls are safe.
-func Set(environ []string, attrs []tracing.Attr, stderr io.Writer) error {
+// Set adds attrs to the open span in environ's TRACEPARENT, in the session
+// of the tracing config cfg; End and Export merge them into it. Concurrent
+// calls are safe.
+func Set(environ []string, cfg tracing.Config, attrs []tracing.Attr) error {
 	cur, err := tracectx.FromEnviron(environ)
 	if err != nil {
 		return err
 	}
-	cfg, cfgErr := tracing.ConfigFromEnviron(environ, stderr)
-	if cfgErr != nil {
-		warn(stderr, "set", cfgErr)
-	}
 	return cfg.Set(cur, attrs)
 }
 
-func export(args []string, opts Options) int {
+func export(args []string, opts Options, cfg tracing.Config) int {
 	fs := newFlagSet("trace export", opts)
 	all := fs.Bool("all", false, "export every session under the base dir")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if err := Export(opts.Environ, *all, opts.Stderr); err != nil {
+	if err := Export(opts.Environ, cfg, *all); err != nil {
 		warn(opts.Stderr, "export", err)
 	}
 	return 0
 }
 
-// Export exports the current session (the one of environ's TRACEPARENT, or
-// of GOBUILDD_TRACE_SESSION_DIR or GOBUILDD_TRACE_KEY), or with all every
-// session under the base dir. Spans still open are closed now with status
-// error. Exported sessions are emptied.
-func Export(environ []string, all bool, stderr io.Writer) error {
-	cfg, cfgErr := tracing.ConfigFromEnviron(environ, stderr)
-	if cfgErr != nil {
-		warn(stderr, "export", cfgErr)
-	}
+// Export exports, with the tracing config cfg, the current session (the
+// one of environ's TRACEPARENT, or of GOBUILDD_TRACE_SESSION_DIR or
+// GOBUILDD_TRACE_KEY), or with all every session under the base dir. Spans
+// still open are closed now with status error. Exported sessions are
+// emptied.
+func Export(environ []string, cfg tracing.Config, all bool) error {
 	if all {
 		return cfg.ExportAll()
 	}

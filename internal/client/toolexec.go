@@ -39,34 +39,48 @@ func RunToolexec(args []string) int {
 
 // Toolexec runs one tool through the chain of ADR 0011 in its fixed order:
 // tracing, dispatch, rusage, Exec. It is the chain's composition root: it
-// reads the trace and dispatch configuration and TRACEPARENT once, builds
+// parses the trace and dispatch configuration and TRACEPARENT once, builds
 // each interceptor once (the dispatcher included), creates the
 // TracerProvider and shuts it down after the tool has run. Each interceptor
 // is in the chain only when it is on: tracing with GOBUILDD_TRACE, dispatch
-// with GOBUILDD_DISPATCH_PACKAGES (ADR 0010), rusage with GOBUILDD_TRACE
-// and GOBUILDD_TRACE_RUSAGE. With none of them it reads no other config,
-// does not parse the tool's arguments and only runs the tool (ADR 0006).
+// when GOBUILDD_DISPATCH_PACKAGES selects packages (ADR 0010), rusage with
+// GOBUILDD_TRACE and GOBUILDD_TRACE_RUSAGE. With tracing and dispatch off it
+// reads no other config, does not parse the tool's arguments and only runs
+// the tool (ADR 0006). An invalid trace or dispatch setting fails the tool
+// with exit 2 and an error naming the variable, without running it; a
+// malformed TRACEPARENT only warns.
 func Toolexec(args []string, o ToolexecOptions) int {
 	env := o.Env
 	if env == nil {
 		env = os.Environ()
 	}
+	// Raw read on purpose: GOBUILDD_TRACE and GOBUILDD_DISPATCH_PACKAGES are
+	// the zero-cost check of ADR 0006. With both off, toolexec parses no
+	// config and only runs the tool, so a globally set -toolexec costs one
+	// process start per tool.
 	traceOn := envx.Get(env, traceEnv) != ""
-	dispatchOn := envx.Get(env, dispatch.PackagesEnv) != ""
+	dispOn := dispatchOn(env)
 	var ics []ptoolexec.Interceptor
-	if traceOn || dispatchOn {
-		cfg, cfgErr := tracing.ConfigFromEnviron(env, nil)
+	if traceOn || dispOn {
+		// Every interceptor's config is parsed here, before any interceptor
+		// is built (ADR 0011), so none gets a partly valid config.
+		cfg, err := tracing.ConfigFromEnviron(env, nil)
+		if err != nil {
+			return configError(o.Stderr, err)
+		}
+		var dcfg dispatch.Config
+		if dispOn {
+			if dcfg, _, err = loadDispatch(env); err != nil {
+				return configError(o.Stderr, err)
+			}
+		}
 		parent, parentErr := tracectx.FromEnviron(env)
-		// Problems go to the trace session's warnings.log, if there is a
+		// Warnings go to the trace session's warnings.log, if there is a
 		// session, never to the tool's stderr.
 		cfg.Warn = warnLog(cfg, parent)
 		if traceOn {
-			err := parentErr
-			if err == nil {
-				err = cfgErr
-			}
 			var tp trace.TracerProvider
-			if err == nil {
+			if parentErr == nil {
 				newTP := o.TracerProvider
 				if newTP == nil {
 					newTP = inHouseProvider
@@ -76,12 +90,11 @@ func Toolexec(args []string, o ToolexecOptions) int {
 					defer shutdown()
 				}
 			}
-			ics = append(ics, toolTracing(cfg, parent, tp, err))
+			ics = append(ics, toolTracing(cfg, parent, tp, parentErr))
 		}
-		if dispatchOn {
-			if ic := dispatchInterceptor(env, cfg.Warn); ic != nil {
-				ics = append(ics, ic)
-			}
+		if dispOn {
+			// go is the parent of prog and of every toolexec it runs.
+			ics = append(ics, newDispatcher(dcfg, cfg.Warn, dispatch.SpoolPath(os.Getppid())).Interceptor())
 		}
 		if traceOn && cfg.Rusage {
 			ics = append(ics, toolusage.Interceptor())
@@ -92,6 +105,19 @@ func Toolexec(args []string, o ToolexecOptions) int {
 	})
 }
 
+// exitConfig is the exit code of a tool not run because of an invalid
+// setting, as for misuse.
+const exitConfig = 2
+
+// configError reports err, an invalid setting, on stderr and returns
+// exitConfig. The tool does not run, and go does not cache a failed action,
+// so the error does not replay on later cache hits as a warning on the
+// tool's stderr would.
+func configError(stderr io.Writer, err error) int {
+	warnf(stderr, "%v", err)
+	return exitConfig
+}
+
 // inHouseProvider is the default ToolexecOptions.TracerProvider.
 func inHouseProvider(cfg tracing.Config) (trace.TracerProvider, func()) {
 	return cfg.TracerProvider(), nil
@@ -99,9 +125,9 @@ func inHouseProvider(cfg tracing.Config) (trace.TracerProvider, func()) {
 
 // toolTracing is the executor/tracing interceptor for the trace setup read
 // at startup: tool spans are children of parent (TRACEPARENT) and are
-// recorded through tp. When TRACEPARENT or a trace setting is malformed
-// (err), every tool except the -V=full probe warns in the session instead
-// and runs without a span.
+// recorded through tp. When TRACEPARENT is malformed (err), every tool
+// except the -V=full probe warns in the session instead and runs without a
+// span.
 func toolTracing(cfg tracing.Config, parent trace.SpanContext, tp trace.TracerProvider, err error) ptoolexec.Interceptor {
 	if err != nil {
 		return func(ctx context.Context, inv *ptoolexec.Invocation, next ptoolexec.Handler) ptoolexec.Result {

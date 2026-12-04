@@ -1,38 +1,30 @@
 package dispatch
 
 import (
-	"strings"
 	"testing"
+	"time"
 )
 
-func TestConfigFromEnvDecodesPackages(t *testing.T) {
-	cfg, ok, err := ConfigFromEnv([]string{PackagesEnv + "= !^example/skip$, ^example/"})
-	if err != nil || !ok {
-		t.Fatalf("ok = %t, err = %v", ok, err)
+func TestDefaultConfig(t *testing.T) {
+	cfg := DefaultConfig()
+	if time.Duration(cfg.Timeout) != DefaultTimeout {
+		t.Errorf("Timeout = %v, want %v", time.Duration(cfg.Timeout), DefaultTimeout)
 	}
-	for pkg, want := range map[string]bool{
-		"example/skip":  false,
-		"example/build": true,
-		"other/x":       false,
+	if cfg.On() {
+		t.Error("On() = true with no package rules")
+	}
+}
+
+func TestExecutorURLFallsBackToURL(t *testing.T) {
+	for _, tc := range []struct{ exec, url, want string }{
+		{"", "", ""},
+		{"", "http://cache", "http://cache"},
+		{"http://exec", "http://cache", "http://exec"},
+		{"http://exec", "", "http://exec"},
 	} {
-		if _, got := cfg.Packages.Select(pkg); got != want {
-			t.Errorf("selected(%q) = %t, want %t", pkg, got, want)
+		cfg := Config{ExecURL: tc.exec, URL: tc.url}
+		if got := cfg.ExecutorURL(); got != tc.want {
+			t.Errorf("ExecutorURL(exec=%q, url=%q) = %q, want %q", tc.exec, tc.url, got, tc.want)
 		}
-	}
-}
-
-func TestConfigFromEnvDisabled(t *testing.T) {
-	for _, v := range []string{"", " ", "none", " , "} {
-		env := []string{PackagesEnv + "=" + v, "GOBUILDD_DISPATCH_TIMEOUT=invalid"}
-		if _, ok, err := ConfigFromEnv(env); ok || err != nil {
-			t.Errorf("packages %q: ok = %t, err = %v", v, ok, err)
-		}
-	}
-}
-
-func TestConfigFromEnvRejectsABadPackageRule(t *testing.T) {
-	_, _, err := ConfigFromEnv([]string{PackagesEnv + "=^example/,![bad"})
-	if err == nil || !strings.Contains(err.Error(), PackagesEnv) || !strings.Contains(err.Error(), "![bad") {
-		t.Errorf("err = %v, want one naming %s and ![bad", err, PackagesEnv)
 	}
 }

@@ -19,9 +19,9 @@ import (
 	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/internal/bundler"
+	"github.com/yanang007/gobuildd/internal/conf"
 	"github.com/yanang007/gobuildd/internal/dispatch"
 	"github.com/yanang007/gobuildd/internal/procx"
-	"github.com/yanang007/gobuildd/internal/rules"
 	"github.com/yanang007/gobuildd/internal/tracing"
 	"github.com/yanang007/gobuildd/protocol/cacheprog"
 	"github.com/yanang007/gobuildd/protocol/gocache"
@@ -47,7 +47,7 @@ type Options struct {
 	// process command line matches a rule, the session bypasses the remote
 	// backend (local disk still serves both get and put). The zero value
 	// skips nothing.
-	SkipCommands rules.Rules[struct{}]
+	SkipCommands conf.Rules[struct{}]
 
 	// DrainTimeout bounds how long close waits for pending uploads; the ones
 	// still running after it are dropped. Zero means DefaultDrainTimeout.

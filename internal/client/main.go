@@ -25,9 +25,6 @@ import (
 // traceEnv turns on tool and prog spans when set to any non-empty value.
 const traceEnv = "GOBUILDD_TRACE"
 
-// tracingOn reports whether traceEnv is set.
-func tracingOn() bool { return os.Getenv(traceEnv) != "" }
-
 // RunProg reads Config from the environment and serves one go command's
 // GOCACHEPROG session on the process's stdio.
 func RunProg() error {
@@ -58,18 +55,22 @@ func RunProg() error {
 		UploadTimeout: time.Duration(cfg.UploadTimeout),
 		DispatchSpool: spool,
 	}
-	if tracingOn() {
-		opts.Trace, opts.TraceParent = progTrace()
+	if cfg.Trace != "" {
+		opts.Trace, opts.TraceParent, err = progTrace(os.Environ(), os.Stderr)
+		if err != nil {
+			return err
+		}
 	}
 	return Run(context.Background(), os.Stdin, os.Stdout, os.Stderr, opts)
 }
 
 // progDispatchSpool returns the go command's dispatch spool path, or "" when
 // dispatch is off. Prog starts once per build, so it validates the dispatch
-// rules here: a bad GOBUILDD_DISPATCH_PACKAGES fails the build at startup,
-// naming the variable. The per-tool hook still fails open.
+// settings here: with dispatch on, a bad one fails the build at startup,
+// naming the variable. toolexec refuses the same settings for each tool and
+// exits 2.
 func progDispatchSpool(env []string) (string, error) {
-	_, ok, err := dispatch.ConfigFromEnv(env)
+	_, ok, err := loadDispatch(env)
 	if err != nil {
 		return "", err
 	}
@@ -80,23 +81,25 @@ func progDispatchSpool(env []string) (string, error) {
 	return dispatch.SpoolPath(os.Getppid()), nil
 }
 
-// progTrace reads the tracing environment for prog spans. Tracing fails
-// open: a bad setting is a warning, and without a valid TRACEPARENT the
+// progTrace reads the tracing environment env for prog spans. Prog starts
+// once per build, so an invalid tracing setting is an error: it fails the
+// build at startup, naming the variable. TRACEPARENT still fails open: a
+// malformed one is a warning on stderr, and without a valid one the
 // returned parent is invalid, so nothing is recorded.
-func progTrace() (tracing.Config, trace.SpanContext) {
-	parent, err := tracectx.FromEnv()
+func progTrace(env []string, stderr io.Writer) (tracing.Config, trace.SpanContext, error) {
+	cfg, err := tracing.ConfigFromEnviron(env, stderr)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "gobuildd trace: warning:", err)
-		return tracing.Config{}, trace.SpanContext{}
+		return tracing.Config{}, trace.SpanContext{}, err
+	}
+	parent, err := tracectx.FromEnviron(env)
+	if err != nil {
+		fmt.Fprintln(stderr, "gobuildd trace: warning:", err)
+		return tracing.Config{}, trace.SpanContext{}, nil
 	}
 	if !parent.IsValid() {
-		return tracing.Config{}, parent
+		return tracing.Config{}, parent, nil
 	}
-	cfg, err := tracing.ConfigFromEnviron(os.Environ(), os.Stderr)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "gobuildd trace: warning:", err)
-	}
-	return cfg, parent
+	return cfg, parent, nil
 }
 
 func warnf(w io.Writer, format string, args ...any) {

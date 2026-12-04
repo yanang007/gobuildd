@@ -1,132 +1,120 @@
 package tracing
 
 import (
-	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 
-	"github.com/caarlos0/env/v11"
-
-	"github.com/yanang007/gobuildd/internal/envx"
+	"github.com/yanang007/gobuildd/internal/conf"
 )
 
 // NodeTagAttr is the span attribute that carries GOBUILDD_NODE_TAG.
 const NodeTagAttr = "gobuildd.node_tag"
 
-// envConfig is the tracing environment shared by every process that writes
-// spans: the trace commands, toolexec and prog.
-type envConfig struct {
-	SessionDir  string `env:"GOBUILDD_TRACE_SESSION_DIR"`
-	BaseDir     string `env:"GOBUILDD_TRACE_BASE_DIR"`
-	Key         string `env:"GOBUILDD_TRACE_KEY"`
-	Service     string `env:"OTEL_SERVICE_NAME"`
-	Attrs       attrs  `env:"GOBUILDD_TRACE_ATTRS"`
-	NodeTag     string `env:"GOBUILDD_NODE_TAG"`
-	File        string `env:"GOBUILDD_TRACE_FILE"`
-	Skip        string `env:"GOBUILDD_TRACE_SKIP"`
-	Batch       int    `env:"GOBUILDD_TRACE_EXPORT_BATCH"`
-	Concurrency int    `env:"GOBUILDD_TRACE_EXPORT_CONCURRENCY"`
-	URLTemplate string `env:"GOBUILDD_TRACE_URL_TEMPLATE"`
-	Rusage      string `env:"GOBUILDD_TRACE_RUSAGE"`
+// EnvConfig is the tracing environment shared by every process that writes
+// spans: the trace commands, toolexec and prog. The package reads no
+// environment: the commands' assembly code parses it into EnvConfig with
+// the conf parser (ConfigFromEnviron does that and Config), and each field
+// validates while it is parsed, so one invalid value rejects the whole
+// config.
+type EnvConfig struct {
+	SessionDir string       `env:"GOBUILDD_TRACE_SESSION_DIR"`
+	BaseDir    string       `env:"GOBUILDD_TRACE_BASE_DIR"`
+	Key        string       `env:"GOBUILDD_TRACE_KEY"`
+	Service    string       `env:"OTEL_SERVICE_NAME"`
+	Attrs      attrs        `env:"GOBUILDD_TRACE_ATTRS"`
+	NodeTag    conf.NodeTag `env:"GOBUILDD_NODE_TAG"`
+	File       string       `env:"GOBUILDD_TRACE_FILE"`
+	// Skip lists the skip keys of spans not to record, see Config.Skip.
+	Skip conf.NameSet `env:"GOBUILDD_TRACE_SKIP"`
+	// Batch and Concurrency bound export requests; unset or empty keeps
+	// DefaultExportBatch and DefaultExportConcurrency.
+	Batch       conf.Count  `env:"GOBUILDD_TRACE_EXPORT_BATCH"`
+	Concurrency conf.Count  `env:"GOBUILDD_TRACE_EXPORT_CONCURRENCY"`
+	URLTemplate string      `env:"GOBUILDD_TRACE_URL_TEMPLATE"`
+	Rusage      conf.Toggle `env:"GOBUILDD_TRACE_RUSAGE"`
+	OTLPEnv
 }
 
-// ConfigFromEnviron builds a Config from environ (KEY=value pairs, as
-// os.Environ): session dir from GOBUILDD_TRACE_SESSION_DIR, _BASE_DIR and
-// _KEY; service from OTEL_SERVICE_NAME; attributes from GOBUILDD_TRACE_ATTRS
-// (k=v,...) plus gobuildd.node_tag from GOBUILDD_NODE_TAG; exporters from
-// GOBUILDD_TRACE_FILE and the OTEL_EXPORTER_OTLP_* variables; span types to
-// drop from GOBUILDD_TRACE_SKIP (comma list, see Skip); export batching
-// from GOBUILDD_TRACE_EXPORT_BATCH and _CONCURRENCY (positive integers); the
-// exported trace's link from GOBUILDD_TRACE_URL_TEMPLATE; Rusage from
-// GOBUILDD_TRACE_RUSAGE (on unless empty, 0 or false). Warnings go
-// to warn. On error the returned Config is still usable with whatever parsed,
-// so callers can fail open.
-func ConfigFromEnviron(environ []string, warn io.Writer) (Config, error) {
-	m := envx.Map(environ)
-	var e envConfig
-	var errs []error
-	var notInt []string // int fields whose value did not parse
-	if err := env.ParseWithOptions(&e, env.Options{Environment: m}); err != nil {
-		var rest error
-		notInt, rest = splitParseErrors(err, "Batch", "Concurrency")
-		if rest != nil {
-			errs = append(errs, rest)
-		}
-	}
-	c := Config{
-		SessionDir: e.SessionDir,
-		BaseDir:    e.BaseDir,
-		Key:        e.Key,
-		Service:    e.Service,
-		Attrs:      []Attr(e.Attrs),
-		Warn:       warn,
-		Rusage:     rusageOn(e.Rusage),
+// OTLPEnv is the standard OTLP exporter environment. Each traces-specific
+// variable wins over its generic one, as HTTPExporterFromEnv reads them.
+type OTLPEnv struct {
+	TracesEndpoint    string `env:"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"`
+	Endpoint          string `env:"OTEL_EXPORTER_OTLP_ENDPOINT"`
+	TracesProtocol    string `env:"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"`
+	Protocol          string `env:"OTEL_EXPORTER_OTLP_PROTOCOL"`
+	TracesHeaders     string `env:"OTEL_EXPORTER_OTLP_TRACES_HEADERS"`
+	Headers           string `env:"OTEL_EXPORTER_OTLP_HEADERS"`
+	TracesCompression string `env:"OTEL_EXPORTER_OTLP_TRACES_COMPRESSION"`
+	Compression       string `env:"OTEL_EXPORTER_OTLP_COMPRESSION"`
+	TracesTimeout     string `env:"OTEL_EXPORTER_OTLP_TRACES_TIMEOUT"`
+	Timeout           string `env:"OTEL_EXPORTER_OTLP_TIMEOUT"`
+}
 
+// Exporter returns the OTLP/HTTP exporter o describes, nil when no
+// endpoint is set. An invalid setting is an error naming the variable.
+func (o OTLPEnv) Exporter() (*HTTPExporter, error) {
+	values := map[string]string{
+		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT":    o.TracesEndpoint,
+		"OTEL_EXPORTER_OTLP_ENDPOINT":           o.Endpoint,
+		"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL":    o.TracesProtocol,
+		"OTEL_EXPORTER_OTLP_PROTOCOL":           o.Protocol,
+		"OTEL_EXPORTER_OTLP_TRACES_HEADERS":     o.TracesHeaders,
+		"OTEL_EXPORTER_OTLP_HEADERS":            o.Headers,
+		"OTEL_EXPORTER_OTLP_TRACES_COMPRESSION": o.TracesCompression,
+		"OTEL_EXPORTER_OTLP_COMPRESSION":        o.Compression,
+		"OTEL_EXPORTER_OTLP_TRACES_TIMEOUT":     o.TracesTimeout,
+		"OTEL_EXPORTER_OTLP_TIMEOUT":            o.Timeout,
+	}
+	return HTTPExporterFromEnv(func(k string) string { return values[k] })
+}
+
+// Config returns the Config e describes, with warnings going to warn:
+// attributes from GOBUILDD_TRACE_ATTRS plus gobuildd.node_tag from
+// GOBUILDD_NODE_TAG, exporters from GOBUILDD_TRACE_FILE and the OTLP
+// variables. An invalid OTLP setting is an error naming the variable, and
+// the returned Config is then the zero Config.
+func (e EnvConfig) Config(warn io.Writer) (Config, error) {
+	c := Config{
+		SessionDir:  e.SessionDir,
+		BaseDir:     e.BaseDir,
+		Key:         e.Key,
+		Service:     e.Service,
+		Attrs:       []Attr(e.Attrs),
+		Warn:        warn,
+		Rusage:      bool(e.Rusage),
+		Batch:       int(e.Batch),
+		Concurrency: int(e.Concurrency),
 		URLTemplate: e.URLTemplate,
-	}
-	for _, p := range []struct {
-		field, name string
-		val         int
-		dst         *int
-	}{
-		{"Batch", "GOBUILDD_TRACE_EXPORT_BATCH", e.Batch, &c.Batch},
-		{"Concurrency", "GOBUILDD_TRACE_EXPORT_CONCURRENCY", e.Concurrency, &c.Concurrency},
-	} {
-		raw := m[p.name]
-		if raw == "" {
-			continue
-		}
-		if slices.Contains(notInt, p.field) || p.val <= 0 {
-			errs = append(errs, fmt.Errorf("%s %q: want a positive integer", p.name, raw))
-			continue
-		}
-		*p.dst = p.val
-	}
-	for _, typ := range strings.Split(e.Skip, ",") {
-		if typ = strings.TrimSpace(typ); typ != "" {
-			if c.skip == nil {
-				c.skip = map[string]bool{}
-			}
-			c.skip[typ] = true
-		}
+		skip:        e.Skip,
 	}
 	if e.NodeTag != "" {
-		c.Attrs = MergeAttrs(c.Attrs, Attr{Key: NodeTagAttr, Value: String(e.NodeTag)})
+		c.Attrs = MergeAttrs(c.Attrs, Attr{Key: NodeTagAttr, Value: String(string(e.NodeTag))})
 	}
 	if e.File != "" {
 		c.Exporters = append(c.Exporters, FileExporter{Path: e.File})
 	}
-	h, err := HTTPExporterFromEnv(func(k string) string { return m[k] })
+	h, err := e.OTLPEnv.Exporter()
 	if err != nil {
-		errs = append(errs, err)
-	} else if h != nil {
+		return Config{}, err
+	}
+	if h != nil {
 		c.Exporters = append(c.Exporters, h)
 	}
-	return c, errors.Join(errs...)
+	return c, nil
 }
 
-// splitParseErrors takes the env.ParseError of each of fields out of err,
-// an error of env.Parse, and returns those fields and the rest of err.
-func splitParseErrors(err error, fields ...string) (failed []string, rest error) {
-	var agg env.AggregateError
-	if !errors.As(err, &agg) {
-		return nil, err
+// ConfigFromEnviron is the assembly of Config from environ (KEY=value
+// pairs, as os.Environ): EnvConfig parsed by conf.ParseEnviron, then
+// EnvConfig.Config. Any invalid value is an error naming the variable, and
+// the returned Config is then the zero Config: a config is never half
+// read. Only the commands' assembly code calls it.
+func ConfigFromEnviron(environ []string, warn io.Writer) (Config, error) {
+	var e EnvConfig
+	if err := conf.ParseEnviron(&e, environ); err != nil {
+		return Config{}, err
 	}
-	var others []error
-	for _, fe := range agg.Errors {
-		var pe env.ParseError
-		if errors.As(fe, &pe) && slices.Contains(fields, pe.Name) {
-			failed = append(failed, pe.Name)
-			continue
-		}
-		others = append(others, fe)
-	}
-	if len(others) > 0 {
-		rest = env.AggregateError{Errors: others}
-	}
-	return failed, rest
+	return e.Config(warn)
 }
 
 // ParseAttr parses one "key=value" attribute.
@@ -162,10 +150,4 @@ func (a *attrs) UnmarshalText(text []byte) error {
 // "cache.get.hit") are dropped by GOBUILDD_TRACE_SKIP.
 func (c Config) Skip(key string) bool {
 	return c.skip[key]
-}
-
-// rusageOn reports whether a GOBUILDD_TRACE_RUSAGE value turns resource
-// usage on: any value but "", "0" and "false" (in any case).
-func rusageOn(v string) bool {
-	return v != "" && v != "0" && !strings.EqualFold(v, "false")
 }

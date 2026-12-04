@@ -86,7 +86,7 @@ func newExecutor(cfg Config, host *disk.Cache) (http.Handler, *execMetrics, erro
 
 	var patterns []string
 	if cfg.ExecDefaultGoroots {
-		patterns = execserver.DefaultPatterns(hostLayout())
+		patterns = execserver.DefaultPatterns(cfg.exec.layout)
 	}
 	for _, p := range cfg.ExecGoroots {
 		if p = strings.TrimSpace(p); p != "" {
@@ -107,10 +107,7 @@ func newExecutor(cfg Config, host *disk.Cache) (http.Handler, *execMetrics, erro
 	if tools.Len() == 0 {
 		log.Printf("gobuildd-server: WARNING: executor found no toolchains; install Go or set GOBUILDD_EXEC_GOROOTS")
 	}
-	adm, demand, err := execAdmission(cfg)
-	if err != nil {
-		return nil, nil, err
-	}
+	adm, demand := execserver.NewAdmission(cfg.exec.capacity), cfg.exec.demand
 	log.Printf("gobuildd-server: executor capacity %s", adm.Capacity())
 	blobs := execserver.NewBlobs(host, cas)
 	runner := execserver.NewRunner(blobs, tools, execserver.RunnerOptions{
@@ -119,61 +116,6 @@ func newExecutor(cfg Config, host *disk.Cache) (http.Handler, *execMetrics, erro
 	log.Printf("gobuildd-server: executor on, scratch %s (cap %d bytes)", dir, int64(cfg.ExecCASBytes))
 	em := newExecMetrics(adm)
 	return execserver.NewHandler(runner, blobs, cfg.Token, execserver.WithObserver(em)), em, nil
-}
-
-// execAdmission parses the capacity and demand settings. Every demand must
-// name only dimensions of the capacity.
-func execAdmission(cfg Config) (*execserver.Admission, *execserver.Demand, error) {
-	capSpec := cfg.ExecResources
-	if strings.TrimSpace(capSpec) == "" {
-		capSpec = fmt.Sprintf("cpu=%d", runtime.NumCPU())
-	}
-	capacity, err := execserver.ParseResources(capSpec)
-	if err != nil || len(capacity) == 0 {
-		return nil, nil, fmt.Errorf("GOBUILDD_EXEC_RESOURCES: %v", orEmpty(err))
-	}
-	def := execserver.Resources{}
-	if strings.TrimSpace(cfg.ExecDefaultDemand) == "" {
-		for k := range capacity {
-			def[k] = 1
-		}
-	} else if def, err = execserver.ParseResources(cfg.ExecDefaultDemand); err != nil {
-		return nil, nil, fmt.Errorf("GOBUILDD_EXEC_DEFAULT_DEMAND: %w", err)
-	}
-	demand := execserver.NewDemand(cfg.ExecDemand, def)
-	if err := demand.Check(capacity); err != nil {
-		return nil, nil, err
-	}
-	return execserver.NewAdmission(capacity), demand, nil
-}
-
-func orEmpty(err error) any {
-	if err == nil {
-		return "no dimensions"
-	}
-	return err
-}
-
-// hostLayout locates the default toolchain install places from the
-// server's environment.
-func hostLayout() execserver.Layout {
-	home, _ := os.UserHomeDir()
-	l := execserver.Layout{
-		Home:         home,
-		LocalAppData: os.Getenv("LOCALAPPDATA"),
-		MiseData:     os.Getenv("MISE_DATA_DIR"),
-		GOMODCACHE:   os.Getenv("GOMODCACHE"),
-	}
-	if l.GOMODCACHE == "" {
-		gopath := os.Getenv("GOPATH")
-		if gopath == "" && home != "" {
-			gopath = filepath.Join(home, "go")
-		}
-		if gopath != "" {
-			l.GOMODCACHE = filepath.Join(filepath.SplitList(gopath)[0], "pkg", "mod")
-		}
-	}
-	return l
 }
 
 // serveWithMetrics serves cache on ln wrapped with /healthz and metrics per
