@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/yanang007/gobuildd/internal/envx"
-	"github.com/yanang007/gobuildd/internal/rusage"
 	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/tracing"
 )
@@ -236,9 +235,10 @@ func End(environ []string, attrs []tracing.Attr, export bool, stderr io.Writer) 
 }
 
 // closeSpan is End with a status, and export decided from whether the span
-// was the outermost of its session. A non-nil usage adds its attributes
-// when GOBUILDD_TRACE_RUSAGE is set.
-func closeSpan(cmd string, environ []string, attrs []tracing.Attr, usage *rusage.Usage, status tracing.Status, export func(outermost bool) bool, stderr io.Writer) (string, error) {
+// was the outermost of its session. usage, the resource usage attributes
+// of the command `trace exec` ran, is added when GOBUILDD_TRACE_RUSAGE is
+// set.
+func closeSpan(cmd string, environ []string, attrs, usage []tracing.Attr, status tracing.Status, export func(outermost bool) bool, stderr io.Writer) (string, error) {
 	unchanged := envx.Get(environ, tracectx.TraceparentEnv)
 	cur, err := tracectx.FromEnviron(environ)
 	if err != nil {
@@ -248,8 +248,8 @@ func closeSpan(cmd string, environ []string, attrs []tracing.Attr, usage *rusage
 	if cfgErr != nil {
 		warn(stderr, cmd, cfgErr)
 	}
-	if usage != nil && cfg.Rusage {
-		attrs = append(attrs, tracing.UsageAttrs(*usage)...)
+	if cfg.Rusage {
+		attrs = append(attrs, usage...)
 	}
 	parent, outermost, err := cfg.EndStatus(cur, attrs, status)
 	if err != nil {

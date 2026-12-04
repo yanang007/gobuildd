@@ -54,7 +54,8 @@ type Config struct {
 	// non-empty GOBUILDD_TRACE_SESSION_DIR. Nil discards them.
 	Warn io.Writer
 	// Rusage (GOBUILDD_TRACE_RUSAGE) adds the CPU time and peak memory of
-	// the child process to tool and `trace exec` spans, see UsageAttrs.
+	// the child process, as executor/rusage measures it, to tool and
+	// `trace exec` spans.
 	Rusage bool
 
 	skip map[string]bool // span types from GOBUILDD_TRACE_SKIP, see Skip
