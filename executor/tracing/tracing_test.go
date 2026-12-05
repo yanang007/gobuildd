@@ -132,13 +132,14 @@ func TestSuccessfulToolHasExitCodeZeroAndUnsetStatus(t *testing.T) {
 }
 
 func TestNoExitCodeWhenTheToolDidNotExitByItself(t *testing.T) {
+	signal := "signal: " + os.Kill.String() + " (compile [example.com/p])"
 	for name, c := range map[string]struct {
 		res  toolexec.Result
 		desc string
 	}{
 		"not started": {toolexec.Result{ExitCode: 127, Err: errors.New("exec: not found")}, "exec: not found"},
-		"signal":      {toolexec.Result{ExitCode: 137, Signal: os.Kill}, "signal: " + os.Kill.String()},
-		"signal+err":  {toolexec.Result{ExitCode: 137, Signal: os.Kill, Err: errors.New("tool stopped: context canceled")}, "signal: " + os.Kill.String() + "\ntool stopped: context canceled"},
+		"signal":      {toolexec.Result{ExitCode: 137, Signal: os.Kill}, signal},
+		"signal+err":  {toolexec.Result{ExitCode: 137, Signal: os.Kill, Err: errors.New("tool stopped: context canceled")}, signal + "\ntool stopped: context canceled"},
 		"stopped":     {toolexec.Result{ExitCode: 1, Err: errors.New("tool stopped: context canceled")}, "tool stopped: context canceled"},
 	} {
 		tp, got, _ := run(t, toolspan.Options{}, withParent, compileArgs, c.res)

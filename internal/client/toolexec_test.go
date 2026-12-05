@@ -127,6 +127,17 @@ func TestToolexecPassesToolIOAndExitCodeThroughTracedOrNot(t *testing.T) {
 	}
 }
 
+func TestToolexecKilledWithoutTracing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reports Kill as a normal exit")
+	}
+	got := toolexec(t, fakeTool(t, "compile"), compileArgs, 0, "FAKE_TOOL_KILL=1")
+	want := "gobuildd toolexec: signal: " + os.Kill.String() + " (compile [example.com/p])\n"
+	if got.code != 1 || !strings.HasSuffix(got.stderr, want) {
+		t.Errorf("exit %d, stderr %q, want exit 1 and diagnostic %q", got.code, got.stderr, want)
+	}
+}
+
 func TestToolexecCompileSpanMatchesTheToolSpanFormat(t *testing.T) {
 	dir := t.TempDir()
 	toolexec(t, fakeTool(t, "compile"), compileArgs, 0, tracedEnv(dir)...)
@@ -209,7 +220,7 @@ func TestToolexecSpanRecordsHowTheToolEnded(t *testing.T) {
 		exit    int64  // its value
 		desc    string // the description of the error status
 	}
-	killed := want{1, false, 0, "signal: " + os.Kill.String()}
+	killed := want{1, false, 0, "signal: " + os.Kill.String() + " (compile [example.com/p])"}
 	if runtime.GOOS == "windows" {
 		// Windows has no signals: Kill ends the process with exit code 1.
 		killed = want{1, true, 1, "exit status 1"}

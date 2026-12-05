@@ -72,14 +72,13 @@ func Interceptor(tp trace.TracerProvider, opts Options) toolexec.Interceptor {
 		}
 		ctx, span := tracer.Start(ctx, SpanName(ev), trace.WithAttributes(Attributes(ev)...))
 		res := next(ctx, inv)
-		end(span, res)
+		end(span, ev.Classify(res))
 		return res
 	}
 }
 
 // end records how the tool ended on span and ends it.
-func end(span trace.Span, res toolexec.Result) {
-	o := toolexec.Classify(res)
+func end(span trace.Span, o toolexec.Outcome) {
 	if o.Exited {
 		span.SetAttributes(attribute.Int(ExitCodeAttr, o.ExitCode))
 	}
