@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-06
+
+### Changed
+
+- When a signal terminates a tool, `gobuildd toolexec` now includes the tool and package in the error, for example `signal: killed (compile [example.com/p])`. When Go supplies no package, the suffix is `(compile)`. The wrapper writes the diagnostic to stderr even with tracing off. With tracing enabled, the tool span records the same message.
+
 ## [0.10.1] - 2026-12-05
 
 ### Added
@@ -193,6 +199,7 @@ Configuration changes break compatibility with v0.1.0.
 
 - Initial release: `gocached prog` GOCACHEPROG client and `gocached serve` HTTP cache server.
 
+[0.10.2]: https://github.com/yanang007/gobuildd/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/yanang007/gobuildd/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/yanang007/gobuildd/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/yanang007/gobuildd/compare/v0.8.0...v0.9.0
