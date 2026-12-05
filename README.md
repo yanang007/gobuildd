@@ -288,7 +288,8 @@ export GOBUILDD_EXEC_URL=http://exec.intranet:8080   # defaults to GOBUILDD_URL
 | ---------------------------- | ---------------- | ------- |
 | `GOBUILDD_DISPATCH_PACKAGES` | empty (off)      | Comma-separated RE2 rules matched against each compile's import path, with the same syntax as `GOBUILDD_SKIP_COMMANDS`: a `!` prefix makes a rule negative, the first match wins, `none` disables. The import path is `TOOLEXEC_IMPORTPATH` with its ` [p.test]` suffix removed, so `^example\.com/big$` matches the package and its internal test compile, `^example\.com/big(_test)?$` also matches the external test package, and `example\.com/big\.test` is the test main. Empty, `none` or only commas and spaces keeps toolexec's zero-cost exec path. With dispatch on, an invalid dispatch setting, such as a bad rule, `GOBUILDD_DISPATCH_TIMEOUT=bad` or a bad `GOBUILDD_NODE_TAG`, is a configuration error naming the variable: `gobuildd prog` fails at startup, and `gobuildd toolexec` runs no tool and exits 2, so the build stops at its first tool instead of compiling everything locally. |
 | `GOBUILDD_EXEC_URL`          | `GOBUILDD_URL`   | The remote executor's base URL. `GOBUILDD_TOKEN` and `GOBUILDD_NODE_TAG` are sent as for the cache. |
-| `GOBUILDD_DISPATCH_TIMEOUT`  | `10m`            | Total time for queueing and running one compile. The client sends it to the server, which answers `queue_timeout` at 90% of it, so the client compiles locally instead of waiting. |
+| `GOBUILDD_DISPATCH_TIMEOUT`  | `10m`            | Total dispatch timeout for one compile. The server limits resource waits to 90% of this duration. |
+| `GOBUILDD_DISPATCH_QUEUE_TIMEOUT` | empty (off) | Optional shorter limit on time spent waiting for server resources, e.g. `500ms` or `2s`. Once the server grants resources, the queue timer stops. |
 | `GOBUILDD_EXEC_DEBUG_RECORD` | unset            | A directory for exec debug output. Every action that ran remotely is recorded there with all its input blobs and its result, which is enough to replay it against an empty server. Recording problems go to the trace session's `warnings.log`. |
 
 **Requirements.** The client must build with `-trimpath`: without it the output names absolute source paths and cannot match a local build, so nothing is dispatched. go must run the tools through `gobuildd toolexec` (`-toolexec`). The remote executor needs a Go toolchain whose `compile -V=full` equals the client's exactly, down to the patch release.
@@ -301,7 +302,7 @@ Any failure compiles locally instead, and nothing is written to the tool's outpu
 | --- | --- |
 | `no_toolchain:<version>` | The remote executor has no toolchain with the client's `-V=full`. The server logs the version to install, once per version. |
 | `rejected_resources` | The package's demand is above the remote executor's capacity in some dimension. |
-| `queue_timeout` | The compile waited for resources past 90% of `GOBUILDD_DISPATCH_TIMEOUT`. |
+| `queue_timeout` | The server removed the compile from the queue when its resource wait expired. The client compiles locally. |
 | `exec_failed` | compile was killed by a signal on the remote executor (OOM, limits) or could not start. |
 | `missing_inputs` | Inputs were still missing after one more upload. |
 | `internal_error` | Staging failed, the disk is full, or another server error. |

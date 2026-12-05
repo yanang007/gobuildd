@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/yanang007/gobuildd/executor"
@@ -113,7 +114,9 @@ func TestRunnerReportsNonZeroExitAsCompileError(t *testing.T) {
 
 func TestRunnerCancelKillsCompileAndReleasesEverything(t *testing.T) {
 	rig := newFakeRig(t, buildFakeCompile(t), "sleep")
+	rig.action.QueueTimeout = 100 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	done := make(chan struct{})
 	go func() {
 		rig.runner.Run(ctx, rig.action)
@@ -125,6 +128,11 @@ func TestRunnerCancelKillsCompileAndReleasesEverything(t *testing.T) {
 			t.Fatalf("compile did not start: %+v", rig.runner.Status())
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case <-done:
+		t.Fatal("admitted compile ended at its queue timeout")
+	case <-time.After(2 * rig.action.QueueTimeout):
 	}
 	cancel()
 	select {
@@ -157,18 +165,29 @@ func TestRunnerAnswersQueueTimeoutBeforeTheClientGivesUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer hold()
-	timed := rig.action
-	timed.Timeout = 200 * time.Millisecond
-	start := time.Now()
-	res, err := rig.runner.Run(context.Background(), timed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Status != executor.StatusQueueTimeout || !res.Fallback {
-		t.Fatalf("got %q fallback %v, want queue_timeout with fallback", res.Status, res.Fallback)
-	}
-	if took := time.Since(start); took >= timed.Timeout {
-		t.Errorf("answered after %v, not before the client's %v timeout", took, timed.Timeout)
+	for _, tc := range []struct {
+		name               string
+		total, queue, want time.Duration
+	}{
+		{"default", 10 * time.Second, 0, 9 * time.Second},
+		{"short queue", 10 * time.Second, time.Second, time.Second},
+		{"long queue", 10 * time.Second, time.Minute, 9 * time.Second},
+		{"queue only", 0, time.Second, time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				action := rig.action
+				action.Timeout, action.QueueTimeout = tc.total, tc.queue
+				start := time.Now()
+				res, err := rig.runner.Run(t.Context(), action)
+				if err != nil || res.Status != executor.StatusQueueTimeout || !res.Fallback {
+					t.Fatalf("got %+v, %v, want queue_timeout with fallback", res, err)
+				}
+				if elapsed := time.Since(start); elapsed != tc.want || rig.adm.QueueLen() != 0 {
+					t.Errorf("elapsed %v, queue length %d, want %v and an empty queue", elapsed, rig.adm.QueueLen(), tc.want)
+				}
+			})
+		})
 	}
 }
 

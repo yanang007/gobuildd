@@ -65,6 +65,8 @@ type Options struct {
 	// Timeout bounds queueing and execution of one dispatched compile; zero
 	// means no bound beyond ctx.
 	Timeout time.Duration
+	// QueueTimeout bounds the wait for executor resources. Zero uses only Timeout.
+	QueueTimeout time.Duration
 	// Record, if set, is called with every action that ran remotely (it
 	// exited zero or failed with a compile error), its input blobs and its
 	// result, e.g. to write a debug recording for replay. An error is
@@ -79,11 +81,12 @@ type Options struct {
 // Dispatcher dispatches selected compiles. It is built once, when the
 // chain is assembled.
 type Dispatcher struct {
-	exec    executor.Executor
-	sel     func(string) bool
-	timeout time.Duration
-	record  func(executor.Action, []Blob, executor.Result) error
-	report  func(Outcome)
+	exec         executor.Executor
+	sel          func(string) bool
+	timeout      time.Duration
+	queueTimeout time.Duration
+	record       func(executor.Action, []Blob, executor.Result) error
+	report       func(Outcome)
 	// version runs `<compile> -V=full`; nil means versionFull. Tests
 	// replace it.
 	version func(compile string, env []string) (string, error)
@@ -91,7 +94,11 @@ type Dispatcher struct {
 
 // New returns a Dispatcher for o.
 func New(o Options) *Dispatcher {
-	return &Dispatcher{exec: o.Executor, sel: o.Select, timeout: o.Timeout, record: o.Record, report: o.Report}
+	return &Dispatcher{
+		exec: o.Executor, sel: o.Select,
+		timeout: o.Timeout, queueTimeout: o.QueueTimeout,
+		record: o.Record, report: o.Report,
+	}
 }
 
 // Interceptor returns the dispatch interceptor. For each invocation it
@@ -180,6 +187,7 @@ func (d *Dispatcher) Try(ctx context.Context, ev *toolexec.Event, env []string, 
 		executor.PropPackage: pkg,
 	}
 	p.action.Timeout = d.timeout
+	p.action.QueueTimeout = d.queueTimeout
 
 	if d.timeout > 0 {
 		var cancel context.CancelFunc

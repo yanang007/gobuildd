@@ -134,12 +134,13 @@ func (h *Handler) execute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := executor.Action{
-		Command:   req.Command,
-		Env:       executor.FilterEnv(req.Env),
-		Outputs:   req.Outputs,
-		Toolchain: req.Toolchain,
-		Platform:  req.Platform,
-		Timeout:   time.Duration(req.TimeoutMillis) * time.Millisecond,
+		Command:      req.Command,
+		Env:          executor.FilterEnv(req.Env),
+		Outputs:      req.Outputs,
+		Toolchain:    req.Toolchain,
+		Platform:     req.Platform,
+		Timeout:      time.Duration(req.TimeoutMillis) * time.Millisecond,
+		QueueTimeout: time.Duration(req.QueueTimeoutNanos),
 	}
 	for _, f := range req.Inputs {
 		dg, err := executor.DecodeDigest(f.Digest)

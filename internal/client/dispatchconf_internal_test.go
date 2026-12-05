@@ -23,6 +23,9 @@ func TestLoadDispatchDecodesPackages(t *testing.T) {
 			t.Errorf("selected(%q) = %t, want %t", pkg, got, want)
 		}
 	}
+	if cfg.QueueTimeout != 0 {
+		t.Errorf("QueueTimeout = %v, want disabled by default", cfg.QueueTimeout)
+	}
 	if time.Duration(cfg.Timeout) != dispatch.DefaultTimeout {
 		t.Errorf("Timeout = %v, want default %v", time.Duration(cfg.Timeout), dispatch.DefaultTimeout)
 	}
@@ -34,6 +37,7 @@ func TestLoadDispatchReadsSettings(t *testing.T) {
 		"GOBUILDD_URL=http://cache",
 		"GOBUILDD_TOKEN=secret",
 		"GOBUILDD_DISPATCH_TIMEOUT=30s",
+		"GOBUILDD_DISPATCH_QUEUE_TIMEOUT=0.5",
 		"GOBUILDD_EXEC_DEBUG_RECORD=/tmp/rec",
 	})
 	if err != nil || !ok {
@@ -41,6 +45,9 @@ func TestLoadDispatchReadsSettings(t *testing.T) {
 	}
 	if got := cfg.ExecutorURL(); got != "http://cache" {
 		t.Errorf("ExecutorURL() = %q, want the GOBUILDD_URL fallback", got)
+	}
+	if time.Duration(cfg.QueueTimeout) != 500*time.Millisecond {
+		t.Errorf("QueueTimeout = %v, want 500ms", cfg.QueueTimeout)
 	}
 	if cfg.Token != "secret" || time.Duration(cfg.Timeout) != 30*time.Second || cfg.RecordDir != "/tmp/rec" {
 		t.Errorf("cfg = %+v", cfg)
@@ -81,7 +88,7 @@ func TestLoadDispatchRejectsABadPackageRule(t *testing.T) {
 }
 
 func TestLoadDispatchRejectsABadSettingWhenOn(t *testing.T) {
-	for _, kv := range []string{"GOBUILDD_DISPATCH_TIMEOUT=invalid", "GOBUILDD_NODE_TAG=bad tag"} {
+	for _, kv := range []string{"GOBUILDD_DISPATCH_QUEUE_TIMEOUT=0", "GOBUILDD_DISPATCH_TIMEOUT=invalid", "GOBUILDD_NODE_TAG=bad tag"} {
 		name, _, _ := strings.Cut(kv, "=")
 		_, _, err := loadDispatch([]string{dispatch.PackagesEnv + "=^example/", kv})
 		if err == nil || !strings.Contains(err.Error(), name) {

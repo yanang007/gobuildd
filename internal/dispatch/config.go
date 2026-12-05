@@ -32,6 +32,8 @@ type Config struct {
 	NodeTag conf.NodeTag `env:"GOBUILDD_NODE_TAG"`
 	// Timeout bounds queueing and execution of one dispatched compile.
 	Timeout conf.Duration `env:"GOBUILDD_DISPATCH_TIMEOUT"`
+	// QueueTimeout optionally limits the wait for executor resources.
+	QueueTimeout conf.Duration `env:"GOBUILDD_DISPATCH_QUEUE_TIMEOUT"`
 	// RecordDir, when set, records every action that ran remotely there
 	// for replay.
 	RecordDir string `env:"GOBUILDD_EXEC_DEBUG_RECORD"`
