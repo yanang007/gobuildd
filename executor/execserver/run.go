@@ -288,9 +288,17 @@ func copyFile(src, dest string) error {
 // client's own timeout, so the client still gets the answer.
 func (r *Runner) admit(ctx context.Context, action executor.Action) (release func(), res executor.Result, ok bool) {
 	qctx := ctx
+	wait := action.QueueTimeout
 	if action.Timeout > 0 {
+		// Reserve 10% of the total timeout for returning the result.
+		limit := action.Timeout - action.Timeout/10
+		if wait <= 0 || limit < wait {
+			wait = limit
+		}
+	}
+	if wait > 0 {
 		var cancel context.CancelFunc
-		qctx, cancel = context.WithTimeout(ctx, action.Timeout*9/10)
+		qctx, cancel = context.WithTimeout(ctx, wait)
 		defer cancel()
 	}
 	demand := r.opts.Demand.For(action.Platform[executor.PropPackage])

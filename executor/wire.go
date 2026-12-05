@@ -83,6 +83,8 @@ type ExecuteRequest struct {
 	// TimeoutMillis is how long the client waits for queueing and
 	// execution together; the server answers queue_timeout before then.
 	TimeoutMillis int64 `json:"timeoutMillis,omitempty"`
+	// QueueTimeoutNanos limits the resource wait when positive.
+	QueueTimeoutNanos int64 `json:"queueTimeoutNanos,omitempty"`
 }
 
 // StatusResponse reports the executor's admission state.

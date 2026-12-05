@@ -44,6 +44,8 @@ type Action struct {
 	Platform map[string]string
 	// Timeout bounds queueing and execution; zero means none.
 	Timeout time.Duration
+	// QueueTimeout optionally limits how long the action waits for resources.
+	QueueTimeout time.Duration
 }
 
 // Result is how an action ended.

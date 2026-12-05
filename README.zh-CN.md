@@ -288,7 +288,8 @@ export GOBUILDD_EXEC_URL=http://exec.intranet:8080   # 默认取 GOBUILDD_URL
 | ---------------------------- | ---------------- | ---- |
 | `GOBUILDD_DISPATCH_PACKAGES` | 空（关闭）       | 逗号分隔的 RE2 规则，与每次编译的导入路径匹配，语法与 `GOBUILDD_SKIP_COMMANDS` 相同：`!` 前缀表示反向规则，第一条匹配的规则生效，`none` 表示关闭。导入路径是去掉 ` [p.test]` 后缀的 `TOOLEXEC_IMPORTPATH`，因此 `^example\.com/big$` 匹配包本身及其内部测试编译，`^example\.com/big(_test)?$` 还匹配外部测试包，`example\.com/big\.test` 是测试主程序。为空、为 `none` 或只有逗号和空格时，toolexec 保持零开销的 exec 路径。开启 dispatch 时，无效的 dispatch 设置（例如错误的规则、`GOBUILDD_DISPATCH_TIMEOUT=bad` 或错误的 `GOBUILDD_NODE_TAG`）属于配置错误，报错时指明该变量：`gobuildd prog` 在启动时失败，`gobuildd toolexec` 不运行工具并以 2 退出，因此构建在第一个工具处停止，而不是全部改为本地编译。 |
 | `GOBUILDD_EXEC_URL`          | `GOBUILDD_URL`   | 远程执行器的基础 URL。`GOBUILDD_TOKEN` 和 `GOBUILDD_NODE_TAG` 与缓存一样随请求发送。 |
-| `GOBUILDD_DISPATCH_TIMEOUT`  | `10m`            | 一次编译排队加运行的总时长。客户端把它发给服务端，服务端在其 90% 时回答 `queue_timeout`，于是客户端改为本地编译，而不是一直等待。 |
+| `GOBUILDD_DISPATCH_TIMEOUT`  | `10m`            | 一次远程编译的派发总超时。服务端等待资源的上限为该时长的 90%。 |
+| `GOBUILDD_DISPATCH_QUEUE_TIMEOUT` | 空（关闭） | 可选的排队时长上限，例如 `500ms` 或 `2s`。服务端等待资源时取该配置与总超时 90% 中的较小值，分配资源后立即停止排队计时。 |
 | `GOBUILDD_EXEC_DEBUG_RECORD` | 未设置           | exec 调试输出的目录。每个在远端运行过的动作都会连同全部输入 blob 和结果记录在这里，足以在一台空服务端上重放。记录出错时写入 trace 会话的 `warnings.log`。 |
 
 **前提条件。** 客户端必须用 `-trimpath` 构建：没有它，产物会包含源文件的绝对路径，无法与本地构建一致，因此什么都不会分发。go 必须通过 `gobuildd toolexec`（`-toolexec`）运行工具。远程执行器上需要有一个 `compile -V=full` 与客户端完全相同的 Go 工具链，精确到补丁版本。
@@ -301,7 +302,7 @@ export GOBUILDD_EXEC_URL=http://exec.intranet:8080   # 默认取 GOBUILDD_URL
 | --- | --- |
 | `no_toolchain:<version>` | 远程执行器没有与客户端 `-V=full` 相同的工具链。服务端会记录需要安装的版本，每个版本只记一次。 |
 | `rejected_resources` | 该包的需求在某个维度上超过了远程执行器的容量。 |
-| `queue_timeout` | 编译等待资源超过了 `GOBUILDD_DISPATCH_TIMEOUT` 的 90%。 |
+| `queue_timeout` | 等待资源超时，服务端将任务移出队列，客户端回退到本地编译。 |
 | `exec_failed` | compile 在远程执行器上被信号杀死（OOM、资源限制），或无法启动。 |
 | `missing_inputs` | 再上传一次之后仍缺少输入。 |
 | `internal_error` | 准备输入失败、磁盘已满或其他服务端错误。 |

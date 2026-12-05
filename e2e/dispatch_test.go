@@ -11,10 +11,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/executor/execserver"
 )
 
 // goroot returns the GOROOT of the go on PATH.
@@ -194,6 +199,51 @@ func TestDispatchedCompileErrorFailsLikeLocal(t *testing.T) {
 	}
 	if _, statuses := proxy.snapshot(); len(statuses) != 1 || statuses[0] != "compile_error" {
 		t.Errorf("want one compile_error from the executor, got %q", statuses)
+	}
+}
+
+func TestDispatchFallsBackWhenQueueTimesOut(t *testing.T) {
+	tools := execserver.NewToolchains()
+	toolDir, err := exec.Command("go", "env", "GOTOOLDIR").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	compile := filepath.Join(strings.TrimSpace(string(toolDir)), "compile")
+	if runtime.GOOS == "windows" {
+		compile += ".exe"
+	}
+	if err := tools.Register(compile); err != nil {
+		t.Fatal(err)
+	}
+	cas, err := executor.OpenCAS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobs := execserver.NewBlobs(nil, cas)
+	cpu := execserver.Resources{"cpu": 1}
+	adm := execserver.NewAdmission(cpu)
+	hold, err := adm.Acquire(t.Context(), cpu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold()
+	runner := execserver.NewRunner(blobs, tools, execserver.RunnerOptions{
+		Root: t.TempDir(), Admission: adm, Demand: execserver.NewDemand(nil, cpu),
+	})
+	// A missing queue limit would hit this HTTP deadline first.
+	handler := http.TimeoutHandler(execserver.NewHandler(runner, blobs, ""), 5*time.Second, "request timed out")
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	proxy := newExecProxy(t, srv.URL)
+	env := append(dispatchEnv(proxy.url, "^example[.]com/fixture/greet$"),
+		"GOBUILDD_DISPATCH_TIMEOUT=1m", "GOBUILDD_DISPATCH_QUEUE_TIMEOUT=10ms")
+	args := []string{"build", "-trimpath", "-o", filepath.Join(t.TempDir(), "greet.a"), "./greet"}
+	code, stderr := goWith(t, fixtureDir(), t.TempDir(), args, env...)
+	if code != 0 {
+		t.Fatalf("local fallback failed: exit %d\n%s", code, stderr)
+	}
+	if _, statuses := proxy.snapshot(); len(statuses) != 1 || statuses[0] != executor.StatusQueueTimeout {
+		t.Fatalf("execute statuses %q, want one queue_timeout", statuses)
 	}
 }
 

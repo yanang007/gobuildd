@@ -25,7 +25,8 @@ func newDispatcher(cfg dispatch.Config, warn io.Writer, spool string) *rdispatch
 			_, ok := cfg.Packages.Select(pkg)
 			return ok
 		},
-		Timeout: time.Duration(cfg.Timeout),
+		Timeout:      time.Duration(cfg.Timeout),
+		QueueTimeout: time.Duration(cfg.QueueTimeout),
 		Report: func(out rdispatch.Outcome) {
 			decision := out.Decision()
 			if out.Err != nil {
