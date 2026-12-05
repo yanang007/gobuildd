@@ -460,7 +460,7 @@ export GOBUILDD_TRACE=1 GOFLAGS="'-toolexec=gobuildd toolexec'"
 gobuildd trace exec -n build -- go build ./...   # 或 begin / go build / end --export
 ```
 
-span 名为 `<tool> <package>`，例如 `compile example.com/p`；go 没有给出包（`TOOLEXEC_IMPORTPATH`）时只有 `<tool>`。它带有 `gobuildd.tool`、`gobuildd.package`、`gobuildd.action_id`（compile 和 link 的 `-buildid` 中的 action ID，与 `go` 打印的形式相同）、`gobuildd.output`，工具自行退出时还带有 `gobuildd.exit_code`（即其退出码）；退出码非 0 时 span 状态为 error。工具无法启动或被信号杀死时没有 `gobuildd.exit_code`：状态为 error，描述为启动错误，或该信号，运行另有错误（例如等待失败）时在下一行附上该错误。wrapper 在 stderr 上打印相同的文字。命中缓存的包不会运行 compile，因此没有 compile span。`-V=full` 版本探测不会被记录，没有 `TRACEPARENT` 时也不记录任何内容。
+span 名为 `<tool> <package>`，例如 `compile example.com/p`；go 没有给出包（`TOOLEXEC_IMPORTPATH`）时只有 `<tool>`。它带有 `gobuildd.tool`、`gobuildd.package`、`gobuildd.action_id`（compile 和 link 的 `-buildid` 中的 action ID，与 `go` 打印的形式相同）、`gobuildd.output`，工具自行退出时还带有 `gobuildd.exit_code`（即其退出码）；退出码非 0 时 span 状态为 error。工具无法启动或被信号杀死时没有 `gobuildd.exit_code`：状态为 error，描述为启动错误，或该信号，运行另有错误（例如等待失败）时在下一行附上该错误。wrapper 会把相同的文字写入 stderr，关闭 tracing 时也会输出。例如，编译器收到 SIGKILL 时会输出 `signal: killed (compile [example.com/p])`，Go 未提供包路径时则输出 `signal: killed (compile)`。命中缓存的包不会运行 compile，因此没有 compile span。`-V=full` 版本探测不会被记录，没有 `TRACEPARENT` 时也不记录任何内容。
 
 `GOBUILDD_TRACE_SKIP` 接受逗号分隔的跳过键列表，列出的不记录：`tool.compile`、`tool.asm`、`tool.link`、`tool.cgo`、`tool.vet`，其他工具为 `tool.other`，例如 `GOBUILDD_TRACE_SKIP=tool.vet,tool.other`。
 

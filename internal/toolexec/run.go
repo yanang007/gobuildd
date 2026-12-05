@@ -61,15 +61,19 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	}
 	inv := toolexec.NewInvocation(ev, env, "", opts.Stdin, opts.Stdout, opts.Stderr)
 	res := toolexec.Chain(toolexec.Exec, opts.Interceptors...)(ctx, inv)
-	return exitCode(res, opts.Stderr)
+	// On the pass-through path only a signal diagnostic needs the tool
+	// name and package. Leave successful invocations unparsed.
+	if res.Signal != nil && len(opts.Interceptors) == 0 {
+		ev = parse(args[:1], envx.Get(env, "TOOLEXEC_IMPORTPATH"))
+	}
+	return exitCode(ev.Classify(res), opts.Stderr)
 }
 
 // exitCode maps how the tool ended to the wrapper's exit code, as before
 // the interceptor chain: the tool's own code, or 1 when it did not exit by
 // itself, with the message of toolexec.Classify on stderr, the same text as
 // the tool span's status.
-func exitCode(res toolexec.Result, stderr io.Writer) int {
-	o := toolexec.Classify(res)
+func exitCode(o toolexec.Outcome, stderr io.Writer) int {
 	if o.Exited {
 		return o.ExitCode
 	}

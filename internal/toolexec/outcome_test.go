@@ -65,7 +65,7 @@ func TestSpanAndStderrReportASignalAndItsErrorTheSameWay(t *testing.T) {
 			Interceptors: []ptoolexec.Interceptor{toolspan.Interceptor(tp, toolspan.Options{}), killed},
 		})
 
-	want := "signal: " + os.Kill.String() + "\n" + stopped.Error()
+	want := "signal: " + os.Kill.String() + " (compile)\n" + stopped.Error()
 	if code != 1 {
 		t.Errorf("wrapper exit %d, want 1", code)
 	}

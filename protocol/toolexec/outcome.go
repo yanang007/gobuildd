@@ -34,13 +34,26 @@ type Outcome struct {
 //   - Otherwise the tool exited with res.ExitCode; Err is ExitStatus when
 //     that is not 0.
 func Classify(res Result) Outcome {
+	return Event{}.Classify(res)
+}
+
+// Classify adds the tool name and optional import path to a signal diagnostic.
+func (ev Event) Classify(res Result) Outcome {
 	switch {
 	case res.Signal != nil:
+		message := "signal: " + res.Signal.String()
+		if ev.Tool != "" {
+			tool := ev.Tool
+			if ev.ImportPath != "" {
+				tool += " [" + ev.ImportPath + "]"
+			}
+			message += " (" + tool + ")"
+		}
 		extra := res.Err
 		if ownExitError(extra, res.Signal) {
 			extra = nil
 		}
-		return Outcome{Err: errors.Join(errors.New("signal: "+res.Signal.String()), extra)}
+		return Outcome{Err: errors.Join(errors.New(message), extra)}
 	case res.Err != nil:
 		return Outcome{Err: res.Err}
 	case res.ExitCode != 0:
