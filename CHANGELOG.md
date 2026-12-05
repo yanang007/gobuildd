@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-05
+
+### Added
+
+- Set `GOBUILDD_DISPATCH_QUEUE_TIMEOUT` on the toolexec client to limit how long a remote compile waits for executor resources. If the wait expires, the executor returns `queue_timeout` and the client compiles locally. The setting defaults to off. When set, the shorter of this duration and 90% of `GOBUILDD_DISPATCH_TIMEOUT` applies. The queue timer stops when the executor grants resources.
+
 ## [0.10.0] - 2026-12-05
 
 ### Added
@@ -187,6 +193,7 @@ Configuration changes break compatibility with v0.1.0.
 
 - Initial release: `gocached prog` GOCACHEPROG client and `gocached serve` HTTP cache server.
 
+[0.10.1]: https://github.com/yanang007/gobuildd/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/yanang007/gobuildd/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/yanang007/gobuildd/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/yanang007/gobuildd/compare/v0.7.0...v0.8.0
