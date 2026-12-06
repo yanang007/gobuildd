@@ -17,6 +17,7 @@ import (
 	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/internal/wire"
 	"github.com/yanang007/gobuildd/protocol/gocache"
+	"github.com/yanang007/gobuildd/reqtrace"
 )
 
 // Default batch limits, matching the client's defaults.
@@ -35,8 +36,8 @@ func New(c *chain.Chain, opts ...Option) http.Handler {
 	mux := http.NewServeMux()
 	// Only /cache/* is guarded; other routes (e.g. /healthz, /metrics) are
 	// deliberately left unauthenticated.
-	mux.Handle(wire.RouteGet, wire.RequireToken(s.token, http.HandlerFunc(s.get)))
-	mux.Handle(wire.RoutePut, wire.RequireToken(s.token, http.HandlerFunc(s.put)))
+	reqtrace.Handle(mux, wire.RouteGet, wire.RequireToken(s.token, http.HandlerFunc(s.get)))
+	reqtrace.Handle(mux, wire.RoutePut, wire.RequireToken(s.token, http.HandlerFunc(s.put)))
 	return mux
 }
 
@@ -87,13 +88,12 @@ type Item struct {
 }
 
 // logf logs a server-side problem with a request, naming the node tag the
-// request carries, if any.
+// request carries and the trace of its request span, when present:
+// " (node_tag=x trace_id=y)". The request-span middleware puts the span
+// in r's context; the suffix is built by reqtrace.LogSuffix, as the
+// executor's is.
 func logf(r *http.Request, format string, args ...any) {
-	msg := fmt.Sprintf(format, args...)
-	if tag := wire.NodeTagOf(r); tag != "" {
-		msg += " (node_tag=" + tag + ")"
-	}
-	log.Print("gobuildd-server: " + msg)
+	log.Print("gobuildd-server: " + fmt.Sprintf(format, args...) + reqtrace.LogSuffix(r.Context(), wire.NodeTagOf(r)))
 }
 
 type itemHookKey struct{}

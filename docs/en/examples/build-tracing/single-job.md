@@ -41,7 +41,7 @@ Notes:
 - `trace begin` opens the `ci` span, and `trace end --export` closes it and exports the whole session. Both `trace exec` calls run inside it, so they do not export on their own.
 - `trace end --exit-code` gives the `ci` span status error when the build or staticcheck failed.
 - `--go` sets `GOBUILDD_SHARE=1`, so both runs use the host `GOCACHE` as their local cache dir. To use a private cache dir instead, set `GOBUILDD_DIR` for the whole script.
-- Set `GOBUILDD_URL` (and `GOBUILDD_TOKEN`) to share the cache across runners through `gobuildd-server`. The run below had no server, so every hit is local.
+- Set `GOBUILDD_URL` (and `GOBUILDD_TOKEN`) to share the cache across runners through `gobuildd-server`. A server with `OTEL_EXPORTER_OTLP_ENDPOINT` set to the same collector adds its own request spans under the client's `cache get` and `cache upload` spans; see [Server spans](../../../../README.md#server-spans). The run below had no server, so every hit is local.
 
 ## A real run
 
