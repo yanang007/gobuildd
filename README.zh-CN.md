@@ -460,7 +460,7 @@ export GOBUILDD_TRACE=1 GOFLAGS="'-toolexec=gobuildd toolexec'"
 gobuildd trace exec -n build -- go build ./...   # 或 begin / go build / end --export
 ```
 
-span 名为 `<tool> <package>`，例如 `compile example.com/p`；go 没有给出包（`TOOLEXEC_IMPORTPATH`）时只有 `<tool>`。它带有 `gobuildd.tool`、`gobuildd.package`、`gobuildd.action_id`（compile 和 link 的 `-buildid` 中的 action ID，与 `go` 打印的形式相同）、`gobuildd.output`，工具自行退出时还带有 `gobuildd.exit_code`（即其退出码）；退出码非 0 时 span 状态为 error。工具无法启动或被信号杀死时没有 `gobuildd.exit_code`：状态为 error，描述为启动错误，或该信号，运行另有错误（例如等待失败）时在下一行附上该错误。wrapper 会把相同的文字写入 stderr，关闭 tracing 时也会输出。例如，编译器收到 SIGKILL 时会输出 `signal: killed (compile [example.com/p])`，Go 未提供包路径时则输出 `signal: killed (compile)`。命中缓存的包不会运行 compile，因此没有 compile span。`-V=full` 版本探测不会被记录，没有 `TRACEPARENT` 时也不记录任何内容。
+span 名为 `<tool> <package>`，例如 `compile example.com/p`；go 没有给出包（`TOOLEXEC_IMPORTPATH`）时只有 `<tool>`。它带有 `gobuildd.tool`、`gobuildd.package`、`gobuildd.action_id`（compile 和 link 的 `-buildid` 中的 action ID，与 `go` 打印的形式相同）、`gobuildd.output`，工具自行退出时还带有 `gobuildd.exit_code`（即其退出码）；退出码非 0 时 span 状态为 error。工具无法启动或被信号杀死时没有 `gobuildd.exit_code`：状态为 error，描述为启动错误，或该信号，运行另有错误（例如等待失败）时在下一行附上该错误。wrapper 会把相同的文字写入 stderr，关闭 tracing 时也会输出。例如，编译器收到 SIGKILL 时会输出 `signal: killed (compile [example.com/p])`，Go 未提供包路径时则输出 `signal: killed (compile)`。命中缓存的包不会运行 compile，因此没有 compile span。`-V=full` 版本探测不会被记录，没有 `TRACEPARENT` 时也不记录任何内容。分发到远程执行器的 compile 会在每个执行器请求上以 W3C `traceparent`（及 `tracestate`）请求头发送其工具 span；工具 span 被跳过时发送 `TRACEPARENT` 的 span。
 
 `GOBUILDD_TRACE_SKIP` 接受逗号分隔的跳过键列表，列出的不记录：`tool.compile`、`tool.asm`、`tool.link`、`tool.cgo`、`tool.vet`，其他工具为 `tool.other`，例如 `GOBUILDD_TRACE_SKIP=tool.vet,tool.other`。
 
@@ -468,7 +468,7 @@ span 名为 `<tool> <package>`，例如 `compile example.com/p`；go 没有给�
 
 ### GOCACHEPROG span
 
-设置了 `GOBUILDD_TRACE`（任意非空值）且环境中有 `TRACEPARENT` 时，`gobuildd prog` 会记录一个覆盖其整个生命周期的 `gocacheprog` span（`TRACEPARENT` 的子 span），并在其下为每次缓存操作记录一个 span。这些 span 在 close 时、上传排空之后写入追踪会话。缺少任一变量时，prog 不读取任何追踪设置，也不写入任何内容。
+设置了 `GOBUILDD_TRACE`（任意非空值）且环境中有 `TRACEPARENT` 时，`gobuildd prog` 会记录一个覆盖其整个生命周期的 `gocacheprog` span（`TRACEPARENT` 的子 span），并在其下为每次缓存操作记录一个 span。这些 span 在 close 时、上传排空之后写入追踪会话。缺少任一变量时，prog 不读取任何追踪设置，也不写入任何内容。每个发往缓存服务器的请求都以 W3C `traceparent`（及 `tracestate`）请求头带上所属的 span：远程 get 带其 `cache get` span，上传带其 `cache upload` span；该 span 被跳过时或其他请求带 `gocacheprog` span。未开启追踪时不发送任何追踪请求头。
 
 | Span | 跳过键 | 属性 |
 | ---- | ------ | ---- |

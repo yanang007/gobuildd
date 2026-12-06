@@ -142,7 +142,9 @@ func Run(ctx context.Context, in io.Reader, out, errOut io.Writer, opts Options)
 		cancel()
 		s.uploads.Close(ctx)
 	}()
-	err := cacheprog.Serve(ctx, in, out, s)
+	// Requests made outside a get or upload span are children of the
+	// session span.
+	err := cacheprog.Serve(s.tr.withSpan(ctx, trace.SpanID{}), in, out, s)
 	if err == nil && !s.closed {
 		// EOF without close: still give pending uploads their chance.
 		s.drain()
@@ -217,6 +219,11 @@ func (s *session) withLocalOnly(attrs ...tracing.Attr) []tracing.Attr {
 func (s *session) Get(ctx context.Context, actionID []byte) (cacheprog.Entry, error) {
 	s.stats.get.Add(1)
 	start := s.tr.now()
+	// The remote calls carry the get span as their parent. Its ID is chosen
+	// before the result is known, so when only one of the hit and miss
+	// spans is skipped the remote may name a parent that is not recorded.
+	getSpan := s.tr.newSpanID(spanGetHit, spanGetMiss)
+	ctx = s.tr.withSpan(ctx, getSpan)
 	ids := [][]byte{actionID}
 	hit := s.opts.Chain.Get(ctx, ids)
 	// Any backend failure degrades to a miss; go will compile and put. A
@@ -225,7 +232,7 @@ func (s *session) Get(ctx context.Context, actionID []byte) (cacheprog.Entry, er
 	f := s.opts.Chain.Fill(ctx, ids, hit)[0]
 	if f.Path == "" {
 		s.stats.miss.Add(1)
-		s.tr.record(spanGetMiss, start, actionID, tracing.Status{}, s.withLocalOnly(tracing.Attr{Key: cacheResultAttr, Value: tracing.String("miss")})...)
+		s.tr.recordID(spanGetMiss, getSpan, start, actionID, tracing.Status{}, s.withLocalOnly(tracing.Attr{Key: cacheResultAttr, Value: tracing.String("miss")})...)
 		return cacheprog.Entry{}, cacheprog.ErrMiss
 	}
 	h := hit[0]
@@ -237,7 +244,7 @@ func (s *session) Get(ctx context.Context, actionID []byte) (cacheprog.Entry, er
 		from = "remote"
 	}
 	if s.tr != nil {
-		s.tr.record(spanGetHit, start, actionID, tracing.Status{}, s.withLocalOnly(tracing.Attr{Key: cacheResultAttr, Value: tracing.String("hit")},
+		s.tr.recordID(spanGetHit, getSpan, start, actionID, tracing.Status{}, s.withLocalOnly(tracing.Attr{Key: cacheResultAttr, Value: tracing.String("hit")},
 			tracing.Attr{Key: backendAttr, Value: tracing.String(from)}, sizeAttr(h.Object.Size))...)
 	}
 	return cacheprog.Entry{OutputID: h.Object.OutputID, Size: h.Object.Size, Time: h.Object.Time, DiskPath: f.Path}, nil
@@ -246,7 +253,7 @@ func (s *session) Get(ctx context.Context, actionID []byte) (cacheprog.Entry, er
 func (s *session) Put(ctx context.Context, actionID, outputID []byte, size int64, body io.Reader) (string, error) {
 	s.stats.put.Add(1)
 	start := s.tr.now()
-	putSpan := s.tr.newPutSpanID()
+	putSpan := s.tr.newSpanID(spanPut)
 	obj := backend.Object{OutputID: outputID, Size: size}
 	head := gocache.NewHead(size)
 	path, err := s.opts.Chain.PutLocal(ctx, actionID, obj, io.TeeReader(body, head))
@@ -334,16 +341,19 @@ func (s *session) uploadBatch(ctx context.Context, batch []queued) {
 		stored = append(stored, q.Stored)
 	}
 	start := s.tr.now()
+	// The bundler's context carries no span: the upload request is the
+	// child of this batch's upload span.
+	uploadSpan := s.tr.newSpanID(spanUpload)
 	var errs []error
 	if len(send) > 0 {
-		ctx, cancel := context.WithTimeout(ctx, s.opts.UploadTimeout)
+		ctx, cancel := context.WithTimeout(s.tr.withSpan(ctx, uploadSpan), s.opts.UploadTimeout)
 		defer cancel()
 		errs = s.opts.Chain.Upload(ctx, stored)
 		for i, err := range errs {
 			s.finishUpload(send[i].ActionID, send[i].Object.Kind, err)
 		}
 	}
-	s.tr.recordUpload(start, send, errs, dropped)
+	s.tr.recordUpload(uploadSpan, start, send, errs, dropped)
 }
 
 // finishSkip records a queued upload dropped because its kind was refused.
