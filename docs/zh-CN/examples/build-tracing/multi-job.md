@@ -130,4 +130,4 @@ jobs:
 
 `needs: [build, lint]` 加上 `if: always()`，让 `trace` 任务在两者之后运行，即使其中一个失败或被跳过。
 
-这些示例中的任务运行在各自全新的 runner 上，因此每个任务开始时本地缓存都是空的。把 `GOBUILDD_URL` 设为一个 `gobuildd-server` 实例，检查任务就能命中构建任务写入的内容。
+这些示例中的任务运行在各自全新的 runner 上，因此每个任务开始时本地缓存都是空的。把 `GOBUILDD_URL` 设为一个 `gobuildd-server` 实例，检查任务就能命中构建任务写入的内容。服务端导出到同一个收集器时，它的请求 span 会加入流水线的 trace，位于各任务的缓存 span 之下；见[服务端 span](../../../../README.zh-CN.md#服务端-span)。

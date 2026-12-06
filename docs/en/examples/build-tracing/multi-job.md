@@ -128,4 +128,4 @@ jobs:
 
 `needs: [build, lint]` with `if: always()` runs the `trace` job after both, even when one failed or was skipped.
 
-The jobs in these examples run on separate fresh runners, so each starts with an empty local cache. Set `GOBUILDD_URL` to a `gobuildd-server` instance so the lint job hits what the build job stored.
+The jobs in these examples run on separate fresh runners, so each starts with an empty local cache. Set `GOBUILDD_URL` to a `gobuildd-server` instance so the lint job hits what the build job stored. If the server exports to the same collector, its request spans join the pipeline's trace under each job's cache spans; see [Server spans](../../../../README.md#server-spans).

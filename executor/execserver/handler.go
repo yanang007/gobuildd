@@ -12,6 +12,7 @@ import (
 
 	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/internal/wire"
+	"github.com/yanang007/gobuildd/reqtrace"
 )
 
 // maxRequestJSON bounds the JSON body of a missing or execute request.
@@ -35,6 +36,7 @@ type ActionEvent struct {
 	GOARCH    string
 	Result    string // "ok", or the failure status
 	Timing    Timing
+	TraceID   string // trace ID of the request span in hex, empty without a trace
 }
 
 // Observer receives what the handler did, with the request it served, so a
@@ -61,11 +63,11 @@ func NewHandler(runner *Runner, blobs *Blobs, token string, opts ...HandlerOptio
 	for _, o := range opts {
 		o(h)
 	}
-	h.mux.Handle(executor.RouteMissing, wire.RequireToken(token, http.HandlerFunc(h.missing)))
-	h.mux.Handle(executor.RouteBlob, wire.RequireToken(token, http.HandlerFunc(h.putBlob)))
-	h.mux.Handle(executor.RouteGetBlob, wire.RequireToken(token, http.HandlerFunc(h.getBlob)))
-	h.mux.Handle(executor.RouteExecute, wire.RequireToken(token, http.HandlerFunc(h.execute)))
-	h.mux.Handle(executor.RouteStatus, wire.RequireToken(token, http.HandlerFunc(h.status)))
+	reqtrace.Handle(h.mux, executor.RouteMissing, wire.RequireToken(token, http.HandlerFunc(h.missing)))
+	reqtrace.Handle(h.mux, executor.RouteBlob, wire.RequireToken(token, http.HandlerFunc(h.putBlob)))
+	reqtrace.Handle(h.mux, executor.RouteGetBlob, wire.RequireToken(token, http.HandlerFunc(h.getBlob)))
+	reqtrace.Handle(h.mux, executor.RouteExecute, wire.RequireToken(token, http.HandlerFunc(h.execute)))
+	reqtrace.Handle(h.mux, executor.RouteStatus, wire.RequireToken(token, http.HandlerFunc(h.status)))
 	return h
 }
 
@@ -167,6 +169,7 @@ func (h *Handler) execute(w http.ResponseWriter, r *http.Request) {
 			GOARCH:    req.Platform[executor.PropGOARCH],
 			Result:    result,
 			Timing:    tm,
+			TraceID:   reqtrace.TraceID(r.Context()),
 		})
 		for source, n := range tm.Inputs {
 			h.obs.InputBytes(r, source, n)
@@ -176,7 +179,7 @@ func (h *Handler) execute(w http.ResponseWriter, r *http.Request) {
 		// One line per version: every compile of a build would repeat it.
 		if _, dup := h.warned.LoadOrStore(req.Toolchain, struct{}{}); !dup {
 			h.log.Printf("gobuildd-server: WARNING: executor: no toolchain for %q%s; install that Go version on this host",
-				req.Toolchain, nodeTagSuffix(r))
+				req.Toolchain, logSuffix(r))
 		}
 	}
 	resp := executor.ExecuteResponse{
@@ -206,11 +209,13 @@ func (h *Handler) status(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, h.runner.Status())
 }
 
-func nodeTagSuffix(r *http.Request) string {
-	if tag := wire.NodeTagOf(r); tag != "" {
-		return " (node_tag=" + tag + ")"
-	}
-	return ""
+// logSuffix names, for a log line about r, the node tag r carries and the
+// trace of its request span, when present: " (node_tag=x trace_id=y)". The
+// server's request-span middleware puts the span in r's context; the
+// handler never parses traceparent itself. Every log line the handler
+// emits while serving a request ends with it.
+func logSuffix(r *http.Request) string {
+	return reqtrace.LogSuffix(r.Context(), wire.NodeTagOf(r))
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {

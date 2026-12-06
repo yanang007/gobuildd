@@ -24,6 +24,8 @@ type Config struct {
 	// SkipKinds lists the kinds refused on put.
 	conf.SkipKindsEnv
 	conf.BatchLimits
+	// TraceSkip lists the request groups that get no server span.
+	TraceSkip TraceSkip `env:"GOBUILDD_SERVER_TRACE_SKIP" envDefault:"cache"`
 
 	// Exec turns on the executor for remote compile dispatch (ADR 0010).
 	Exec conf.Flag `env:"GOBUILDD_EXEC"`

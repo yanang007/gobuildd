@@ -223,6 +223,8 @@ go build std
 | `GOBUILDD_UPLOAD_BATCH_ITEMS` | `256`                                | 一次上传请求最多接受的对象数，超过时返回 `413`。变量名和默认值与客户端相同。 |
 | `GOBUILDD_UPLOAD_BATCH_BYTES` | `4194304`                            | 一次上传请求最多接受的内容字节数，超过时返回 `413`。只含一个对象的请求可以超过此值。 |
 | `GOBUILDD_EXEC` 和 `GOBUILDD_EXEC_*` | 未设置                       | 远程编译分发使用的远程执行器；见[远程执行器](#远程执行器)。 |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` 及其他 `OTEL_*` | 未设置            | 通过 OTLP/HTTP 导出请求 span；见[服务端 span](#服务端-span)。 |
+| `GOBUILDD_SERVER_TRACE_SKIP` | `cache`                               | 逗号分隔的不产生 span 的请求组：`cache`、`exec`，或 `none` 表示两者都追踪；见[服务端 span](#服务端-span)。 |
 
 服务端不处理 TLS。需要加密传输时，请在前面加反向代理。
 
@@ -482,6 +484,28 @@ span 名为 `<tool> <package>`，例如 `compile example.com/p`；go 没有给�
 session 没有远端后端时（`GOBUILDD_URL` 未设置，或命中了 `GOBUILDD_SKIP_COMMANDS` 规则），每个 `cache get` 和 `cache put` span 还会带有 `gobuildd.local_only`（bool，值为 `true`）。它是单独的标记：`gobuildd.cache.result` 和 `gobuildd.upload` 的含义不变。
 
 除 `gocacheprog` 和 `cache upload` 外，每个 span 都带有 `gobuildd.action_id`，即 go 用作 compile `-buildid` 第一段的 20 字符形式，因此一次未命中与随后的 compile 拥有相同的值。`GOBUILDD_TRACE_SKIP` 接受逗号分隔的跳过键列表，列出的不记录，例如 `GOBUILDD_TRACE_SKIP=cache.get.hit,cache.upload`；默认全部记录。go 不会缓存 prog 的 stderr，因此运行时的追踪失败只会在那里打印警告：prog 对 go 的应答和统计行都不会改变。无效的追踪设置会让 prog 在启动时报错并指明该变量，与错误的 `GOBUILDD_DISPATCH_PACKAGES` 相同；格式错误的 `TRACEPARENT` 只是警告，此时 prog 不记录任何内容。
+
+### 服务端 span
+
+设置了 OTLP 端点（`OTEL_EXPORTER_OTLP_ENDPOINT` 或 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`）时，`gobuildd-server` 为每个发往 `/cache/*` 和 `/exec/*`、且未被 `GOBUILDD_SERVER_TRACE_SKIP` 跳过的请求记录一个 span，并经由 batch 处理器以 OTLP/HTTP（protobuf）导出，因此导出从不拖慢请求。`GOBUILDD_SERVER_TRACE_SKIP` 接受逗号分隔的请求组列表，列出的请求组不产生 span：`cache` 表示所有 `/cache/` 请求，`exec` 表示所有 `/exec/` 请求。默认值为 `cache`，因此默认只追踪执行器请求；`none` 两者都追踪，且不能与其他键组合。空值保持默认值。未知的键，或 `none` 与其他键同时出现时，服务端在启动时报错并指明该变量。`/healthz` 和 `/metrics` 从不被追踪。span 是请求中 W3C `traceparent` 和 `tracestate` 请求头的子 span；客户端开启追踪时会发送这两个请求头（见 [GOCACHEPROG span](#gocacheprog-span) 和 [toolexec span](#toolexec-span)），所以它在构建的 trace 中出现在客户端的工具 span 之下，不再跳过 `cache` 时也出现在其 `cache get` 或 `cache upload` span 之下；没有这两个请求头的请求会开启新的 trace。被跳过的请求仍保留其请求头中的 trace，因此其日志行会给出该 trace。没有端点，或设置了 `OTEL_TRACES_EXPORTER=none` 时，不记录任何内容；`OTEL_TRACES_EXPORTER` 取 `otlp` 以外的其他值，或导出器设置无效时，服务端在启动时停止。收到 SIGINT 或 SIGTERM 时，服务端导出仍在队列中的 span，最多等待 5 秒。
+
+span 的 kind 为 `server`，覆盖整个 HTTP 请求；没有按对象划分的子 span（按对象的结果见[指标](#指标)）。
+
+span 以服务它的路由命名为 `{METHOD} {route}`：
+
+| Span | 跳过键 |
+| ---- | ------ |
+| `POST /cache/batch-get` | `cache` |
+| `PUT /cache/batch` | `cache` |
+| `POST /exec/missing` | `exec` |
+| `PUT /exec/blob/{digest}` | `exec` |
+| `GET /exec/blob/{digest}` | `exec` |
+| `POST /exec/execute` | `exec` |
+| `GET /exec/status` | `exec` |
+
+没有匹配到路由的请求只以其方法命名，例如 `GET`，且不带 `http.route`。span 由 OpenTelemetry `otelhttp` 中间件产生，带有其标准 HTTP 属性，例如 `http.request.method`，handler 发出响应时还有 `http.response.status_code`；匹配到路由时另加 `http.route`（路由的路径，例如 `/exec/blob/{digest}`），客户端设置了 `GOBUILDD_NODE_TAG` 时另加 `gobuildd.node_tag`。`5xx` 响应或 handler 中止时，span 状态为 error。服务端关于某个请求的日志行以 `(node_tag=... trace_id=...)` 结尾，各字段仅在存在时出现，被跳过的请求也是如此。
+
+resource 的 `service.name` 为 `gobuildd-server`；`OTEL_SERVICE_NAME` 或 `OTEL_RESOURCE_ATTRIBUTES` 中的 `service.name` 会覆盖它。其余标准设置由 OpenTelemetry SDK 自行读取，其中包括 `OTEL_EXPORTER_OTLP_[TRACES_]HEADERS`、`..._TIMEOUT`、`..._COMPRESSION`、`OTEL_BSP_*` 批处理设置以及 `OTEL_TRACES_SAMPLER`。只有服务端链接 SDK；客户端不经由 SDK 记录 span（ADR 0007）。
 
 ## 缓存条目类型
 

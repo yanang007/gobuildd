@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/yanang007/gobuildd/internal/wire"
 	"go.opentelemetry.io/contrib/propagators/envcar"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
@@ -20,7 +21,9 @@ const (
 	TracestateEnv  = "TRACESTATE"
 )
 
-var propagator = propagation.TraceContext{}
+// propagator is the same W3C Trace Context propagator gobuildd uses on the
+// wire, so environment and HTTP propagation cannot drift apart.
+var propagator = wire.TraceContext
 
 // FromEnv returns the current span from the process environment. See
 // FromEnviron.

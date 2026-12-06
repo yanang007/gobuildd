@@ -223,6 +223,8 @@ go build std
 | `GOBUILDD_UPLOAD_BATCH_ITEMS` | `256`                                 | Most objects the server accepts in one upload request; more is refused with `413`. Same variable and default as the client. |
 | `GOBUILDD_UPLOAD_BATCH_BYTES` | `4194304`                             | Most content bytes the server accepts in one upload request, `413` beyond. A request holding a single object may be larger. |
 | `GOBUILDD_EXEC` and `GOBUILDD_EXEC_*` | unset                         | The remote executor used by remote compile dispatch; see [Remote executor](#remote-executor). |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` and other `OTEL_*` | unset              | Request spans exported over OTLP/HTTP; see [Server spans](#server-spans). |
+| `GOBUILDD_SERVER_TRACE_SKIP` | `cache`                                | Comma-separated request groups that get no span: `cache`, `exec`, or `none` to trace both; see [Server spans](#server-spans). |
 
 The server does not terminate TLS. Put it behind a reverse proxy if traffic needs encryption.
 
@@ -482,6 +484,28 @@ A `cache upload` span has a span link to the `cache put` span of each object in 
 When the session has no remote backend, because `GOBUILDD_URL` is unset or a `GOBUILDD_SKIP_COMMANDS` rule matched, every `cache get` and `cache put` span also carries `gobuildd.local_only` (a bool, `true`). It is a separate marker: `gobuildd.cache.result` and `gobuildd.upload` keep their meaning.
 
 Every span but `gocacheprog` and `cache upload` carries `gobuildd.action_id`, the 20-character form go uses as the first part of a compile's `-buildid`, so a miss and the compile that follows it share it. `GOBUILDD_TRACE_SKIP` takes a comma-separated list of skip keys not to record, e.g. `GOBUILDD_TRACE_SKIP=cache.get.hit,cache.upload`; by default all are recorded. go does not cache prog's stderr, so a tracing failure at run time is a warning there: prog's answers to go and its stats line do not change. An invalid tracing setting stops prog at startup with an error naming the variable, as a bad `GOBUILDD_DISPATCH_PACKAGES` does; a malformed `TRACEPARENT` is a warning, and prog then records nothing.
+
+### Server spans
+
+With an OTLP endpoint set (`OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`), `gobuildd-server` records one span per request to `/cache/*` and `/exec/*` that `GOBUILDD_SERVER_TRACE_SKIP` does not skip, and exports the spans over OTLP/HTTP (protobuf) through a batch processor, so an export never delays a request. `GOBUILDD_SERVER_TRACE_SKIP` takes a comma-separated list of request groups that get no span: `cache` for every `/cache/` request and `exec` for every `/exec/` request. The default is `cache`, so by default only executor requests are traced; `none` traces both and does not combine with a key. An empty value keeps the default. An unknown key, or `none` together with a key, stops the server at startup with an error naming the variable. `/healthz` and `/metrics` are never traced. A span is a child of the request's W3C `traceparent` and `tracestate` headers, which the client sends with tracing on (see [GOCACHEPROG spans](#gocacheprog-spans) and [toolexec spans](#toolexec-spans)), so it appears under the client's tool span in the build's trace, and, once `cache` is no longer skipped, under its `cache get` or `cache upload` span; a request without them starts a new trace. A skipped request still keeps the trace of its headers, so its log lines name it. Without an endpoint, or with `OTEL_TRACES_EXPORTER=none`, nothing is recorded; any other `OTEL_TRACES_EXPORTER` value than `otlp` stops the server at startup, as does an invalid exporter setting. On SIGINT or SIGTERM the server exports the spans still queued, waiting at most 5 seconds.
+
+Spans are of kind `server` and cover a whole HTTP request; there are no per-object child spans (per-object results are in the [metrics](#metrics)).
+
+A span is named `{METHOD} {route}` after the route that served it:
+
+| Span | Skip key |
+| ---- | -------- |
+| `POST /cache/batch-get` | `cache` |
+| `PUT /cache/batch` | `cache` |
+| `POST /exec/missing` | `exec` |
+| `PUT /exec/blob/{digest}` | `exec` |
+| `GET /exec/blob/{digest}` | `exec` |
+| `POST /exec/execute` | `exec` |
+| `GET /exec/status` | `exec` |
+
+A request no route matches is named by its method alone, such as `GET`, and has no `http.route`. Spans come from the OpenTelemetry `otelhttp` middleware and carry its standard HTTP attributes, such as `http.request.method` and, when the handler sent a response, `http.response.status_code`; a matched route also adds `http.route` (the path of the route, such as `/exec/blob/{digest}`), and a client `GOBUILDD_NODE_TAG` adds `gobuildd.node_tag`. A `5xx` response or an aborted handler gives the span status error. The server's log lines about a request end with `(node_tag=... trace_id=...)`, each field when present, skipped requests included.
+
+The resource's `service.name` is `gobuildd-server`; `OTEL_SERVICE_NAME`, or a `service.name` in `OTEL_RESOURCE_ATTRIBUTES`, overrides it. The remaining standard settings are read by the OpenTelemetry SDK itself, among them `OTEL_EXPORTER_OTLP_[TRACES_]HEADERS`, `..._TIMEOUT`, `..._COMPRESSION`, the `OTEL_BSP_*` batch settings and `OTEL_TRACES_SAMPLER`. Only the server links the SDK; the client records its spans without it (ADR 0007).
 
 ## Entry kinds
 
