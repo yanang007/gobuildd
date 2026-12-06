@@ -46,6 +46,13 @@ func newFakeRig(t *testing.T, compile, mode string) fakeRig {
 // newFakeRigDemand is newFakeRig with demand rules.
 func newFakeRigDemand(t *testing.T, compile, mode, spec string) fakeRig {
 	t.Helper()
+	return newFakeRigOpts(t, compile, mode, spec, nil)
+}
+
+// newFakeRigOpts is newFakeRigDemand with opts applied to the runner's
+// options, so a test can set Handler and TracerProvider.
+func newFakeRigOpts(t *testing.T, compile, mode, spec string, opts func(*execserver.RunnerOptions)) fakeRig {
+	t.Helper()
 	tools := execserver.NewToolchains()
 	if err := tools.Add(fakeVersion, compile); err != nil {
 		t.Fatal(err)
@@ -60,11 +67,14 @@ func newFakeRigDemand(t *testing.T, compile, mode, spec string) fakeRig {
 		t.Fatal(err)
 	}
 	adm := execserver.NewAdmission(execserver.Resources{"cpu": 2})
-	demand := execserver.NewDemand(demandRules(t, spec), execserver.Resources{"cpu": 1})
-	runner := execserver.NewRunner(execserver.NewBlobs(nil, cas), tools, execserver.RunnerOptions{
-		Root: t.TempDir(), Env: []string{"FAKECOMPILE=" + mode}, Admission: adm, Demand: demand,
-	})
-	return fakeRig{runner: runner, adm: adm, action: executor.Action{
+	ro := execserver.RunnerOptions{
+		Root: t.TempDir(), Env: []string{"FAKECOMPILE=" + mode}, Admission: adm,
+		Demand: execserver.NewDemand(demandRules(t, spec), execserver.Resources{"cpu": 1}),
+	}
+	if opts != nil {
+		opts(&ro)
+	}
+	return fakeRig{runner: execserver.NewRunner(execserver.NewBlobs(nil, cas), tools, ro), adm: adm, action: executor.Action{
 		Command:   []string{"-o", "out/_pkg_.a", "src/0/p.go"},
 		Toolchain: fakeVersion,
 		Inputs:    []executor.File{{Path: "src/0/p.go", Digest: dg, Size: int64(len(src))}},
@@ -280,5 +290,71 @@ func TestWindowsCrashExitIsExecFailed(t *testing.T) {
 	}
 	if got := execserver.ExitStatus("linux", -1, nil, nil); got != executor.StatusExecFailed {
 		t.Errorf("linux signal = %q, want exec_failed", got)
+	}
+}
+
+// A cancelled request kills the compile, whether or not it has written
+// output yet. On Unix the kill is a signal; on Windows the process exits
+// with code 1 and the run reports the context error. On every OS the result
+// is exec_failed with Fallback=true, so the client compiles locally, and
+// the output written before the kill is returned as it is. Neither case is
+// skipped on any OS.
+func TestRunnerCancelReportsExecFailedWithFallback(t *testing.T) {
+	for _, c := range []struct {
+		name, mode, stdout string
+	}{
+		{"no output", "sleep", ""},
+		{"output written", "print-sleep", "p.go:1:1: partial output\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "started")
+			rig := newFakeRigOpts(t, buildFakeCompile(t), c.mode, "", func(o *execserver.RunnerOptions) {
+				o.Env = append(o.Env, "FAKECOMPILE_STARTED="+marker)
+			})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			type outcome struct {
+				res executor.Result
+				err error
+			}
+			done := make(chan outcome, 1)
+			go func() {
+				res, err := rig.runner.Run(ctx, rig.action)
+				done <- outcome{res, err}
+			}()
+			// Wait until the fake compile has written its output, if any, and
+			// is sleeping, so the cancel lands on a running compile.
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				if _, err := os.Stat(marker); err == nil {
+					break
+				}
+				select {
+				case o := <-done:
+					t.Fatalf("Run returned before the compile slept: %+v, %v", o.res, o.err)
+				default:
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("fake compile did not reach its sleep: %+v", rig.runner.Status())
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			cancel()
+			var o outcome
+			select {
+			case o = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("Run did not return after cancel")
+			}
+			if o.err != nil {
+				t.Fatalf("Run: %v", o.err)
+			}
+			if o.res.Status != executor.StatusExecFailed || !o.res.Fallback {
+				t.Fatalf("got %q fallback %v (%s); want exec_failed with fallback", o.res.Status, o.res.Fallback, o.res.Message)
+			}
+			if got := strings.ReplaceAll(string(o.res.Stdout), "\r\n", "\n"); got != c.stdout {
+				t.Errorf("stdout %q; want %q, what compile wrote before the kill", got, c.stdout)
+			}
+		})
 	}
 }

@@ -6,12 +6,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -21,6 +23,24 @@ import (
 type receivedSpan struct {
 	Service, Name, TraceID, SpanID, ParentSpanID string
 	Kind                                         tracepb.Span_SpanKind
+	// Attrs holds each attribute's value as text (see attrString).
+	Attrs map[string]string
+}
+
+// attrString is an OTLP attribute value as text: a string as is, an int or
+// a double in decimal and a bool as true or false.
+func attrString(v *commonpb.AnyValue) string {
+	switch x := v.GetValue().(type) {
+	case *commonpb.AnyValue_StringValue:
+		return x.StringValue
+	case *commonpb.AnyValue_IntValue:
+		return strconv.FormatInt(x.IntValue, 10)
+	case *commonpb.AnyValue_DoubleValue:
+		return strconv.FormatFloat(x.DoubleValue, 'g', -1, 64)
+	case *commonpb.AnyValue_BoolValue:
+		return strconv.FormatBool(x.BoolValue)
+	}
+	return ""
 }
 
 // otlpReceiver is a test OTLP/HTTP trace receiver: it decodes every
@@ -81,7 +101,12 @@ func (o *otlpReceiver) add(req *coltracepb.ExportTraceServiceRequest) {
 		}
 		for _, ss := range rs.GetScopeSpans() {
 			for _, s := range ss.GetSpans() {
+				attrs := map[string]string{}
+				for _, kv := range s.GetAttributes() {
+					attrs[kv.GetKey()] = attrString(kv.GetValue())
+				}
 				o.spans = append(o.spans, receivedSpan{
+					Attrs:        attrs,
 					Service:      service,
 					Name:         s.GetName(),
 					TraceID:      hex.EncodeToString(s.GetTraceId()),

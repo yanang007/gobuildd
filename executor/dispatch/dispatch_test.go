@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
 // fakeExec answers every Execute with res and has every blob.
@@ -52,5 +53,41 @@ func TestRunObeysServerFallback(t *testing.T) {
 		if !c.fallback && (out.ExitCode != 2 || !bytes.Contains(stderr.Bytes(), []byte("a.go:1: bad"))) {
 			t.Errorf("compile_error: exit %d stderr %q", out.ExitCode, stderr.String())
 		}
+	}
+}
+
+// recExec is a fakeExec that records each action it is asked to execute.
+type recExec struct {
+	fakeExec
+	actions []executor.Action
+}
+
+func (r *recExec) Execute(_ context.Context, a executor.Action) (executor.Result, error) {
+	r.actions = append(r.actions, a)
+	return r.res, nil
+}
+
+// The action sent for a test variant names its package both ways: PropPackage
+// as toolexec.MatchImportPath returns it, for the resource rules, and
+// PropImportPath as TOOLEXEC_IMPORTPATH, with the " [p.test]" suffix, for
+// the remote tool span's name.
+func TestActionOfATestVariantCarriesBothImportPaths(t *testing.T) {
+	args, _, _ := layout(t)
+	const pkg = "example.com/p"
+	variant := pkg + " [" + pkg + ".test]"
+	rec := &recExec{fakeExec: fakeExec{executor.Result{Status: executor.StatusExecFailed, Fallback: true}}}
+	got := intercept(New(Options{Executor: rec, Select: all}), args, variant)
+	if !got.next {
+		t.Error("an exec_failed fallback did not compile locally")
+	}
+	if len(rec.actions) != 1 {
+		t.Fatalf("executed %d actions; want 1", len(rec.actions))
+	}
+	p := rec.actions[0].Platform
+	if p[executor.PropImportPath] != variant {
+		t.Errorf("%s = %q; want %q", executor.PropImportPath, p[executor.PropImportPath], variant)
+	}
+	if want := toolexec.MatchImportPath(variant); want != pkg || p[executor.PropPackage] != want {
+		t.Errorf("%s = %q; want the MatchImportPath form %q (%q)", executor.PropPackage, p[executor.PropPackage], want, pkg)
 	}
 }
