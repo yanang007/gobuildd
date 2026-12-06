@@ -40,7 +40,7 @@ func newDispatcher(cfg dispatch.Config, warn io.Writer, spool string) *rdispatch
 		},
 	}
 	if url := cfg.ExecutorURL(); url != "" {
-		hc := &http.Client{Transport: wire.NodeTagTransport(string(cfg.NodeTag), nil)}
+		hc := &http.Client{Transport: wire.TraceContextTransport(wire.NodeTagTransport(string(cfg.NodeTag), nil))}
 		o.Executor = remote.New(url, cfg.Token, hc)
 	}
 	if cfg.RecordDir != "" {

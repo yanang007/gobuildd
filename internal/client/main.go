@@ -42,7 +42,7 @@ func RunProg() error {
 	}
 	var rest []backend.Backend
 	if cfg.URL != "" {
-		client := &http.Client{Transport: wire.NodeTagTransport(string(cfg.NodeTag), wire.BearerTransport(cfg.Token, nil))}
+		client := &http.Client{Transport: wire.TraceContextTransport(wire.NodeTagTransport(string(cfg.NodeTag), wire.BearerTransport(cfg.Token, nil)))}
 		rest = append(rest, breaker.New(remote.New(cfg.URL, client), breakerMaxFailures, time.Duration(cfg.RemoteTimeout)))
 	}
 	opts := Options{

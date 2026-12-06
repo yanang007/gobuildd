@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Go API (unstable):** `reqtrace` is what the cache server and the executor handler share about a request's server span. It depends only on the OpenTelemetry API. `reqtrace.Handle(mux, pattern, h)` registers `h` on a `net/http` `ServeMux` for `pattern`; each request it serves renames the span in the request context `{METHOD} {route}`, such as `PUT /exec/blob/{digest}`, and sets `http.route` and, when the client sends one, `gobuildd.node_tag`. `reqtrace.TraceID` and `reqtrace.LogSuffix` build the `trace_id=` and `node_tag=` fields of log lines.
+- `GOBUILDD_SERVER_TRACE_SKIP` lists the request groups `gobuildd-server` records no span for: `cache` (every `/cache/` request) and `exec` (every `/exec/` request), or `none` to trace both. The default, also for an empty value, is `cache`. An unknown key, or `none` with a key, stops the server at startup. Server spans come from `otelhttp` and are named `{METHOD} {route}`; a request no route matches is named by its method alone. `/healthz` and `/metrics` are never traced.
+
 ## [0.10.2] - 2026-12-06
 
 ### Changed

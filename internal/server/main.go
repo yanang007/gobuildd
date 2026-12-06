@@ -34,6 +34,14 @@ func Main() error {
 	if err != nil {
 		return err
 	}
+	// Created before listening, so a bad OTEL_* setting fails at startup.
+	// The deferred flush runs after serveWithMetrics has shut the HTTP
+	// server down, and on every error return.
+	tp, shutdownTracing, err := newTracerProvider(context.Background())
+	if err != nil {
+		return err
+	}
+	defer flushTracing(shutdownTracing)
 	cache, err := disk.New(cfg.Dir)
 	if err != nil {
 		return err
@@ -59,6 +67,10 @@ func Main() error {
 		mux.Handle("/", h)
 		h = mux
 	}
+	// Only the cache and executor routes can get request spans, those
+	// GOBUILDD_SERVER_TRACE_SKIP does not skip; /healthz and /metrics are
+	// added outside by StartMetrics and are never traced.
+	h = instrument(tp, cfg.TraceSkip.Skip(), h)
 	log.Printf("gobuildd-server: serving %s, refusing kinds %s, listening on http://%s", cache.Dir(), gocache.Set(cfg.SkipKinds), ln.Addr())
 	return serveWithMetrics(ln, m, h, extra...)
 }

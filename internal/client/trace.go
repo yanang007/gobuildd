@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -100,14 +101,34 @@ func (t *tracer) now() time.Time {
 	return time.Now()
 }
 
-// newPutSpanID returns the span ID a put's span will have, generated when
-// the put starts so the upload span can link to it. It is invalid when put
-// spans are not recorded, so no link points to a missing span.
-func (t *tracer) newPutSpanID() trace.SpanID {
-	if t == nil || t.cfg.Skip(spanPut.skipKey) {
+// newSpanID returns the span ID a span of one of kinds will have, generated
+// when the operation starts so that links and remote calls can refer to it
+// before the span is recorded. It is invalid when no kind is recorded, so
+// nothing points to a missing span.
+func (t *tracer) newSpanID(kinds ...spanKind) trace.SpanID {
+	if t == nil {
 		return trace.SpanID{}
 	}
-	return tracing.NewSpanID()
+	for _, k := range kinds {
+		if !t.cfg.Skip(k.skipKey) {
+			return tracing.NewSpanID()
+		}
+	}
+	return trace.SpanID{}
+}
+
+// withSpan returns ctx carrying the span context of the span with ID id,
+// or of the session span when id is invalid, so that the HTTP transport
+// sends it as traceparent. A nil tracer returns ctx unchanged.
+func (t *tracer) withSpan(ctx context.Context, id trace.SpanID) context.Context {
+	if t == nil {
+		return ctx
+	}
+	sc := t.ctx
+	if id.IsValid() {
+		sc = sc.WithSpanID(id)
+	}
+	return trace.ContextWithSpanContext(ctx, sc)
 }
 
 // record adds a finished child span of kind k unless its skip key is
@@ -145,17 +166,21 @@ func actionIDAttr(actionID []byte) tracing.Attr {
 	return tracing.Attr{Key: tracing.ActionIDAttr, Value: tracing.String(tracing.ActionIDString(id))}
 }
 
-// recordUpload adds the span of one upload batch that started at start.
+// recordUpload adds the span of one upload batch that started at start,
+// with span ID id, or a new one when id is invalid.
 // It sent sent, whose items ended with errs: nil when uploaded, a
 // *backend.RejectedError when skipped (the backend refused the kind), else
 // failed. Items of dropped were not sent because their kind was refused
 // while they were queued; they count as skipped. The span links to the put
 // span of every item and has an event per failed item.
-func (t *tracer) recordUpload(start time.Time, sent []queued, errs []error, dropped []queued) {
+func (t *tracer) recordUpload(id trace.SpanID, start time.Time, sent []queued, errs []error, dropped []queued) {
 	if t == nil || t.cfg.Skip(spanUpload.skipKey) {
 		return
 	}
 	s := t.cfg.NewSpan(t.ctx, spanUpload.name)
+	if id.IsValid() {
+		s.SpanID = id
+	}
 	s.Start, s.End = start, time.Now()
 	skipped := int64(len(dropped))
 	for _, q := range dropped {
