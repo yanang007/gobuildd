@@ -180,11 +180,12 @@ func (d *Dispatcher) Try(ctx context.Context, ev *toolexec.Event, env []string, 
 	goos, _ := lookupEnv(env, "GOOS")
 	goarch, _ := lookupEnv(env, "GOARCH")
 	p.action.Platform = map[string]string{
-		executor.PropTool:    executor.ToolCompile,
-		executor.PropVersion: version,
-		executor.PropGOOS:    goos,
-		executor.PropGOARCH:  goarch,
-		executor.PropPackage: pkg,
+		executor.PropTool:       executor.ToolCompile,
+		executor.PropVersion:    version,
+		executor.PropGOOS:       goos,
+		executor.PropGOARCH:     goarch,
+		executor.PropPackage:    pkg,
+		executor.PropImportPath: ev.ImportPath,
 	}
 	p.action.Timeout = d.timeout
 	p.action.QueueTimeout = d.queueTimeout

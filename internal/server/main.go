@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/cache/disk"
@@ -57,7 +58,7 @@ func Main() error {
 		WithBatchLimits(int(cfg.BatchItems), int64(cfg.BatchBytes)))
 	var extra []prometheus.Collector
 	if cfg.Exec {
-		eh, em, err := newExecutor(cfg, cache)
+		eh, em, err := newExecutor(cfg, cache, tp)
 		if err != nil {
 			return err
 		}
@@ -77,7 +78,12 @@ func Main() error {
 
 // newExecutor builds the executor handler: blobs from the host GOCACHE and a
 // size-capped scratch CAS, and the toolchains found under the GOROOT globs.
-func newExecutor(cfg Config, host *disk.Cache) (http.Handler, *execMetrics, error) {
+// Each compile runs through the interceptor chain the client uses, tracing then rusage
+// then Exec, recorded through tp: its span is a child of the request span,
+// with the client tool span's name and attributes plus CPU and peak memory.
+// Neither interceptor writes to the compile's stdout or stderr, which go back
+// to the client.
+func newExecutor(cfg Config, host *disk.Cache, tp trace.TracerProvider) (http.Handler, *execMetrics, error) {
 	dir := cfg.ExecDir
 	if dir == "" {
 		dir = filepath.Join(filepath.Dir(host.Dir()), "gobuildd-exec")
@@ -124,6 +130,8 @@ func newExecutor(cfg Config, host *disk.Cache) (http.Handler, *execMetrics, erro
 	blobs := execserver.NewBlobs(host, cas)
 	runner := execserver.NewRunner(blobs, tools, execserver.RunnerOptions{
 		Root: actions, MaxOutputInline: 1 << 20, Admission: adm, Demand: demand,
+		Handler:        execserver.CompileHandler(tp),
+		TracerProvider: tp,
 	})
 	log.Printf("gobuildd-server: executor on, scratch %s (cap %d bytes)", dir, int64(cfg.ExecCASBytes))
 	em := newExecMetrics(adm)

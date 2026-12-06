@@ -462,7 +462,7 @@ export GOBUILDD_TRACE=1 GOFLAGS="'-toolexec=gobuildd toolexec'"
 gobuildd trace exec -n build -- go build ./...   # 或 begin / go build / end --export
 ```
 
-span 名为 `<tool> <package>`，例如 `compile example.com/p`；go 没有给出包（`TOOLEXEC_IMPORTPATH`）时只有 `<tool>`。它带有 `gobuildd.tool`、`gobuildd.package`、`gobuildd.action_id`（compile 和 link 的 `-buildid` 中的 action ID，与 `go` 打印的形式相同）、`gobuildd.output`，工具自行退出时还带有 `gobuildd.exit_code`（即其退出码）；退出码非 0 时 span 状态为 error。工具无法启动或被信号杀死时没有 `gobuildd.exit_code`：状态为 error，描述为启动错误，或该信号，运行另有错误（例如等待失败）时在下一行附上该错误。wrapper 会把相同的文字写入 stderr，关闭 tracing 时也会输出。例如，编译器收到 SIGKILL 时会输出 `signal: killed (compile [example.com/p])`，Go 未提供包路径时则输出 `signal: killed (compile)`。命中缓存的包不会运行 compile，因此没有 compile span。`-V=full` 版本探测不会被记录，没有 `TRACEPARENT` 时也不记录任何内容。分发到远程执行器的 compile 会在每个执行器请求上以 W3C `traceparent`（及 `tracestate`）请求头发送其工具 span；工具 span 被跳过时发送 `TRACEPARENT` 的 span。
+span 名为 `<tool> <package>`，例如 `compile example.com/p`；go 没有给出包（`TOOLEXEC_IMPORTPATH`）时只有 `<tool>`。它带有 `gobuildd.tool`、`gobuildd.package`、`gobuildd.action_id`（compile 和 link 的 `-buildid` 中的 action ID，与 `go` 打印的形式相同）、`gobuildd.output`，工具自行退出时还带有 `gobuildd.exit_code`（即其退出码）；退出码非 0 时 span 状态为 error。工具无法启动或被信号杀死时没有 `gobuildd.exit_code`：状态为 error，描述为启动错误，或该信号，运行另有错误（例如等待失败）时在下一行附上该错误。wrapper 会把相同的文字写入 stderr，关闭 tracing 时也会输出。例如，编译器收到 SIGKILL 时会输出 `signal: killed (compile [example.com/p])`，Go 未提供包路径时则输出 `signal: killed (compile)`。命中缓存的包不会运行 compile，因此没有 compile span。`-V=full` 版本探测不会被记录，没有 `TRACEPARENT` 时也不记录任何内容。分发到远程执行器的 compile 会在每个执行器请求上以 W3C `traceparent`（及 `tracestate`）请求头发送其工具 span；工具 span 被跳过时发送 `TRACEPARENT` 的 span。远程执行器上的 compile 同样经由该 wrapper 运行，因此其 span 是服务端 `POST /exec/execute` span 的子 span，名称和属性与客户端的工具 span 相同，测试变体（例如 `compile example.com/p [example.com/p.test]`）也是如此。
 
 `GOBUILDD_TRACE_SKIP` 接受逗号分隔的跳过键列表，列出的不记录：`tool.compile`、`tool.asm`、`tool.link`、`tool.cgo`、`tool.vet`，其他工具为 `tool.other`，例如 `GOBUILDD_TRACE_SKIP=tool.vet,tool.other`。
 
@@ -504,6 +504,8 @@ span 以服务它的路由命名为 `{METHOD} {route}`：
 | `GET /exec/status` | `exec` |
 
 没有匹配到路由的请求只以其方法命名，例如 `GET`，且不带 `http.route`。span 由 OpenTelemetry `otelhttp` 中间件产生，带有其标准 HTTP 属性，例如 `http.request.method`，handler 发出响应时还有 `http.response.status_code`；匹配到路由时另加 `http.route`（路由的路径，例如 `/exec/blob/{digest}`），客户端设置了 `GOBUILDD_NODE_TAG` 时另加 `gobuildd.node_tag`。`5xx` 响应或 handler 中止时，span 状态为 error。服务端关于某个请求的日志行以 `(node_tag=... trace_id=...)` 结尾，各字段仅在存在时出现，被跳过的请求也是如此。
+
+开启执行器时，`POST /exec/execute` span 有两个子 span。`admission` span 覆盖等待执行器资源的过程，其 `gobuildd.exec.result` 属性说明等待如何结束：动作被准入时为 `ok`，否则为动作结束时的状态，例如 `rejected_resources` 或 `queue_timeout`，此时 span 状态为 error。远程编译 span 由 `gobuildd toolexec` 所用的拦截器链记录，因此与客户端工具 span 同名，例如 `compile example.com/p`（测试变体保留其 ` [p.test]` 后缀），属性也相同（见 [toolexec span](#toolexec-span)），另加 `gobuildd.cpu.user`、`gobuildd.cpu.system` 和 `gobuildd.memory.peak`。其 `gobuildd.output` 相对于执行器编译所在的动作目录，因此与客户端的路径不同。
 
 resource 的 `service.name` 为 `gobuildd-server`；`OTEL_SERVICE_NAME` 或 `OTEL_RESOURCE_ATTRIBUTES` 中的 `service.name` 会覆盖它。其余标准设置由 OpenTelemetry SDK 自行读取，其中包括 `OTEL_EXPORTER_OTLP_[TRACES_]HEADERS`、`..._TIMEOUT`、`..._COMPRESSION`、`OTEL_BSP_*` 批处理设置以及 `OTEL_TRACES_SAMPLER`。只有服务端链接 SDK；客户端不经由 SDK 记录 span（ADR 0007）。
 

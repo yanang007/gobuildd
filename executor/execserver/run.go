@@ -6,21 +6,47 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
+
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
+
+// InstrumentationName is the name of the tracer that starts the runner's
+// own spans (admission).
+const InstrumentationName = "github.com/yanang007/gobuildd/executor/execserver"
+
+// AdmissionSpanName is the name of the span that covers an action's wait
+// for resources. It is a child of the span in the action's context and
+// ends before the compile starts.
+const AdmissionSpanName = "admission"
+
+// ExecResultAttr is the admission span attribute that says how the wait
+// ended: ExecResultAdmitted when the action was admitted, else the result
+// status, such as executor.StatusRejectedResources or
+// executor.StatusQueueTimeout.
+const ExecResultAttr = "gobuildd.exec.result"
+
+// ExecResultAdmitted is the ExecResultAttr value of an action that was
+// admitted. Every other value is the executor.Status* of the result the
+// action ended with before it could run.
+const ExecResultAdmitted = "ok"
 
 // Runner runs one compile action in its own directory under Root.
 type Runner struct {
-	blobs *Blobs
-	tools *Toolchains
-	opts  RunnerOptions
+	blobs  *Blobs
+	tools  *Toolchains
+	opts   RunnerOptions
+	tracer trace.Tracer
 }
 
 // RunnerOptions configures a Runner.
@@ -37,11 +63,28 @@ type RunnerOptions struct {
 	// action's demand comes from Demand by its package.
 	Admission *Admission
 	Demand    *Demand
+	// Handler runs the staged compile, as a protocol/toolexec invocation in
+	// the action directory. nil means toolexec.Exec. The tool's stdout and
+	// stderr are returned to the client, so its interceptors keep ADR 0011's
+	// error isolation: they never rewrite or drop the tool's stdout or stderr
+	// (teeing is allowed), and they report their own warnings through an
+	// injected logger or writer, never the tool's stderr.
+	Handler toolexec.Handler
+	// TracerProvider starts the runner's own spans; nil records none. The
+	// caller owns it and shuts it down.
+	TracerProvider trace.TracerProvider
 }
 
 // NewRunner returns a Runner over blobs and tools.
 func NewRunner(blobs *Blobs, tools *Toolchains, opts RunnerOptions) *Runner {
-	return &Runner{blobs: blobs, tools: tools, opts: opts}
+	if opts.Handler == nil {
+		opts.Handler = toolexec.Exec
+	}
+	tp := opts.TracerProvider
+	if tp == nil {
+		tp = noop.NewTracerProvider()
+	}
+	return &Runner{blobs: blobs, tools: tools, opts: opts, tracer: tp.Tracer(InstrumentationName)}
 }
 
 // Root returns the runner's root directory.
@@ -60,9 +103,9 @@ func (r *Runner) Status() executor.StatusResponse {
 }
 
 // Run stages action in its own directory, runs the registered compile with
-// an allowlisted environment, collects the outputs and removes the
-// directory. A dropped context cancels the compile and still removes the
-// directory.
+// an allowlisted environment through the Handler, collects the outputs and
+// removes the directory. A dropped context cancels the compile and still
+// removes the directory.
 func (r *Runner) Run(ctx context.Context, action executor.Action) (executor.Result, error) {
 	res, _, err := r.RunTimed(ctx, action)
 	return res, err
@@ -136,7 +179,7 @@ func (r *Runner) run(ctx context.Context, action executor.Action, tm *Timing) (e
 
 	if r.opts.Admission != nil {
 		start := time.Now()
-		release, res, ok := r.admit(ctx, action)
+		release, res, ok := r.admitTraced(ctx, action)
 		tm.Queue, tm.Queued = time.Since(start), true
 		if !ok {
 			return res, nil
@@ -172,43 +215,28 @@ func (r *Runner) run(ctx context.Context, action executor.Action, tm *Timing) (e
 		return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}, nil
 	}
 	tm.Stage, tm.Staged = time.Since(stageStart), true
-	cmd := exec.CommandContext(ctx, compilePath, args...)
-	cmd.WaitDelay = 5 * time.Second // a dropped client kills compile; do not hang on its pipes
-	cmd.Dir = dir
-	cmd.Env = append(append([]string(nil), r.opts.Env...), action.Env...)
-	cmd.Env = append(cmd.Env, "PWD="+dir) // os.Getwd prefers $PWD when it names the cwd
+
+	// The compile runs as a toolexec invocation, so the same interceptors
+	// as on the client (tool span, resource usage) observe it, and its span
+	// has the client's tool span name and attributes.
+	ev := toolexec.Parse(append([]string{compilePath}, args...), importPath(action))
+	env := append(append([]string(nil), r.opts.Env...), action.Env...)
+	env = append(env, "PWD="+dir) // os.Getwd prefers $PWD when it names the cwd
 	var stdout, stderr strings.Builder
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	inv := toolexec.NewInvocation(ev, env, dir, nil, &stdout, &stderr)
 
 	runStart := time.Now()
-	runErr := cmd.Run()
+	tres := r.opts.Handler(ctx, inv)
+	// tm.Run times the whole Handler, so it includes the interceptors'
+	// overhead (tool span, resource usage), not only compile itself.
 	tm.Run, tm.Ran = time.Since(runStart), true
+
 	res := executor.Result{
 		Stdout: capBytes([]byte(stdout.String()), r.opts.MaxOutputInline),
 		Stderr: capBytes([]byte(stderr.String()), r.opts.MaxOutputInline),
 	}
-	if runErr != nil {
-		var exitErr *exec.ExitError
-		if errorsAs(runErr, &exitErr) {
-			code := exitErr.ExitCode()
-			if ExitStatus(runtime.GOOS, code, res.Stdout, res.Stderr) == executor.StatusExecFailed {
-				// Killed by a signal (OOM, limits), or crashed.
-				return executor.Result{
-					Status: executor.StatusExecFailed, Fallback: true,
-					Message: runErr.Error(), Stderr: res.Stderr, Stdout: res.Stdout,
-				}, nil
-			}
-			// A compile error: returned as is, no fallback.
-			res.Status = executor.StatusCompileError
-			res.Fallback = false
-			res.ExitCode = code
-			return res, nil
-		}
-		return executor.Result{
-			Status: executor.StatusExecFailed, Fallback: true,
-			Message: runErr.Error(), Stderr: res.Stderr, Stdout: res.Stdout,
-		}, nil
+	if fres, failed := classify(ev, tres, res); failed {
+		return fres, nil
 	}
 
 	outputs, err := r.collectOutputs(dir, action.Outputs)
@@ -217,6 +245,49 @@ func (r *Runner) run(ctx context.Context, action executor.Action, tm *Timing) (e
 	}
 	res.Outputs = outputs
 	return res, nil
+}
+
+// classify maps how the compile ended to a Result. failed is true when the
+// compile did not exit 0, and res is then the Result to return; when it
+// exited 0, failed is false and res is empty. out carries the compile's
+// captured stdout and stderr.
+//   - Killed by a signal, or not started or waited for (Result.Signal or
+//     Result.Err): exec_failed with fallback, worded as the client words it
+//     (Event.Classify).
+//   - A non-zero exit: ExitStatus decides between exec_failed (a Windows
+//     kill or crash, with no output) and compile_error, which is returned
+//     as is with no fallback.
+func classify(ev toolexec.Event, tres toolexec.Result, out executor.Result) (res executor.Result, failed bool) {
+	execFailed := func(o toolexec.Outcome) executor.Result {
+		return executor.Result{
+			Status: executor.StatusExecFailed, Fallback: true,
+			Message: o.Err.Error(), Stdout: out.Stdout, Stderr: out.Stderr,
+		}
+	}
+	o := ev.Classify(tres)
+	switch {
+	case !o.Exited:
+		return execFailed(o), true
+	case o.ExitCode == 0:
+		return executor.Result{}, false
+	case ExitStatus(runtime.GOOS, o.ExitCode, out.Stdout, out.Stderr) == executor.StatusExecFailed:
+		return execFailed(o), true
+	}
+	out.Status = executor.StatusCompileError
+	out.Fallback = false
+	out.ExitCode = o.ExitCode
+	return out, true
+}
+
+// importPath is the action's package as TOOLEXEC_IMPORTPATH named it on the
+// client (executor.PropImportPath), so the remote tool span has the client
+// tool span's name even for a test variant such as "p [p.test]". An action
+// without it, such as one built by hand, falls back to PropPackage.
+func importPath(action executor.Action) string {
+	if p := action.Platform[executor.PropImportPath]; p != "" {
+		return p
+	}
+	return action.Platform[executor.PropPackage]
 }
 
 // StageCommand returns the compile command line as it would run in root,
@@ -283,6 +354,23 @@ func copyFile(src, dest string) error {
 	return err
 }
 
+// admitTraced is admit inside an AdmissionSpanName span, a child of the
+// span in ctx, that records how the wait ended in ExecResultAttr. The span
+// ends before admitTraced returns, so the compile's span is a sibling of
+// it, not a child.
+func (r *Runner) admitTraced(ctx context.Context, action executor.Action) (func(), executor.Result, bool) {
+	sctx, span := r.tracer.Start(ctx, AdmissionSpanName)
+	defer span.End()
+	release, res, ok := r.admit(sctx, action)
+	if ok {
+		span.SetAttributes(attribute.String(ExecResultAttr, ExecResultAdmitted))
+	} else {
+		span.SetAttributes(attribute.String(ExecResultAttr, res.Status))
+		span.SetStatus(codes.Error, res.Message)
+	}
+	return release, res, ok
+}
+
 // admit waits for the action's demand. When it cannot run, ok is false and
 // res says why, with fallback allowed. The wait ends a little before the
 // client's own timeout, so the client still gets the answer.
@@ -317,12 +405,6 @@ func (r *Runner) admit(ctx context.Context, action executor.Action) (release fun
 func firstLine(s string) string {
 	line, _, _ := strings.Cut(s, "\n")
 	return line
-}
-
-// errorsAs is errors.As, named so the runner file stays free of a direct
-// errors import alias clash.
-func errorsAs(err error, target **exec.ExitError) bool {
-	return errors.As(err, target)
 }
 
 // capBytes truncates b to n bytes when n > 0.
@@ -367,11 +449,12 @@ func CleanActions(root string) (int, error) {
 // BlobPath returns where the runner's blobs hold digest dg.
 func (r *Runner) BlobPath(dg executor.Digest) (string, bool) { return r.blobs.Path(dg) }
 
-// ExitStatus classifies how compile ended on hostOS: exec_failed for a kill
-// or a crash, which allows fallback, else compile_error. On Unix a kill is
-// a signal (exit code -1 from os/exec). Windows has no signals: a killed
-// process exits with the code its killer chose (1 for taskkill /F) and a
-// crash with an NTSTATUS; compile always prints a diagnostic on a real
+// ExitStatus classifies a non-zero exit of compile on hostOS: exec_failed
+// for a kill or a crash, which allows fallback, else compile_error. A Unix
+// signal arrives as toolexec.Result.Signal and is classified before this;
+// code < 0 still means one, as os/exec reports it. Windows has no signals: a
+// killed process exits with the code its killer chose (1 for taskkill /F)
+// and a crash with an NTSTATUS; compile always prints a diagnostic on a real
 // error, so an exit with no output at all is a kill or a crash.
 func ExitStatus(hostOS string, code int, stdout, stderr []byte) string {
 	switch {

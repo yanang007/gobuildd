@@ -27,7 +27,11 @@ const (
 	PropVersion = "gobuildd.version" // the client's `<tool> -V=full` output
 	PropGOOS    = "gobuildd.goos"    // target GOOS
 	PropGOARCH  = "gobuildd.goarch"  // target GOARCH
-	PropPackage = "gobuildd.package" // import path, for the resource rules
+	PropPackage = "gobuildd.package" // import path as toolexec.MatchImportPath returns it, for the resource rules
+	// PropImportPath is TOOLEXEC_IMPORTPATH as the client got it, with a
+	// test variant's " [p.test]" suffix, so the remote tool span has the
+	// client tool span's name and gobuildd.package.
+	PropImportPath = "gobuildd.import_path"
 )
 
 // ToolCompile is the only tool v1 dispatches.
