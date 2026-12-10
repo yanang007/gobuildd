@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-10
+
 ### Added
 
 - **Go API (unstable):** `reqtrace` is what the cache server and the executor handler share about a request's server span. It depends only on the OpenTelemetry API. `reqtrace.Handle(mux, pattern, h)` registers `h` on a `net/http` `ServeMux` for `pattern`; each request it serves renames the span in the request context `{METHOD} {route}`, such as `PUT /exec/blob/{digest}`, and sets `http.route` and, when the client sends one, `gobuildd.node_tag`. `reqtrace.TraceID` and `reqtrace.LogSuffix` build the `trace_id=` and `node_tag=` fields of log lines.
@@ -211,6 +213,7 @@ Configuration changes break compatibility with v0.1.0.
 
 - Initial release: `gocached prog` GOCACHEPROG client and `gocached serve` HTTP cache server.
 
+[0.11.0]: https://github.com/yanang007/gobuildd/compare/v0.10.2...v0.11.0
 [0.10.2]: https://github.com/yanang007/gobuildd/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/yanang007/gobuildd/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/yanang007/gobuildd/compare/v0.9.0...v0.10.0
