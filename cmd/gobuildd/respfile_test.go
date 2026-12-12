@@ -45,8 +45,19 @@ func TestToolexecResponseFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cleanup()
-	cmd := exec.Command(bin, "toolexec", argv[1])
-	if out, err := cmd.CombinedOutput(); err != nil || string(out) != "gobuildd dev\n" {
-		t.Fatalf("%v: %q, %v", cmd.Args, out, err)
+	alias := filepath.Join(dir, "compile")
+	if runtime.GOOS == "windows" {
+		alias += ".exe"
+	}
+	for _, args := range [][]string{
+		{bin, "toolexec", argv[1]},
+		{alias, bin, "version"},
+		{alias, argv[1]},
+	} {
+		cmd := exec.Command(bin, args[1:]...)
+		cmd.Args[0] = args[0]
+		if out, err := cmd.CombinedOutput(); err != nil || string(out) != "gobuildd dev\n" {
+			t.Errorf("%v: %q, %v", cmd.Args, out, err)
+		}
 	}
 }

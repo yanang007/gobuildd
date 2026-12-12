@@ -107,6 +107,9 @@ import (
 var version = "dev"
 
 func main() {
+	if tracecmd.IsToolexecAlias(os.Args[0]) {
+		os.Exit(client.RunToolexec(os.Args[1:]))
+	}
 	app := &cli.App{
 		Name:    "gobuildd",
 		Version: version,
