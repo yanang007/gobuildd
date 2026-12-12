@@ -47,3 +47,30 @@ func TestCheckCompileInRootRefusesPathsOutsideTheRoot(t *testing.T) {
 		}
 	}
 }
+
+// TestCheckCompileInRootRefusesResponseFileArguments pins that no argv token
+// starting with "@" reaches compile: compile expands every such token, a
+// flag's separate value included, before it parses flags, so a staged input
+// could otherwise smuggle in arguments that were never checked.
+func TestCheckCompileInRootRefusesResponseFileArguments(t *testing.T) {
+	base := []string{"-p", "p", "-importcfg", "importcfg", "-o", "out/a.a"}
+	for name, extra := range map[string][]string{
+		"source":         {"@files/0/args"},
+		"value flag":     {"-lang", "@files/0/args", "src/0/a.go"},
+		"input flag":     {"-embedcfg", "@files/0/args", "src/0/a.go"},
+		"output flag":    {"-asmhdr", "@out/args", "src/0/a.go"},
+		"trimpath value": {"-trimpath", "@files/0/args", "src/0/a.go"},
+		"only argument":  {"@importcfg"},
+	} {
+		if err := executor.CheckCompileInRoot(append(append([]string{}, base...), extra...)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+
+	// A single -flag=@x token starts with "-", so compile does not expand it;
+	// it only opens a file of that literal name inside the root.
+	ok := append(append([]string{}, base...), "-pgoprofile=files/0/@default.pgo", "src/0/a.go")
+	if err := executor.CheckCompileInRoot(ok); err != nil {
+		t.Errorf("an @ inside a joined flag value was refused: %v", err)
+	}
+}

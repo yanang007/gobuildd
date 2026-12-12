@@ -20,8 +20,16 @@ const InputRootPlaceholder = "${INPUT_ROOT}"
 // "/"-separated path that stays inside it. A flag whose value names other
 // files (toolexec.FlagPath) or an unknown flag is refused. -trimpath may
 // hold any prefixes, since it only rewrites recorded names;
-// InputRootPlaceholder is allowed only there.
+// InputRootPlaceholder is allowed only there. No argument may start with
+// "@": compile expands every such token, a flag's separate value included,
+// as a response file before it parses flags, so a staged input could
+// otherwise carry arguments this check never sees.
 func CheckCompileInRoot(args []string) error {
+	for _, a := range args {
+		if strings.HasPrefix(a, "@") {
+			return fmt.Errorf("response file argument %q", a)
+		}
+	}
 	_, err := toolexec.RewriteCompileArgs(args, func(flag, v string) (string, error) {
 		kind, known := toolexec.CompileFlagKind(flag)
 		switch {
