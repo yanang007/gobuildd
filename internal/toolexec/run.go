@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/yanang007/gobuildd/internal/envx"
 	"github.com/yanang007/gobuildd/protocol/toolexec"
@@ -45,7 +46,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	if env == nil {
 		env = os.Environ()
 	}
-	args, err := toolexec.ExpandArgs(args)
+	args, err := expandArgs(args, env)
 	if err != nil {
 		fmt.Fprintln(opts.Stderr, "gobuildd", err)
 		return 2
@@ -69,6 +70,17 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		ev = parse(args[:1], envx.Get(env, "TOOLEXEC_IMPORTPATH"))
 	}
 	return exitCode(ev.Classify(res), opts.Stderr)
+}
+
+// Keep the common inline path free of Go version lookups and parsing.
+func expandArgs(args, env []string) ([]string, error) {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "@") {
+			format := toolexec.EnvFormat(envx.Get(env, toolexec.GoVersionEnv))
+			return toolexec.ExpandArgs(format, args)
+		}
+	}
+	return args, nil
 }
 
 // exitCode maps how the tool ended to the wrapper's exit code, as before

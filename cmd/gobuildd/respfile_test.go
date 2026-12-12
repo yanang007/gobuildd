@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -40,7 +41,7 @@ func TestToolexecResponseFile(t *testing.T) {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 
-	argv, cleanup, err := toolexec.WriteResponseFile([]string{"compile", bin, "version"})
+	argv, cleanup, err := toolexec.WriteResponseFile(toolexec.LineFormat, []string{"compile", bin, "version"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,6 +57,7 @@ func TestToolexecResponseFile(t *testing.T) {
 	} {
 		cmd := exec.Command(bin, args[1:]...)
 		cmd.Args[0] = args[0]
+		cmd.Env = append(os.Environ(), toolexec.GoVersionEnv+"=go1.26")
 		if out, err := cmd.CombinedOutput(); err != nil || string(out) != "gobuildd dev\n" {
 			t.Errorf("%v: %q, %v", cmd.Args, out, err)
 		}

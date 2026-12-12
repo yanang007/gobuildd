@@ -42,10 +42,12 @@ func goSource(t *testing.T, rel string) string {
 	return p
 }
 
-// TestSyncExecArgLengthLimit checks ExecArgLengthLimit against
-// src/cmd/internal/sys/args.go.
+// TestSyncExecArgLengthLimit checks ExecArgLengthLimit, the threshold of
+// both formats and so of the one ForGoVersion picks for the local
+// toolchain, against its src/cmd/internal/sys/args.go.
 func TestSyncExecArgLengthLimit(t *testing.T) {
 	p := goSource(t, "cmd/internal/sys/args.go")
+	localFormat(t)
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, p, nil, 0)
 	if err != nil {
@@ -72,10 +74,41 @@ func TestSyncExecArgLengthLimit(t *testing.T) {
 	t.Fatalf("%s: ExecArgLengthLimit not found", p)
 }
 
-// TestSyncResponseFileTools checks responseFileTools against the case list
-// of useResponseFile in src/cmd/go/internal/work/exec.go.
+// localFormat returns the format ForGoVersion picks for the local go's
+// `go env GOVERSION`, skipping the test when go cannot report it.
+func localFormat(t *testing.T) Format {
+	t.Helper()
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skipf("go not found: %v", err)
+	}
+	out, err := exec.Command(goBin, "env", "GOVERSION").Output()
+	if err != nil {
+		t.Skipf("go env GOVERSION: %v", err)
+	}
+	v := strings.TrimSpace(string(out))
+	f, err := ForGoVersion(v)
+	if err != nil {
+		t.Fatalf("local go version: %v", err)
+	}
+	t.Logf("local %s uses the %s format", v, f.Name())
+	return f
+}
+
+// formatTools returns the ported tool list of f.
+func formatTools(f Format) []string {
+	if f == GCCFormat {
+		return gccFormatTools
+	}
+	return lineFormatTools
+}
+
+// TestSyncResponseFileTools checks the tool list of the format ForGoVersion
+// picks for the local toolchain against the case list of useResponseFile in
+// its src/cmd/go/internal/work/exec.go.
 func TestSyncResponseFileTools(t *testing.T) {
 	p := goSource(t, "cmd/go/internal/work/exec.go")
+	format := localFormat(t)
 	f, err := parser.ParseFile(token.NewFileSet(), p, nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -119,8 +152,8 @@ func TestSyncResponseFileTools(t *testing.T) {
 	if switches != 1 {
 		t.Fatalf("%s: useResponseFile has %d switch statements, want 1; re-port it", p, switches)
 	}
-	got, ours := slices.Sorted(slices.Values(tools)), slices.Sorted(slices.Values(responseFileTools))
+	got, ours := slices.Sorted(slices.Values(tools)), slices.Sorted(slices.Values(formatTools(format)))
 	if !slices.Equal(got, ours) {
-		t.Errorf("%s: useResponseFile tools = %q, ours = %q", p, got, ours)
+		t.Errorf("%s: useResponseFile tools = %q, %s format = %q", p, got, format.Name(), ours)
 	}
 }
