@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A compile whose arguments arrive in an `@file` response file is now expanded and dispatched to the executor like an inline one. It no longer falls back to a local compile with `response_file`.
+- **Go API (unstable):** `protocol/toolexec.Exec` now writes a response file for the started tool when its command line needs one, as cmd/go decides, and removes it afterwards. Hooks, events, interceptors and traces still see the full argv; only the started process sees `@file`.
+- `gobuildd` now names an unknown command on stderr. When the name looks like a tool path, it adds a hint to use `-toolexec="gobuildd toolexec"`.
+
 ## [0.11.0] - 2026-12-10
 
 ### Added

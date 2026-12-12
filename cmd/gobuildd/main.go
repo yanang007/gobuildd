@@ -95,10 +95,13 @@ package main
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/yanang007/gobuildd/internal/cli"
 	"github.com/yanang007/gobuildd/internal/client"
 	"github.com/yanang007/gobuildd/internal/tracecmd"
+	ptoolexec "github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -111,6 +114,7 @@ func main() {
 		Summary: "gobuildd is the client of a self-hosted Go build cache.",
 		Stdout:  os.Stdout,
 		Stderr:  os.Stderr,
+		Hint:    toolHint,
 	}
 	app.Commands = []cli.Command{
 		{Name: "prog", Summary: "GOCACHEPROG client: GOCACHEPROG=\"gobuildd prog\"", Run: func([]string) int {
@@ -121,5 +125,22 @@ func main() {
 			return tracecmd.Run(args, tracecmd.Options{Environ: os.Environ(), Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
 		}},
 	}
-	os.Exit(app.Run(os.Args[1:]))
+	// Expand "@file" arguments before dispatch, so every command, and
+	// toolexec's whole chain, sees the full argv. gobuildd never branches
+	// on its own argv[0].
+	args, err := ptoolexec.ExpandArgs(os.Args[1:])
+	if err != nil {
+		os.Exit(app.Fail(err))
+	}
+	os.Exit(app.Run(args))
+}
+
+// toolHint explains an unknown command that looks like a tool path: go
+// started gobuildd as -toolexec without the toolexec subcommand.
+func toolHint(name string) string {
+	if !strings.ContainsAny(name, `/\`) {
+		return ""
+	}
+	tool := strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
+	return "started as " + tool + " without a subcommand; use -toolexec=\"gobuildd toolexec\""
 }

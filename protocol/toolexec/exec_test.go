@@ -42,6 +42,8 @@ func toolInvocation(path string) *toolexec.Invocation {
 //	exit3  prints "out" to stdout and exits with code 3
 //	kill   kills itself (by SIGKILL on Unix)
 //	sleep  sleeps for a minute, then exits with code 0
+//	args0  records its argv (see runArgsHelper) and exits with code 0
+//	args7  records its argv (see runArgsHelper) and exits with code 7
 //	run    calls toolexec.Run with os.Args[1:] (see runHelperThroughRun)
 func runHelper(mode string) int {
 	switch mode {
@@ -59,6 +61,10 @@ func runHelper(mode string) int {
 	case "sleep":
 		time.Sleep(time.Minute)
 		return 0
+	case "args0":
+		return runArgsHelper(0)
+	case "args7":
+		return runArgsHelper(7)
 	case "run":
 		return runHelperThroughRun()
 	}

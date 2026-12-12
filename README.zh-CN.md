@@ -310,7 +310,7 @@ export GOBUILDD_EXEC_URL=http://exec.intranet:8080   # 默认取 GOBUILDD_URL
 | `internal_error` | 准备输入失败、磁盘已满或其他服务端错误。 |
 | `network` | 无法连接远程执行器，远程执行器返回 5xx 或无法解析的内容，或超时已到。 |
 | `no_trimpath`、`outside_trimpath` | 构建没有 `-trimpath`，或某个源文件不在任何 `-trimpath` 前缀之下。 |
-| `unknown_flag:<flag>`、`unsupported_flag:<flag>`、`response_file` | 编译使用了 gobuildd 不认识或无法映射的参数，或 `@` 响应文件。带新参数的新版 Go 会一直回退，直到 gobuildd 支持这些参数。 |
+| `unknown_flag:<flag>`、`unsupported_flag:<flag>`、`response_file` | 编译使用了 gobuildd 不认识或无法映射的参数。带新参数的新版 Go 会一直回退，直到 gobuildd 支持这些参数。gobuildd 会在分发前展开 `@` 响应文件，因此只有展开后仍留有 `@` 参数时才会出现 `response_file`，正常情况下不会发生。 |
 
 被追踪的构建中（见[构建追踪](#构建追踪)），每个 compile span 都带有 `gobuildd.dispatch`：`remote`、`local`（未被选中）或 `fallback:<reason>`。`gobuildd prog` 的统计行末尾是该 go 命令的计数，例如：
 

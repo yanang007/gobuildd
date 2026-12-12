@@ -310,7 +310,7 @@ Any failure compiles locally instead, and nothing is written to the tool's outpu
 | `internal_error` | Staging failed, the disk is full, or another server error. |
 | `network` | The remote executor could not be reached, answered 5xx or something unreadable, or the timeout ran out. |
 | `no_trimpath`, `outside_trimpath` | The build has no `-trimpath`, or a source file is outside every `-trimpath` prefix. |
-| `unknown_flag:<flag>`, `unsupported_flag:<flag>`, `response_file` | The compile uses a flag gobuildd does not know or cannot map, or an `@` response file. A newer Go with new flags falls back until gobuildd learns them. |
+| `unknown_flag:<flag>`, `unsupported_flag:<flag>`, `response_file` | The compile uses a flag gobuildd does not know or cannot map. A newer Go with new flags falls back until gobuildd learns them. gobuildd expands `@` response files before dispatch, so `response_file` only appears if an `@` argument is left after expansion, which should not happen. |
 
 Every compile span of a traced build (see [Build tracing](#build-tracing)) carries `gobuildd.dispatch`: `remote`, `local` (not selected) or `fallback:<reason>`. The stats line of `gobuildd prog` ends with the counts of the go command, for example:
 
