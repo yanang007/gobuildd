@@ -1,18 +1,19 @@
 package toolexec
 
 // Response files let cmd/go pass a long tool command line as a single
-// "@file" argument. This file ports the three pieces involved, byte for
-// byte from Go 1.25.12, so that a file we write is read back unchanged by the
-// real tools and a file cmd/go writes is read back unchanged by us:
+// "@file" argument. Go 1.27 changed their format, the encoder and the list
+// of tools that get them together, so this file ports both versions behind
+// the Format interface, byte for byte, so that a file we write is read back
+// unchanged by the real tools and a file cmd/go writes is read back
+// unchanged by us:
 //
-//   - ExpandArgs reads them (objabi expandArgs / DecodeArg),
-//   - NeedsResponseFile decides when one is needed (cmd/go useResponseFile),
-//   - WriteResponseFile writes one (cmd/go passLongArgsInResponseFiles /
-//     encodeArg).
+//   - LineFormat, for Go 1.26 and earlier, from go1.25.12,
+//   - GCCFormat, for Go 1.27 and later, from go1.27.5.
 //
-// The gobuildd main entry expands "@file" arguments with ExpandArgs before
-// dispatch, and Exec is the only place that writes a response file, so
-// everything in between sees the full argv.
+// ForGoVersion picks the format of a Go version and Detect guesses it from a
+// file's content. The gobuildd main entry expands "@file" arguments with
+// ExpandArgs before dispatch, and Exec is the only place that writes a
+// response file, so everything in between sees the full argv.
 
 import (
 	"bytes"
@@ -27,17 +28,181 @@ import (
 // ExecArgLengthLimit is the number of argument bytes above which cmd/go passes
 // a tool's arguments in a response file. It is the plain sum of len(arg) over
 // the whole argv, argv[0] included, with no separators, and it is the same on
-// every OS.
+// every OS and in both formats.
 //
-// Ported from go1.25.12 src/cmd/internal/sys/args.go ExecArgLengthLimit.
+// Ported from go1.25.12 and go1.27.5 src/cmd/internal/sys/args.go
+// ExecArgLengthLimit (unchanged between them).
 const ExecArgLengthLimit = 30 << 10
 
-// responseFileTools lists the tools cmd/go passes response files to: the ones
-// that parse flags with objabi.Flagparse and therefore understand "@file".
+// GoVersionEnv names the variable holding the Go version (`go env
+// GOVERSION`) of the go command that wrote the response files gobuildd gets.
+// trace exec sets it whenever it injects -toolexec; cmd/go passes it on.
+const GoVersionEnv = "GOBUILDD_GO_VERSION"
+
+// toolexecSubcommand is the gobuildd subcommand an injected -toolexec runs.
+// cmd/go writes the whole toolexec command line after argv[0] to the
+// response file, so the file of a tool run through "<alias> toolexec" starts
+// with this word, followed by the real tool's path.
+const toolexecSubcommand = "toolexec"
+
+// Format is one version of cmd/go's response file format.
+type Format interface {
+	// Name names the format in messages: "line" or "gcc".
+	Name() string
+	// Decode returns the arguments stored in a response file's content. It
+	// does not expand nested "@file" arguments.
+	Decode(data []byte) ([]string, error)
+	// Encode returns the content of a response file holding args.
+	Encode(args []string) []byte
+	// UsesResponseFile reports whether cmd/go passes response files to the
+	// tool with base name tool, ".exe" already removed.
+	UsesResponseFile(tool string) bool
+	// Sniff reports whether data looks like a file cmd/go wrote in this
+	// format: it decodes without error and the first argument, after a
+	// leading "toolexec" subcommand, names an existing regular file. It
+	// returns the decoded arguments.
+	Sniff(data []byte) ([]string, bool)
+}
+
+var (
+	// LineFormat is the format of Go 1.26 and earlier: one escaped argument
+	// per line.
+	LineFormat Format = lineFormat{}
+	// GCCFormat is the format of Go 1.27 and later: GCC-style quoting.
+	GCCFormat Format = gccFormat{}
+)
+
+// lineFormatTools lists the tools cmd/go passes line format response files
+// to: the ones that parse flags with objabi.Flagparse.
 //
 // Ported from go1.25.12 src/cmd/go/internal/work/exec.go useResponseFile
 // (the switch on prog).
-var responseFileTools = []string{"compile", "link", "cgo", "asm", "cover"}
+var lineFormatTools = []string{"compile", "link", "cgo", "asm", "cover"}
+
+// gccFormatTools lists the tools cmd/go passes GCC format response files to.
+//
+// Ported from go1.27.5 src/cmd/go/internal/work/exec.go useResponseFile
+// (the switch on prog).
+var gccFormatTools = []string{"compile", "link", "cgo", "asm", "cover", "pack"}
+
+// ForGoVersion returns the format of the Go version v, as printed by
+// `go env GOVERSION` or runtime/debug.BuildInfo.GoVersion: GCCFormat for Go
+// 1.27 and later, LineFormat below that. Prereleases and suffixes count as
+// their release: go1.27rc1 and "go1.27.5 X:jsonv2" are GCC format. A devel
+// version is read by the release it names ("devel go1.28-abc ..."); one
+// that names none is a development tip, newer than every release, so
+// GCCFormat. Any other string is an error.
+func ForGoVersion(v string) (Format, error) {
+	fields := strings.Fields(v)
+	if len(fields) == 0 {
+		return nil, fmt.Errorf("toolexec: empty Go version")
+	}
+	f := fields[0]
+	if f == "devel" {
+		if len(fields) < 2 || !strings.HasPrefix(fields[1], "go") {
+			return GCCFormat, nil
+		}
+		f = fields[1]
+	}
+	major, minor, ok := parseGoVersion(f)
+	if !ok {
+		return nil, fmt.Errorf("toolexec: unparsable Go version %q", v)
+	}
+	if major > 1 || minor >= 27 {
+		return GCCFormat, nil
+	}
+	return LineFormat, nil
+}
+
+// parseGoVersion parses "go<major>[.<minor>]" followed by nothing or by a
+// patch, prerelease or devel suffix (".5", "rc1", "beta1", "-abc").
+func parseGoVersion(s string) (major, minor int, ok bool) {
+	rest, ok := strings.CutPrefix(s, "go")
+	if !ok {
+		return 0, 0, false
+	}
+	if major, rest, ok = leadingInt(rest); !ok {
+		return 0, 0, false
+	}
+	if r, dot := strings.CutPrefix(rest, "."); dot {
+		if minor, rest, ok = leadingInt(r); !ok {
+			return 0, 0, false
+		}
+	}
+	for _, p := range []string{"", ".", "rc", "beta", "-"} {
+		if p == "" && rest == "" || p != "" && strings.HasPrefix(rest, p) {
+			return major, minor, true
+		}
+	}
+	return 0, 0, false
+}
+
+// leadingInt parses the decimal digits at the start of s.
+func leadingInt(s string) (n int, rest string, ok bool) {
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' && i < 9 {
+		n = n*10 + int(s[i]-'0')
+		i++
+	}
+	return n, s[i:], i > 0
+}
+
+// EnvFormat returns the format of the Go version v, the value of
+// GoVersionEnv, or nil when v is empty or cannot be parsed, so the caller
+// detects the format instead.
+func EnvFormat(v string) Format {
+	if v == "" {
+		return nil
+	}
+	f, err := ForGoVersion(v)
+	if err != nil {
+		return nil
+	}
+	return f
+}
+
+// Detect guesses the format of a response file from its content with each
+// format's Sniff. When exactly one succeeds it wins; when both succeed with
+// the same arguments either does. When both succeed with different
+// arguments, or neither does, Detect returns an error naming GoVersionEnv.
+func Detect(data []byte) (Format, []string, error) {
+	lineArgs, lineOK := LineFormat.Sniff(data)
+	gccArgs, gccOK := GCCFormat.Sniff(data)
+	switch {
+	case lineOK && gccOK:
+		if slices.Equal(lineArgs, gccArgs) {
+			return GCCFormat, gccArgs, nil
+		}
+		return nil, nil, fmt.Errorf("reads differently in the %s and %s formats; set %s to the version of the go command that wrote it",
+			LineFormat.Name(), GCCFormat.Name(), GoVersionEnv)
+	case lineOK:
+		return LineFormat, lineArgs, nil
+	case gccOK:
+		return GCCFormat, gccArgs, nil
+	}
+	return nil, nil, fmt.Errorf("matches neither the %s nor the %s format; set %s to the version of the go command that wrote it",
+		LineFormat.Name(), GCCFormat.Name(), GoVersionEnv)
+}
+
+// sniff implements Format.Sniff for f.
+func sniff(f Format, data []byte) ([]string, bool) {
+	args, err := f.Decode(data)
+	if err != nil {
+		return nil, false
+	}
+	tool := args
+	if len(tool) > 0 && tool[0] == toolexecSubcommand {
+		tool = tool[1:]
+	}
+	if len(tool) == 0 || tool[0] == "" {
+		return nil, false
+	}
+	fi, err := os.Stat(tool[0])
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, false
+	}
+	return args, true
+}
 
 // maxResponseFileDepth bounds the recursion of ExpandArgs. objabi has no
 // bound and overflows the stack on a file that names itself; we return an
@@ -45,58 +210,61 @@ var responseFileTools = []string{"compile", "link", "cgo", "asm", "cover"}
 const maxResponseFileDepth = 64
 
 // ExpandArgs replaces every argument of the form "@path", at any position,
-// with the arguments stored in the file at path, recursively. A relative path
-// is resolved against the current directory.
+// with the arguments stored in the file at path, recursively, as the Go
+// tools do. A relative path is resolved against the current directory.
 //
-// The file is read the way the Go tools read it: every "\r" is removed, the
-// whole content is trimmed with strings.TrimSpace, the result is split on
-// "\n", and each line is decoded ("\\" is a backslash, "\n" a newline). As a
-// consequence an empty or all-whitespace file expands to one empty argument,
-// and leading whitespace of the first line and trailing whitespace or empty
-// lines at the end are lost.
+// Each file is decoded with f; when f is nil, each "@path" of args is
+// decoded with the format Detect finds for it. A nested file is decoded with
+// the format of the file that names it.
 //
 // When args contains no "@" argument, ExpandArgs returns args itself.
 // Unlike objabi, which exits or panics, it returns an error when a file
-// cannot be read, a line holds a malformed escape, or nesting exceeds a fixed
-// depth.
+// cannot be read or decoded, its format cannot be detected, or nesting
+// exceeds a fixed depth.
 //
-// Ported from go1.25.12 src/cmd/internal/objabi/flag.go expandArgs.
-func ExpandArgs(args []string) ([]string, error) {
-	return expandArgs(args, 0)
+// Ported from go1.25.12 and go1.27.5 src/cmd/internal/objabi/flag.go
+// expandArgs.
+func ExpandArgs(f Format, args []string) ([]string, error) {
+	return expandArgs(f, args, 0)
 }
 
-func expandArgs(in []string, depth int) ([]string, error) {
+func expandArgs(f Format, in []string, depth int) ([]string, error) {
 	// out is nil until we see a "@" argument.
 	var out []string
 	for i, s := range in {
-		if strings.HasPrefix(s, "@") {
-			if depth >= maxResponseFileDepth {
-				return nil, fmt.Errorf("toolexec: response file %s: nested more than %d deep", s[1:], maxResponseFileDepth)
+		if !strings.HasPrefix(s, "@") {
+			if out != nil {
+				out = append(out, s)
 			}
-			if out == nil {
-				out = make([]string, 0, len(in)*2)
-				out = append(out, in[:i]...)
-			}
-			slurp, err := os.ReadFile(s[1:])
-			if err != nil {
-				return nil, fmt.Errorf("toolexec: read response file: %w", err)
-			}
-			lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(slurp), "\r", "")), "\n")
-			for j, line := range lines {
-				arg, err := decodeArg(line)
-				if err != nil {
-					return nil, fmt.Errorf("toolexec: response file %s, argument %d: %w", s[1:], j+1, err)
-				}
-				lines[j] = arg
-			}
-			sub, err := expandArgs(lines, depth+1)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, sub...)
-		} else if out != nil {
-			out = append(out, s)
+			continue
 		}
+		name := s[1:]
+		if depth >= maxResponseFileDepth {
+			return nil, fmt.Errorf("toolexec: response file %s: nested more than %d deep", name, maxResponseFileDepth)
+		}
+		if out == nil {
+			out = make([]string, 0, len(in)*2)
+			out = append(out, in[:i]...)
+		}
+		data, err := os.ReadFile(name)
+		if err != nil {
+			return nil, fmt.Errorf("toolexec: read response file: %w", err)
+		}
+		ff := f
+		var args []string
+		if ff == nil {
+			ff, args, err = Detect(data)
+		} else {
+			args, err = ff.Decode(data)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("toolexec: response file %s: %w", name, err)
+		}
+		sub, err := expandArgs(ff, args, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sub...)
 	}
 	if out == nil {
 		return in, nil
@@ -104,14 +272,110 @@ func expandArgs(in []string, depth int) ([]string, error) {
 	return out, nil
 }
 
-// decodeArg decodes one response file line. A backslash followed by anything
-// other than a backslash or "n" is an error; a lone trailing backslash is
-// dropped, as objabi does. Like objabi it ranges over runes, so an argument
-// that needs decoding has invalid UTF-8 replaced with U+FFFD.
+// NeedsResponseFile reports whether cmd/go, writing format f, would pass
+// args to the program at path in a response file. args is the full argv,
+// argv[0] included, as in exec.Cmd.Args. f.UsesResponseFile must accept
+// filepath.Base(path) with a ".exe" suffix removed (case-sensitively, as
+// cmd/go does), and the sum of len(arg) over args must exceed
+// ExecArgLengthLimit. cmd/go's random use of response files on Go builders
+// (GO_BUILDER_NAME) is deliberately not ported.
+//
+// Ported from go1.25.12 and go1.27.5 src/cmd/go/internal/work/exec.go
+// useResponseFile and the argLen sum in passLongArgsInResponseFiles.
+func NeedsResponseFile(f Format, path string, args []string) bool {
+	if !f.UsesResponseFile(strings.TrimSuffix(filepath.Base(path), ".exe")) {
+		return false
+	}
+	argLen := 0
+	for _, arg := range args {
+		argLen += len(arg)
+	}
+	return argLen > ExecArgLengthLimit
+}
+
+// WriteResponseFile writes f.Encode(args[1:]) to a new file from
+// os.CreateTemp("", "gobuildd-args"). It returns the replacement argv
+// {args[0], "@"+name} and a cleanup func that removes the file; call it
+// once the tool has exited. On error no file is left behind.
+//
+// Ported from go1.25.12 and go1.27.5 src/cmd/go/internal/work/exec.go
+// passLongArgsInResponseFiles.
+func WriteResponseFile(f Format, args []string) (newArgs []string, cleanup func() error, err error) {
+	if len(args) == 0 {
+		return nil, nil, errors.New("toolexec: write response file: empty argv")
+	}
+	data := f.Encode(args[1:])
+	tf, err := os.CreateTemp("", "gobuildd-args")
+	if err != nil {
+		return nil, nil, fmt.Errorf("toolexec: write response file: %w", err)
+	}
+	name := tf.Name()
+	if _, err := tf.Write(data); err != nil {
+		tf.Close()
+		os.Remove(name)
+		return nil, nil, fmt.Errorf("toolexec: write response file: %w", err)
+	}
+	if err := tf.Close(); err != nil {
+		os.Remove(name)
+		return nil, nil, fmt.Errorf("toolexec: write response file: %w", err)
+	}
+	return []string{args[0], "@" + name}, func() error { return os.Remove(name) }, nil
+}
+
+// encodeLines writes each argument encoded by enc and terminated by "\n",
+// as passLongArgsInResponseFiles does in both versions.
+func encodeLines(args []string, enc func(string) string) []byte {
+	var buf bytes.Buffer
+	for _, arg := range args {
+		buf.WriteString(enc(arg))
+		buf.WriteByte('\n')
+	}
+	return buf.Bytes()
+}
+
+// lineFormat is the response file format of Go 1.26 and earlier.
+type lineFormat struct{}
+
+func (lineFormat) Name() string { return "line" }
+
+// Decode reads the file the way the go1.25.12 tools do: every "\r" is
+// removed, the whole content is trimmed with strings.TrimSpace, the result
+// is split on "\n", and each line is decoded ("\\" is a backslash, "\n" a
+// newline). As a consequence an empty or all-whitespace file decodes to one
+// empty argument, and leading whitespace of the first line and trailing
+// whitespace or empty lines at the end are lost.
+//
+// Ported from go1.25.12 src/cmd/internal/objabi/flag.go expandArgs.
+func (lineFormat) Decode(data []byte) ([]string, error) {
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(data), "\r", "")), "\n")
+	for j, line := range lines {
+		arg, err := lineDecodeArg(line)
+		if err != nil {
+			return nil, fmt.Errorf("argument %d: %w", j+1, err)
+		}
+		lines[j] = arg
+	}
+	return lines, nil
+}
+
+// Encode writes one encoded argument per line. Because readers trim the
+// whole file, arguments that begin or end the list with whitespace,
+// trailing empty arguments, and an empty list (read back as one empty
+// argument) do not round-trip; that is cmd/go's format, not ours.
+func (lineFormat) Encode(args []string) []byte { return encodeLines(args, lineEncodeArg) }
+
+func (lineFormat) UsesResponseFile(tool string) bool { return slices.Contains(lineFormatTools, tool) }
+
+func (f lineFormat) Sniff(data []byte) ([]string, bool) { return sniff(f, data) }
+
+// lineDecodeArg decodes one line format line. A backslash followed by
+// anything other than a backslash or "n" is an error; a lone trailing
+// backslash is dropped, as objabi does. Like objabi it ranges over runes, so
+// an argument that needs decoding has invalid UTF-8 replaced with U+FFFD.
 //
 // Ported from go1.25.12 src/cmd/internal/objabi/flag.go DecodeArg, returning
 // an error where it panics.
-func decodeArg(arg string) (string, error) {
+func lineDecodeArg(arg string) (string, error) {
 	// If no encoding, fastpath out.
 	if !strings.ContainsAny(arg, "\\\n") {
 		return arg, nil
@@ -140,12 +404,12 @@ func decodeArg(arg string) (string, error) {
 	return b.String(), nil
 }
 
-// encodeArg encodes an argument for a response file: an argument without a
-// backslash or newline is returned unchanged, otherwise "\" becomes "\\" and
-// a newline becomes "\n".
+// lineEncodeArg encodes an argument for a line format file: an argument
+// without a backslash or newline is returned unchanged, otherwise "\"
+// becomes "\\" and a newline becomes "\n".
 //
 // Ported from go1.25.12 src/cmd/go/internal/work/exec.go encodeArg.
-func encodeArg(arg string) string {
+func lineEncodeArg(arg string) string {
 	// If there aren't any characters we need to reencode, fastpath out.
 	if !strings.ContainsAny(arg, "\\\n") {
 		return arg
@@ -166,63 +430,176 @@ func encodeArg(arg string) string {
 	return b.String()
 }
 
-// NeedsResponseFile reports whether cmd/go would pass args to the program at
-// path in a response file. args is the full argv, argv[0] included, as in
-// exec.Cmd.Args. The program must be one of compile, link, cgo, asm or cover,
-// named by filepath.Base(path) with a ".exe" suffix removed (case-sensitively,
-// as cmd/go does), and the sum of len(arg) over args must exceed
-// ExecArgLengthLimit. cmd/go's random use of response files on Go builders
-// (GO_BUILDER_NAME) is deliberately not ported.
+// gccFormat is the response file format of Go 1.27 and later.
+type gccFormat struct{}
+
+func (gccFormat) Name() string { return "gcc" }
+
+// Decode never fails: every byte string is a valid GCC format file.
+func (gccFormat) Decode(data []byte) ([]string, error) { return gccParseArgs(data), nil }
+
+// Encode writes one encoded argument per line. Every argument round-trips
+// except invalid UTF-8 inside an argument that needs quoting, which
+// encodeArg replaces with U+FFFD as cmd/go does.
+func (gccFormat) Encode(args []string) []byte { return encodeLines(args, gccEncodeArg) }
+
+func (gccFormat) UsesResponseFile(tool string) bool { return slices.Contains(gccFormatTools, tool) }
+
+func (f gccFormat) Sniff(data []byte) ([]string, bool) { return sniff(f, data) }
+
+// gccParseArgs parses response file content into arguments using
+// GCC-compatible rules. Arguments are separated by whitespace. Single quotes
+// preserve content literally. Double quotes allow escape sequences: \\, \",
+// \$, \`, and backslash-newline for line continuation (both LF and CRLF).
+// Outside quotes, backslash escapes the next character, backslash-newline is
+// line continuation (both LF and CRLF).
 //
-// Ported from go1.25.12 src/cmd/go/internal/work/exec.go useResponseFile and
-// the argLen sum in passLongArgsInResponseFiles.
-func NeedsResponseFile(path string, args []string) bool {
-	prog := strings.TrimSuffix(filepath.Base(path), ".exe")
-	if !slices.Contains(responseFileTools, prog) {
-		return false
+// Ported from go1.27.5 src/cmd/internal/objabi/flag.go ParseArgs.
+func gccParseArgs(s []byte) []string {
+	var args []string
+	var arg strings.Builder
+	hasArg := false // tracks if we've started an argument (for empty quotes)
+	inSingleQuote := false
+	inDoubleQuote := false
+	i := 0
+
+	for i < len(s) {
+		c := s[i]
+
+		if inSingleQuote {
+			if c == '\'' {
+				inSingleQuote = false
+			} else {
+				arg.WriteByte(c) // No escape processing in single quotes
+			}
+			i++
+			continue
+		}
+
+		if inDoubleQuote {
+			if c == '\\' && i+1 < len(s) {
+				next := s[i+1]
+				switch next {
+				case '\\':
+					arg.WriteByte('\\')
+					i += 2
+				case '"':
+					arg.WriteByte('"')
+					i += 2
+				case '$':
+					arg.WriteByte('$')
+					i += 2
+				case '`':
+					arg.WriteByte('`')
+					i += 2
+				case '\n':
+					// Line continuation - skip backslash and newline
+					i += 2
+				case '\r':
+					// Line continuation for CRLF - skip backslash, CR, and LF
+					if i+2 < len(s) && s[i+2] == '\n' {
+						i += 3
+					} else {
+						arg.WriteByte(c)
+						i++
+					}
+				default:
+					// Unknown escape - keep backslash and char
+					arg.WriteByte(c)
+					i++
+				}
+			} else if c == '"' {
+				inDoubleQuote = false
+				i++
+			} else {
+				arg.WriteByte(c)
+				i++
+			}
+			continue
+		}
+
+		// Normal mode (outside quotes)
+		switch c {
+		case ' ', '\t', '\n', '\r':
+			if arg.Len() > 0 || hasArg {
+				args = append(args, arg.String())
+				arg.Reset()
+				hasArg = false
+			}
+		case '\'':
+			inSingleQuote = true
+			hasArg = true // Empty quotes still produce an arg
+		case '"':
+			inDoubleQuote = true
+			hasArg = true // Empty quotes still produce an arg
+		case '\\':
+			// Backslash escapes the next character outside quotes.
+			// Backslash-newline is line continuation (handles both LF and CRLF).
+			if i+1 < len(s) {
+				next := s[i+1]
+				if next == '\n' {
+					i += 2
+					continue
+				}
+				if next == '\r' && i+2 < len(s) && s[i+2] == '\n' {
+					i += 3
+					continue
+				}
+				// Backslash escapes the next character
+				arg.WriteByte(next)
+				hasArg = true
+				i += 2
+				continue
+			}
+			// Trailing backslash at end of input — consumed and discarded
+			i++
+			continue
+		default:
+			arg.WriteByte(c)
+		}
+		i++
 	}
-	argLen := 0
-	for _, arg := range args {
-		argLen += len(arg)
+
+	// Don't forget the last argument
+	if arg.Len() > 0 || hasArg {
+		args = append(args, arg.String())
 	}
-	return argLen > ExecArgLengthLimit
+
+	return args
 }
 
-// WriteResponseFile writes args[1:] to a new file from
-// os.CreateTemp("", "gobuildd-args"), one encoded argument per line, each
-// terminated by "\n". It returns the replacement argv {args[0], "@"+name} and
-// a cleanup func that removes the file; call it once the tool has exited. On
-// error no file is left behind.
+// gccEncodeArg encodes an argument for response file writing using
+// GCC-compatible format. Arguments containing special characters are
+// wrapped in double quotes with escapes.
 //
-// Because readers trim the whole file, arguments that begin or end the list
-// with whitespace, trailing empty arguments, and an empty args[1:] (read back
-// as one empty argument) do not round-trip; that is cmd/go's format, not ours.
-//
-// Ported from go1.25.12 src/cmd/go/internal/work/exec.go
-// passLongArgsInResponseFiles.
-func WriteResponseFile(args []string) (newArgs []string, cleanup func() error, err error) {
-	if len(args) == 0 {
-		return nil, nil, errors.New("toolexec: write response file: empty argv")
+// Ported from go1.27.5 src/cmd/go/internal/work/exec.go encodeArg.
+func gccEncodeArg(arg string) string {
+	// Empty string must be quoted to preserve it.
+	if arg == "" {
+		return `""`
 	}
-	var buf bytes.Buffer
-	for _, arg := range args[1:] {
-		buf.WriteString(encodeArg(arg))
-		buf.WriteByte('\n')
+	// If no special characters, return as-is.
+	if !strings.ContainsAny(arg, " \t\n\r'\"\\$`") {
+		return arg
 	}
 
-	f, err := os.CreateTemp("", "gobuildd-args")
-	if err != nil {
-		return nil, nil, fmt.Errorf("toolexec: write response file: %w", err)
+	// Use double quotes and escape special chars.
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range arg {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '$':
+			b.WriteString(`\$`)
+		case '`':
+			b.WriteString("\\`")
+		default:
+			b.WriteRune(r)
+		}
 	}
-	name := f.Name()
-	if _, err := f.Write(buf.Bytes()); err != nil {
-		f.Close()
-		os.Remove(name)
-		return nil, nil, fmt.Errorf("toolexec: write response file: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(name)
-		return nil, nil, fmt.Errorf("toolexec: write response file: %w", err)
-	}
-	return []string{args[0], "@" + name}, func() error { return os.Remove(name) }, nil
+	b.WriteByte('"')
+	return b.String()
 }

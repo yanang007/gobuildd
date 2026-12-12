@@ -7,11 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- gobuildd reads and writes response files in the format of the Go version that wrote them: one argument per line up to Go 1.26, GCC-style quoting from Go 1.27 on, which also passes `pack` its arguments in response files. When `gobuildd trace exec` injects `-toolexec`, it sets `GOBUILDD_GO_VERSION` to `go env GOVERSION`. Without that variable, gobuildd detects the format from the file's content.
+- **Go API (unstable):** `protocol/toolexec` handles cmd/go response files. `Format` is one version of the file format (`Name`, `Decode`, `Encode`, `UsesResponseFile`, `Sniff`): `LineFormat` is the format of Go 1.26 and earlier, `GCCFormat` that of Go 1.27 and later. `ForGoVersion` and `EnvFormat` map a Go version to its format, `Detect` guesses the format from a file's content, and `GoVersionEnv` names `GOBUILDD_GO_VERSION`. `ExpandArgs(f, args)` expands `@file` arguments recursively, as the Go tools do. `NeedsResponseFile(f, path, args)` reports whether cmd/go would pass a command line to a tool in a response file, which it does above `ExecArgLengthLimit` bytes of arguments. `WriteResponseFile(f, args)` writes one and returns the replacement argv and a cleanup func.
+
 ### Changed
 
 - A compile whose arguments arrive in an `@file` response file is now expanded and dispatched to the executor like an inline one. It no longer falls back to a local compile with `response_file`.
 - When `gobuildd trace exec` injects `-toolexec` itself, on every OS, it now runs the toolexec wrapper through an alias of the gobuildd binary named `compile` (`compile.exe` on Windows) in `<user cache dir>/gobuildd/toolexec/<key>/`. `<key>` changes with the gobuildd binary. go then passes long tool command lines in response files instead of failing on Windows' 32 KiB limit. A `-toolexec` already in `GOFLAGS` is left as it is. Old key directories are not removed. When the alias cannot be created, it prints a one-line note on stderr and runs gobuildd itself.
-- **Go API (unstable):** `protocol/toolexec.Exec` now writes a response file for the started tool when its command line needs one, as cmd/go decides, and removes it afterwards. Hooks, events, interceptors and traces still see the full argv; only the started process sees `@file`.
+- **Go API (unstable):** `protocol/toolexec.Exec` now writes a response file for the started tool when its command line needs one, as cmd/go decides, and removes it afterwards. Hooks, events, interceptors and traces still see the full argv; only the started process sees `@file`. The format is that of the Go version in the tool's build info; when that cannot be read, the tool gets the full argv.
 - `gobuildd` now names an unknown command on stderr. When the name looks like a tool path, it adds a hint to use `-toolexec="gobuildd toolexec"`.
 
 ## [0.11.0] - 2026-12-10

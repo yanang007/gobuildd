@@ -1,17 +1,20 @@
 package tracecmd
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/yanang007/gobuildd/internal/envx"
+	ptoolexec "github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
 // presetGo is the name of the go preset: build tracing for every go
@@ -68,22 +71,64 @@ func applyGoPreset(environ []string, stderr io.Writer) ([]string, bool) {
 // goPreset returns environ with the go preset applied for the gobuildd
 // binary at self, printing its notes on stderr.
 func goPreset(environ []string, self string, stderr io.Writer) []string {
-	gocache, err := goEnvGOCACHE(environ)
+	gocache, err := goEnvVar(environ, "GOCACHE")
 	if err != nil {
 		// A go deeper in the command may still run; set everything.
 		warn(stderr, "exec", fmt.Errorf("go env GOCACHE: %w", err))
 	}
 	// Only a -toolexec that trace exec injects itself goes through the
-	// compile alias; a user's -toolexec is left alone.
+	// compile alias and gets GOBUILDD_GO_VERSION; a user's -toolexec, and
+	// the environment around it, are left alone.
+	goflags, _ := envx.Lookup(environ, "GOFLAGS")
+	inject := !hasToolexec(goflags)
 	toolexec := self
-	if goflags, _ := envx.Lookup(environ, "GOFLAGS"); !hasToolexec(goflags) {
+	if inject {
 		toolexec = toolexecPath(self, newAliasMaker(environ), stderr)
 	}
 	env, notes := GoEnv(environ, self, toolexec, gocache)
 	for _, n := range notes {
 		fmt.Fprintf(stderr, "gobuildd trace exec: %s\n", n)
 	}
+	// GoEnv adds no -toolexec when the path cannot be quoted in GOFLAGS.
+	if g, _ := envx.Lookup(env, "GOFLAGS"); inject && hasToolexec(g) {
+		env = setGoVersion(env, stderr)
+	}
 	return env
+}
+
+// setGoVersion returns env with ptoolexec.GoVersionEnv set to the output of
+// one `go env GOVERSION` run in env, the build's own environment, so that
+// the injected toolexec reads and writes response files in the format of
+// the Go that runs it. An inherited value is replaced: it may name another
+// Go. When go env fails or prints nothing, the variable is left unset
+// rather than failing the build: the toolexec entry then detects the format
+// from each file's content (ptoolexec.Detect), which is right for every
+// file cmd/go writes and errors out naming the variable otherwise.
+func setGoVersion(env []string, stderr io.Writer) []string {
+	v, err := goEnvVar(env, "GOVERSION")
+	if err == nil && v == "" {
+		err = errors.New("empty output")
+	}
+	env = dropEnv(env, ptoolexec.GoVersionEnv)
+	if err != nil {
+		warn(stderr, "exec", fmt.Errorf("go env GOVERSION: %w; %s is left unset", err, ptoolexec.GoVersionEnv))
+		return env
+	}
+	return append(env, ptoolexec.GoVersionEnv+"="+v)
+}
+
+// dropEnv returns env without any entry for key, compared without case on
+// Windows, as its environment is.
+func dropEnv(env []string, key string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		if k == key || (runtime.GOOS == "windows" && strings.EqualFold(k, key)) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 // toolexecPath returns the program for the injected -toolexec: the compile
@@ -100,9 +145,10 @@ func toolexecPath(self string, m aliasMaker, stderr io.Writer) string {
 	return alias
 }
 
-// goEnvGOCACHE runs `go env GOCACHE` in environ.
-func goEnvGOCACHE(environ []string) (string, error) {
-	cmd := exec.Command("go", "env", "GOCACHE")
+// goEnvVar runs `go env name` in environ and returns its trimmed output.
+// It is a variable so that tests can stand in for go.
+var goEnvVar = func(environ []string, name string) (string, error) {
+	cmd := exec.Command("go", "env", name)
 	cmd.Env = environ
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err

@@ -205,8 +205,10 @@ func TestDispatchFallsBackOnUndispatchableCompile(t *testing.T) {
 // gobuildd expands "@file" arguments at its main entry, before dispatch,
 // so a compile whose flags arrive in a response file is parsed and
 // dispatched like an inline one. go refuses "@" in -gcflags, so the test
-// runs toolexec directly on a compile command line. The test sets GOOS
-// and GOARCH as go build would, without which dispatch refuses the
+// runs toolexec directly on a compile command line. The response file's
+// first argument is a flag, not a file, so its format cannot be detected
+// (#159); the test sets GOBUILDD_GO_VERSION as trace exec would, and
+// GOOS and GOARCH as go build would, without which dispatch refuses the
 // compile (no_platform).
 func TestDispatchExpandsIncomingResponseFile(t *testing.T) {
 	proxy := newExecProxy(t, startExecutor(t, freshGOCACHE(t)))
@@ -222,11 +224,12 @@ func TestDispatchExpandsIncomingResponseFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		compile += ".exe"
 	}
+	goVersion := goEnv(t, "GOVERSION")
 	platform := []string{"GOOS=" + goEnv(t, "GOOS"), "GOARCH=" + goEnv(t, "GOARCH")}
 	run := func(out string, env ...string) []byte {
 		args := []string{"toolexec", compile, "-o", out, "-p", "example.com/p", "-trimpath", dir + "=>example.com/p", "-pack", "@" + rsp, src}
 		cmd := exec.Command(gobuilddBin, args...)
-		cmd.Env = append(os.Environ(), append([]string{"GOBUILDD_TRACE=", "TOOLEXEC_IMPORTPATH=example.com/p"}, append(platform, env...)...)...)
+		cmd.Env = append(os.Environ(), append([]string{"GOBUILDD_TRACE=", "TOOLEXEC_IMPORTPATH=example.com/p", "GOBUILDD_GO_VERSION=" + goVersion}, append(platform, env...)...)...)
 		if b, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("toolexec compile: %v\n%s", err, b)
 		}
