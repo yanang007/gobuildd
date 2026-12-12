@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Go API (unstable):** `protocol/toolexec.Exec` now writes a response file for the started tool when its command line needs one, as cmd/go decides, and removes it afterwards. Hooks, events, interceptors and traces still see the full argv; only the started process sees `@file`. The format is that of the Go version in the tool's build info; when that cannot be read, the tool gets the full argv.
 - `gobuildd` now names an unknown command on stderr. When the name looks like a tool path, it adds a hint to use `-toolexec="gobuildd toolexec"`.
 
+### Fixed
+
+- The executor refuses a dispatched compile with any argument that starts with `@`, including a flag's separate value such as `-lang @file`. compile expands such an argument as a response file before it parses flags, so the argument could carry compile arguments that the input-root check never saw.
+
 ## [0.11.0] - 2026-12-10
 
 ### Added
