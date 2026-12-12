@@ -45,8 +45,8 @@ func RunToolexec(args []string) int {
 // is in the chain only when it is on: tracing with GOBUILDD_TRACE, dispatch
 // when GOBUILDD_DISPATCH_PACKAGES selects packages (ADR 0010), rusage with
 // GOBUILDD_TRACE and GOBUILDD_TRACE_RUSAGE. With tracing and dispatch off it
-// reads no other config, does not parse the tool's arguments and only runs
-// the tool (ADR 0006). An invalid trace or dispatch setting fails the tool
+// expands response files and runs the tool without parsing an Event
+// (ADR 0006). An invalid trace or dispatch setting fails the tool
 // with exit 2 and an error naming the variable, without running it; a
 // malformed TRACEPARENT only warns.
 func Toolexec(args []string, o ToolexecOptions) int {

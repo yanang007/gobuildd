@@ -35,22 +35,24 @@ type Options struct {
 // parse parses a tool invocation; tests replace it to count parses.
 var parse = toolexec.Parse
 
-// Run runs the tool args[0] with args[1:] through opts.Interceptors and
-// Exec, with the given stdio and environment, and returns the wrapper's
-// exit code: the tool's own code, or 1 with a message on stderr when the
-// tool could not be started or waited for, or was killed by a signal.
-// Without interceptors it does not parse args, since nothing would read
-// the Event, so the wrapper costs one extra process start (ADR 0006). Run
-// itself never writes to stdout: the tool's -V=full output is part of every
-// action ID.
+// Run expands response files and runs the tool through opts.Interceptors
+// and Exec. Even without interceptors the tool path may be inside a file.
+// Run returns 2 for an invalid invocation, 1 if the tool could not start
+// or was killed, and the tool's own exit code otherwise. Without
+// interceptors it skips parsing the Event on the normal path (ADR 0006).
 func Run(ctx context.Context, args []string, opts Options) int {
-	if len(args) == 0 {
-		fmt.Fprintln(opts.Stderr, "gobuildd toolexec: missing tool")
-		return 2
-	}
 	env := opts.Env
 	if env == nil {
 		env = os.Environ()
+	}
+	args, err := toolexec.ExpandArgs(args)
+	if err != nil {
+		fmt.Fprintln(opts.Stderr, "gobuildd", err)
+		return 2
+	}
+	if len(args) == 0 || args[0] == "" {
+		fmt.Fprintln(opts.Stderr, "gobuildd toolexec: missing tool")
+		return 2
 	}
 	ev := toolexec.Event{Path: args[0], Args: args[1:]}
 	if len(opts.Interceptors) > 0 {

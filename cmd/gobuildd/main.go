@@ -34,8 +34,8 @@
 //	                        with the trace variables above; no TRACEPARENT
 //	                        records nothing. Warnings go to warnings.log in
 //	                        the trace session dir, never to the tool's stderr.
-//	                        Unset, the tool is run directly and nothing else
-//	                        is read
+//	                        With tracing and dispatch off, the tool runs
+//	                        directly after response file expansion.
 //	GOBUILDD_TRACE_SKIP     comma-separated skip keys of tool spans not to
 //	                        record: tool.compile, tool.asm, tool.link,
 //	                        tool.cgo, tool.vet, tool.other
@@ -95,6 +95,8 @@ package main
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/yanang007/gobuildd/internal/cli"
 	"github.com/yanang007/gobuildd/internal/client"
@@ -111,6 +113,7 @@ func main() {
 		Summary: "gobuildd is the client of a self-hosted Go build cache.",
 		Stdout:  os.Stdout,
 		Stderr:  os.Stderr,
+		Hint:    toolHint,
 	}
 	app.Commands = []cli.Command{
 		{Name: "prog", Summary: "GOCACHEPROG client: GOCACHEPROG=\"gobuildd prog\"", Run: func([]string) int {
@@ -122,4 +125,14 @@ func main() {
 		}},
 	}
 	os.Exit(app.Run(os.Args[1:]))
+}
+
+// toolHint explains an unknown command that looks like a tool path: go
+// started gobuildd as -toolexec without the toolexec subcommand.
+func toolHint(name string) string {
+	if !strings.ContainsAny(name, `/\`) {
+		return ""
+	}
+	tool := strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
+	return "started as " + tool + " without a subcommand; use -toolexec=\"gobuildd toolexec\""
 }

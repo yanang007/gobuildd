@@ -42,16 +42,24 @@ type intercepted struct {
 
 func all(string) bool { return true }
 
+// platformEnv is the target platform go build sets for its tools.
+var platformEnv = []string{"GOOS=linux", "GOARCH=amd64"}
+
 // intercept runs d's interceptor on the compile go runs with args for
-// package pkg, inside a recording span. next exits 9.
+// package pkg, in platformEnv, inside a recording span. next exits 9.
 func intercept(d *Dispatcher, args []string, pkg string) intercepted {
+	return interceptEnv(d, args, pkg, platformEnv)
+}
+
+// interceptEnv is intercept with the tool environment env.
+func interceptEnv(d *Dispatcher, args []string, pkg string, env []string) intercepted {
 	if d.version == nil {
 		d.version = func(string, []string) (string, error) { return "compile version go1.25.12", nil }
 	}
 	span := &recSpan{}
 	ctx := trace.ContextWithSpan(context.Background(), span)
 	var stdout, stderr bytes.Buffer
-	inv := toolexec.NewInvocation(toolexec.Parse(append([]string{"compile"}, args...), pkg), nil, "", nil, &stdout, &stderr)
+	inv := toolexec.NewInvocation(toolexec.Parse(append([]string{"compile"}, args...), pkg), env, "", nil, &stdout, &stderr)
 	var got intercepted
 	got.res = d.Interceptor()(ctx, inv, func(context.Context, *toolexec.Invocation) toolexec.Result {
 		got.next = true
@@ -134,6 +142,20 @@ func TestInterceptorFallsBackThroughNext(t *testing.T) {
 		got := intercept(c.d, args, "example.com/p")
 		if !got.next || got.res.ExitCode != 9 || got.stdout != "" || got.stderr != "" || got.decision != c.want {
 			t.Errorf("%s: got %+v, want next with decision %q and no output", c.name, got, c.want)
+		}
+	}
+}
+
+// TestInterceptorRefusesWithoutPlatform checks that a compile whose
+// environment lacks GOOS or GOARCH runs locally, since the executor would
+// otherwise build for its own host.
+func TestInterceptorRefusesWithoutPlatform(t *testing.T) {
+	args, _, _ := layout(t)
+	for _, env := range [][]string{nil, {"GOOS=linux"}, {"GOARCH=amd64"}, {"GOOS=", "GOARCH=amd64"}} {
+		d := New(Options{Executor: fakeExec{}, Select: all})
+		got := interceptEnv(d, args, "example.com/p", env)
+		if !got.next || got.res.ExitCode != 9 || got.decision != "fallback:no_platform" {
+			t.Errorf("env %q: got %+v, want next with decision fallback:no_platform", env, got)
 		}
 	}
 }
