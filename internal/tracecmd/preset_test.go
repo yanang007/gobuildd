@@ -21,7 +21,7 @@ func envMap(env []string) map[string]string {
 }
 
 func TestGoEnvSetsEveryPresetVariableInAnEmptyEnvironment(t *testing.T) {
-	env, _ := tracecmd.GoEnv([]string{"PATH=/bin"}, "/opt/gobuildd", "/home/ci/.cache/go-build")
+	env, _ := tracecmd.GoEnv([]string{"PATH=/bin"}, "/opt/gobuildd", "/opt/gobuildd", "/home/ci/.cache/go-build")
 	got := envMap(env)
 	want := map[string]string{
 		"PATH":                  "/bin",
@@ -45,7 +45,7 @@ func TestGoEnvSetsEveryPresetVariableInAnEmptyEnvironment(t *testing.T) {
 func TestGoEnvLeavesEveryPresetVariableThatIsAlreadySetEvenEmpty(t *testing.T) {
 	for _, key := range []string{"GOBUILDD_TRACE", "GOCACHEPROG", "GOBUILDD_SHARE", "GOBUILDD_TRACE_RUSAGE", "GOBUILDD_TRACE_FILE"} {
 		for _, val := range []string{"", "mine"} {
-			env, _ := tracecmd.GoEnv([]string{key + "=" + val}, "/opt/gobuildd", "/c")
+			env, _ := tracecmd.GoEnv([]string{key + "=" + val}, "/opt/gobuildd", "/opt/gobuildd", "/c")
 			if got := envMap(env)[key]; got != val {
 				t.Errorf("with %s=%q set, the go preset made it %q", key, val, got)
 			}
@@ -61,7 +61,7 @@ func TestGoEnvAppendsToolexecToGOFLAGSUnlessItHasOne(t *testing.T) {
 		{"-mod=mod '--toolexec=my wrapper'", "-mod=mod '--toolexec=my wrapper'"},
 		{"-toolexec mine", "-toolexec mine"},
 	} {
-		env, _ := tracecmd.GoEnv([]string{"GOFLAGS=" + tc.goflags}, "/opt/gobuildd", "/c")
+		env, _ := tracecmd.GoEnv([]string{"GOFLAGS=" + tc.goflags}, "/opt/gobuildd", "/opt/gobuildd", "/c")
 		if got := envMap(env)["GOFLAGS"]; got != tc.want {
 			t.Errorf("GOFLAGS=%q became %q, want %q", tc.goflags, got, tc.want)
 		}
@@ -69,14 +69,14 @@ func TestGoEnvAppendsToolexecToGOFLAGSUnlessItHasOne(t *testing.T) {
 }
 
 func TestGoEnvDoesNotTurnOnSharedModeWhenCacheDirIsSet(t *testing.T) {
-	env, _ := tracecmd.GoEnv([]string{"GOBUILDD_DIR=/srv/cache"}, "/opt/gobuildd", "/c")
+	env, _ := tracecmd.GoEnv([]string{"GOBUILDD_DIR=/srv/cache"}, "/opt/gobuildd", "/opt/gobuildd", "/c")
 	if v, ok := envMap(env)["GOBUILDD_SHARE"]; ok {
 		t.Errorf("GOBUILDD_SHARE=%q set although GOBUILDD_DIR is", v)
 	}
 }
 
 func TestGoEnvSetsNothingCacheRelatedWithGOCACHEOff(t *testing.T) {
-	env, notes := tracecmd.GoEnv(nil, "/opt/gobuildd", "off")
+	env, notes := tracecmd.GoEnv(nil, "/opt/gobuildd", "/opt/gobuildd", "off")
 	got := envMap(env)
 	for _, k := range []string{"GOCACHEPROG", "GOBUILDD_SHARE"} {
 		if v, ok := got[k]; ok {
@@ -93,7 +93,7 @@ func TestGoEnvSetsNothingCacheRelatedWithGOCACHEOff(t *testing.T) {
 
 func TestGoEnvExportsToAFileOnlyWithoutAConfiguredExporter(t *testing.T) {
 	for _, exporter := range []string{"OTEL_EXPORTER_OTLP_ENDPOINT=http://c:4318", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://c:4318/v1/traces"} {
-		env, notes := tracecmd.GoEnv([]string{exporter}, "/opt/gobuildd", "/c")
+		env, notes := tracecmd.GoEnv([]string{exporter}, "/opt/gobuildd", "/opt/gobuildd", "/c")
 		if v, ok := envMap(env)["GOBUILDD_TRACE_FILE"]; ok {
 			t.Errorf("with %s, GOBUILDD_TRACE_FILE=%q set", exporter, v)
 		}
@@ -101,14 +101,14 @@ func TestGoEnvExportsToAFileOnlyWithoutAConfiguredExporter(t *testing.T) {
 			t.Errorf("with %s, notes %q, want none", exporter, notes)
 		}
 	}
-	_, notes := tracecmd.GoEnv(nil, "/opt/gobuildd", "/c")
+	_, notes := tracecmd.GoEnv(nil, "/opt/gobuildd", "/opt/gobuildd", "/c")
 	if n := strings.Join(notes, "\n"); !strings.Contains(n, "gobuildd-trace.jsonl") {
 		t.Errorf("notes %q, want one naming gobuildd-trace.jsonl", n)
 	}
 }
 
 func TestGoEnvQuotesAPathWithSpacesForGosFieldSplitting(t *testing.T) {
-	env, _ := tracecmd.GoEnv(nil, `C:\a b\gobuildd.exe`, "/c")
+	env, _ := tracecmd.GoEnv(nil, `C:\a b\gobuildd.exe`, `C:\a b\gobuildd.exe`, "/c")
 	got := envMap(env)
 	if want := `"C:\a b\gobuildd.exe" prog`; got["GOCACHEPROG"] != want {
 		t.Errorf("GOCACHEPROG=%q, want %q", got["GOCACHEPROG"], want)
@@ -133,7 +133,7 @@ func TestGoEnvQuotesPathsWithQuotesAsGoSplitsThem(t *testing.T) {
 		{`"/q`, `'"/q' prog`, ``}, // a leading quote needs quoting too
 		{`'/q`, `"'/q" prog`, ``},
 	} {
-		env, notes := tracecmd.GoEnv(nil, c.self, "/c")
+		env, notes := tracecmd.GoEnv(nil, c.self, c.self, "/c")
 		got := envMap(env)
 		if v, ok := got["GOCACHEPROG"]; v != c.gocacheprog || ok != (c.gocacheprog != "") {
 			t.Errorf("%s: GOCACHEPROG=%q (set %v), want %q", c.self, v, ok, c.gocacheprog)

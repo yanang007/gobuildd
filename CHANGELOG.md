@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - A compile whose arguments arrive in an `@file` response file is now expanded and dispatched to the executor like an inline one. It no longer falls back to a local compile with `response_file`.
+- When `gobuildd trace exec` injects `-toolexec` itself, on every OS, it now runs the toolexec wrapper through an alias of the gobuildd binary named `compile` (`compile.exe` on Windows) in `<user cache dir>/gobuildd/toolexec/<key>/`. `<key>` changes with the gobuildd binary. go then passes long tool command lines in response files instead of failing on Windows' 32 KiB limit. A `-toolexec` already in `GOFLAGS` is left as it is. Old key directories are not removed. When the alias cannot be created, it prints a one-line note on stderr and runs gobuildd itself.
 - **Go API (unstable):** `protocol/toolexec.Exec` now writes a response file for the started tool when its command line needs one, as cmd/go decides, and removes it afterwards. Hooks, events, interceptors and traces still see the full argv; only the started process sees `@file`.
 - `gobuildd` now names an unknown command on stderr. When the name looks like a tool path, it adds a hint to use `-toolexec="gobuildd toolexec"`.
 

@@ -62,16 +62,42 @@ func applyGoPreset(environ []string, stderr io.Writer) ([]string, bool) {
 		fmt.Fprintf(stderr, "gobuildd trace exec: %v\n", err)
 		return nil, false
 	}
+	return goPreset(environ, self, stderr), true
+}
+
+// goPreset returns environ with the go preset applied for the gobuildd
+// binary at self, printing its notes on stderr.
+func goPreset(environ []string, self string, stderr io.Writer) []string {
 	gocache, err := goEnvGOCACHE(environ)
 	if err != nil {
 		// A go deeper in the command may still run; set everything.
 		warn(stderr, "exec", fmt.Errorf("go env GOCACHE: %w", err))
 	}
-	env, notes := GoEnv(environ, self, gocache)
+	// Only a -toolexec that trace exec injects itself goes through the
+	// compile alias; a user's -toolexec is left alone.
+	toolexec := self
+	if goflags, _ := envx.Lookup(environ, "GOFLAGS"); !hasToolexec(goflags) {
+		toolexec = toolexecPath(self, newAliasMaker(environ), stderr)
+	}
+	env, notes := GoEnv(environ, self, toolexec, gocache)
 	for _, n := range notes {
 		fmt.Fprintf(stderr, "gobuildd trace exec: %s\n", n)
 	}
-	return env, true
+	return env
+}
+
+// toolexecPath returns the program for the injected -toolexec: the compile
+// alias of self that m makes, so that cmd/go passes long command lines in
+// response files, or self with a one-line note on stderr when the alias
+// cannot be made.
+func toolexecPath(self string, m aliasMaker, stderr io.Writer) string {
+	alias, err := m.make(self)
+	if err != nil {
+		msg := strings.ReplaceAll(err.Error(), "\n", " ")
+		fmt.Fprintf(stderr, "gobuildd trace exec: cannot create the compile alias of gobuildd, so long command lines may fail: %s\n", msg)
+		return self
+	}
+	return alias
 }
 
 // goEnvGOCACHE runs `go env GOCACHE` in environ.
@@ -84,9 +110,11 @@ func goEnvGOCACHE(environ []string) (string, error) {
 
 // GoEnv returns environ with the variables of the go preset for go
 // commands run by the gobuildd binary at self, with gocache the output of
-// `go env GOCACHE`, and the notes to print on stderr. A variable is set
-// only when it is absent from environ; set but empty counts as set.
-func GoEnv(environ []string, self, gocache string) (env, notes []string) {
+// `go env GOCACHE`, and the notes to print on stderr. GOCACHEPROG runs
+// self; an added -toolexec runs toolexec, self or its compile alias. A
+// variable is set only when it is absent from environ; set but empty
+// counts as set.
+func GoEnv(environ []string, self, toolexec, gocache string) (env, notes []string) {
 	env = append([]string(nil), environ...)
 	setAbsent := func(key, val string) {
 		if _, ok := envx.Lookup(env, key); !ok {
@@ -112,7 +140,7 @@ func GoEnv(environ []string, self, gocache string) (env, notes []string) {
 	goflags, _ := envx.Lookup(env, "GOFLAGS")
 	if !hasToolexec(goflags) {
 		// go splits GOFLAGS into fields, then the -toolexec value again.
-		inner, ok := quoteField(self, '"')
+		inner, ok := quoteField(toolexec, '"')
 		var flag string
 		if ok {
 			flag, ok = quoteField("-toolexec="+inner+" toolexec", '\'')
