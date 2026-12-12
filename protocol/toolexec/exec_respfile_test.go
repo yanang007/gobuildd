@@ -35,7 +35,14 @@ type argsRecord struct {
 func runArgsHelper(code int) int {
 	raw := os.Args[1:]
 	rec := argsRecord{Raw: raw}
-	exp, err := toolexec.ExpandArgs(raw)
+	// The fake tool is the test binary, so it reads the format of the Go
+	// that built it, as Exec decides from its build info.
+	f, err := toolexec.ForGoVersion(runtime.Version())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "args helper:", err)
+		return 2
+	}
+	exp, err := toolexec.ExpandArgs(f, raw)
 	if err != nil {
 		rec.Err = err.Error()
 	}
@@ -301,19 +308,39 @@ func TestExecNeverUsesResponseFileForOtherTools(t *testing.T) {
 	runInline(t, fakeTool(t, "vet"+exeSuffix), []string{strings.Repeat("v", toolexec.ExecArgLengthLimit)})
 }
 
+// pack gets response files only from Go 1.27 on: Exec follows the format
+// of the tool's own Go version, here the one that built the test binary.
+func TestExecPackFollowsToolGoVersion(t *testing.T) {
+	f, err := toolexec.ForGoVersion(runtime.Version())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.UsesResponseFile("pack") {
+		runInline(t, fakeTool(t, "pack"+exeSuffix), []string{strings.Repeat("p", toolexec.ExecArgLengthLimit)})
+		return
+	}
+	runLong(t, "pack"+exeSuffix, "args0", 0)
+}
+
 // A command line cmd/go passed in a response file, once expanded as the
 // gobuildd main entry does, parses as its inline form; unexpanded, the
 // ErrResponseFile backstop catches it.
 func TestIncomingResponseFileParsesLikeInline(t *testing.T) {
-	inline := []string{"-o", "$WORK/b001/_pkg_.a", "-trimpath", "$WORK/b001=>", "-p", "example.com/p", "-complete", "-pack", "with space.go", "a.go"}
-	newArgs, cleanup, err := toolexec.WriteResponseFile(append([]string{"compile"}, inline...))
+	for _, f := range []toolexec.Format{toolexec.LineFormat, toolexec.GCCFormat} {
+		t.Run(f.Name(), func(t *testing.T) { incomingParsesLikeInline(t, f) })
+	}
+}
+
+func incomingParsesLikeInline(t *testing.T, f toolexec.Format) {
+	inline := []string{"-o", "$WORK/b001/_pkg_.a", "-trimpath", "$WORK/b001=>", "-p", "example.com/p", "-complete", "-pack", "with space.go", `C:\dir "q"\a.go`}
+	newArgs, cleanup, err := toolexec.WriteResponseFile(f, append([]string{"compile"}, inline...))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cleanup()
 	incoming := newArgs[1:]
 
-	expanded, err := toolexec.ExpandArgs(incoming)
+	expanded, err := toolexec.ExpandArgs(f, incoming)
 	if err != nil {
 		t.Fatal(err)
 	}
