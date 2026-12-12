@@ -202,9 +202,13 @@ func TestDispatchFallsBackOnUndispatchableCompile(t *testing.T) {
 	}
 }
 
-// go refuses "@" in -gcflags, so the response-file case runs toolexec
-// directly on a compile command line.
-func TestDispatchFallsBackOnResponseFile(t *testing.T) {
+// gobuildd expands "@file" arguments at its main entry, before dispatch,
+// so a compile whose flags arrive in a response file is parsed and
+// dispatched like an inline one. go refuses "@" in -gcflags, so the test
+// runs toolexec directly on a compile command line. The test sets GOOS
+// and GOARCH as go build would, without which dispatch refuses the
+// compile (no_platform).
+func TestDispatchExpandsIncomingResponseFile(t *testing.T) {
 	proxy := newExecProxy(t, startExecutor(t, freshGOCACHE(t)))
 	dir := t.TempDir()
 	src := filepath.Join(dir, "p.go")
@@ -218,10 +222,11 @@ func TestDispatchFallsBackOnResponseFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		compile += ".exe"
 	}
+	platform := []string{"GOOS=" + goEnv(t, "GOOS"), "GOARCH=" + goEnv(t, "GOARCH")}
 	run := func(out string, env ...string) []byte {
 		args := []string{"toolexec", compile, "-o", out, "-p", "example.com/p", "-trimpath", dir + "=>example.com/p", "-pack", "@" + rsp, src}
 		cmd := exec.Command(gobuilddBin, args...)
-		cmd.Env = append(os.Environ(), append([]string{"GOBUILDD_TRACE=", "TOOLEXEC_IMPORTPATH=example.com/p"}, env...)...)
+		cmd.Env = append(os.Environ(), append([]string{"GOBUILDD_TRACE=", "TOOLEXEC_IMPORTPATH=example.com/p"}, append(platform, env...)...)...)
 		if b, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("toolexec compile: %v\n%s", err, b)
 		}
@@ -236,14 +241,20 @@ func TestDispatchFallsBackOnResponseFile(t *testing.T) {
 	if !bytes.Equal(local, remote) {
 		t.Error("output differs from the local compile")
 	}
-	if uploads, statuses := proxy.snapshot(); uploads != 0 || len(statuses) != 0 {
-		t.Errorf("a compile with a response file reached the executor: %d uploads, statuses %q", uploads, statuses)
+	if _, statuses := proxy.snapshot(); len(statuses) != 1 || statuses[0] != "" {
+		t.Errorf("want one successful remote compile of the expanded command line, got execute statuses %q", statuses)
 	}
 }
 
 func goToolDir(t *testing.T) string {
 	t.Helper()
-	out, err := exec.Command("go", "env", "GOTOOLDIR").Output()
+	return goEnv(t, "GOTOOLDIR")
+}
+
+// goEnv returns the value of one "go env" variable.
+func goEnv(t *testing.T, name string) string {
+	t.Helper()
+	out, err := exec.Command("go", "env", name).Output()
 	if err != nil {
 		t.Fatal(err)
 	}

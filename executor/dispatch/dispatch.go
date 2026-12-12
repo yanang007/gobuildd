@@ -167,6 +167,16 @@ func (d *Dispatcher) Try(ctx context.Context, ev *toolexec.Event, env []string, 
 	if err != nil {
 		return Outcome{Reason: planReason(err), Err: err}
 	}
+	// The executor compiles for the GOOS and GOARCH in the action's
+	// environment, or for its own host when they are unset, so an action
+	// without them would silently build another platform's output on an
+	// executor of a different OS or architecture. The check follows plan so
+	// that a command line dispatch cannot parse is reported as such.
+	goos, _ := lookupEnv(env, "GOOS")
+	goarch, _ := lookupEnv(env, "GOARCH")
+	if goos == "" || goarch == "" {
+		return Outcome{Reason: "no_platform"}
+	}
 	versionOf := d.version
 	if versionOf == nil {
 		versionOf = versionFull
@@ -177,8 +187,6 @@ func (d *Dispatcher) Try(ctx context.Context, ev *toolexec.Event, env []string, 
 	}
 	p.action.Toolchain = version
 	p.action.Env = allowedEnv(env)
-	goos, _ := lookupEnv(env, "GOOS")
-	goarch, _ := lookupEnv(env, "GOARCH")
 	p.action.Platform = map[string]string{
 		executor.PropTool:       executor.ToolCompile,
 		executor.PropVersion:    version,

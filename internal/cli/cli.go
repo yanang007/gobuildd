@@ -26,6 +26,10 @@ type App struct {
 	Commands               []Command
 	Default                func() int // runs when there are no arguments
 	Stdout, Stderr         io.Writer
+
+	// Hint, if set, returns an extra line printed after the error for an
+	// unknown command name, or "" for none.
+	Hint func(name string) string
 }
 
 // Run dispatches args and returns the exit code.
@@ -57,6 +61,12 @@ func (a *App) Run(args []string) int {
 		for _, c := range a.Commands {
 			if c.Name == args[0] {
 				return c.Run(args[1:])
+			}
+		}
+		fmt.Fprintf(a.Stderr, "%s: unknown command %q\n", a.Name, args[0])
+		if a.Hint != nil {
+			if h := a.Hint(args[0]); h != "" {
+				fmt.Fprintf(a.Stderr, "%s: %s\n", a.Name, h)
 			}
 		}
 	}

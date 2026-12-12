@@ -126,6 +126,32 @@ func TestFailPrintsErrorWithName(t *testing.T) {
 	}
 }
 
+func TestUnknownCommandIsNamedWithHint(t *testing.T) {
+	r := &recorder{}
+	a, _, stderr := app(nil, cli.Command{Name: "prog", Run: r.run})
+	a.Hint = func(name string) string {
+		if name == "/x/compile" {
+			return "a hint"
+		}
+		return ""
+	}
+	if code := a.Run([]string{"/x/compile", "-V=full"}); code != 2 || r.called {
+		t.Fatalf("exit %d, ran prog %v; want 2, false", code, r.called)
+	}
+	out := stderr.String()
+	for _, want := range []string{"tool: unknown command \"/x/compile\"\n", "tool: a hint\n", "usage: tool <command>"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stderr does not contain %q:\n%s", want, out)
+		}
+	}
+
+	stderr.Reset()
+	a.Run([]string{"bogus"})
+	if out := stderr.String(); !strings.Contains(out, "tool: unknown command \"bogus\"\n") || strings.Contains(out, "a hint") {
+		t.Errorf("bogus: want the unknown command line and no hint:\n%s", out)
+	}
+}
+
 func TestUnknownOrMissingCommandPrintsUsageAndExits2(t *testing.T) {
 	for _, args := range [][]string{nil, {"bogus"}, {"-x"}} {
 		r := &recorder{}

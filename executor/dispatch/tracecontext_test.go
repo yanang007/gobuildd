@@ -148,7 +148,7 @@ func dispatchCompile(t *testing.T, tp trace.TracerProvider) []execRequest {
 		return disp(ctx, inv, next)
 	}
 	var stdout, stderr bytes.Buffer
-	inv := toolexec.NewInvocation(toolexec.Parse(append([]string{"compile"}, args...), "example.com/p"), nil, "", nil, &stdout, &stderr)
+	inv := toolexec.NewInvocation(toolexec.Parse(append([]string{"compile"}, args...), "example.com/p"), platformEnv, "", nil, &stdout, &stderr)
 	ctx := context.Background()
 	var res toolexec.Result
 	if tp != nil {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,6 +54,10 @@ func registerPresets(fs *flag.FlagSet, set map[string]bool) {
 // It returns false when the gobuildd path is unknown.
 func applyGoPreset(environ []string, stderr io.Writer) ([]string, bool) {
 	self, err := os.Executable()
+	if err == nil {
+		// GOFLAGS gets the real binary, not a symlink to it, which may move.
+		self, err = filepath.EvalSymlinks(self)
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "gobuildd trace exec: %v\n", err)
 		return nil, false
