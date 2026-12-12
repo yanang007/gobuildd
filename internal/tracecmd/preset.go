@@ -102,8 +102,9 @@ func goPreset(environ []string, self string, stderr io.Writer) []string {
 // the Go that runs it. An inherited value is replaced: it may name another
 // Go. When go env fails or prints nothing, the variable is left unset
 // rather than failing the build: the toolexec entry then detects the format
-// from each file's content (ptoolexec.Detect), which is right for every
-// file cmd/go writes and errors out naming the variable otherwise.
+// from each file's content (ptoolexec.Detect), which picks by round trip
+// when the formats read a file differently and errors out naming the
+// variable when that does not settle it.
 func setGoVersion(env []string, stderr io.Writer) []string {
 	v, err := goEnvVar(env, "GOVERSION")
 	if err == nil && v == "" {

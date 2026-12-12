@@ -161,27 +161,71 @@ func EnvFormat(v string) Format {
 	return f
 }
 
-// Detect guesses the format of a response file from its content with each
-// format's Sniff. When exactly one succeeds it wins; when both succeed with
-// the same arguments either does. When both succeed with different
-// arguments, or neither does, Detect returns an error naming GoVersionEnv.
+// AllFormats lists every response file format, oldest first, the order
+// DetectAmong expects. Detect is DetectAmong(data, AllFormats...).
+var AllFormats = []Format{LineFormat, GCCFormat}
+
+// Detect guesses the format of a response file from its content among
+// AllFormats; see DetectAmong.
 func Detect(data []byte) (Format, []string, error) {
-	lineArgs, lineOK := LineFormat.Sniff(data)
-	gccArgs, gccOK := GCCFormat.Sniff(data)
-	switch {
-	case lineOK && gccOK:
-		if slices.Equal(lineArgs, gccArgs) {
-			return GCCFormat, gccArgs, nil
-		}
-		return nil, nil, fmt.Errorf("reads differently in the %s and %s formats; set %s to the version of the go command that wrote it",
-			LineFormat.Name(), GCCFormat.Name(), GoVersionEnv)
-	case lineOK:
-		return LineFormat, lineArgs, nil
-	case gccOK:
-		return GCCFormat, gccArgs, nil
+	return DetectAmong(data, AllFormats...)
+}
+
+// DetectAmong guesses the format of a response file from its content among
+// formats, given oldest first, and returns it with the decoded arguments.
+//
+// Each format's Sniff is tried. When one succeeds it wins, and when all that
+// succeed agree on the arguments the newest of them does. When they
+// disagree, the newest one whose Encode gives back data byte for byte wins:
+// a file cmd/go wrote always round-trips in its own format, and an older
+// format, whose encoding changes fewer bytes, often round-trips a newer
+// format's file too, so newer goes first. With LineFormat and GCCFormat
+// this picks GCCFormat whenever it round-trips, and is wrong only for a Go
+// 1.26 file holding an argument that itself is a double-quoted string
+// needing GCC quoting, or a Go 1.27 file whose quoted arguments hold
+// invalid UTF-8.
+//
+// When no format sniffs, or the ones that do disagree and none round-trips,
+// DetectAmong returns an error naming GoVersionEnv.
+func DetectAmong(data []byte, formats ...Format) (Format, []string, error) {
+	type candidate struct {
+		f    Format
+		args []string
 	}
-	return nil, nil, fmt.Errorf("matches neither the %s nor the %s format; set %s to the version of the go command that wrote it",
-		LineFormat.Name(), GCCFormat.Name(), GoVersionEnv)
+	var sniffed []candidate
+	for _, f := range formats {
+		if args, ok := f.Sniff(data); ok {
+			sniffed = append(sniffed, candidate{f, args})
+		}
+	}
+	if len(sniffed) == 0 {
+		return nil, nil, fmt.Errorf("matches none of the formats %s; set %s to the version of the go command that wrote it",
+			formatNames(formats), GoVersionEnv)
+	}
+	newest := sniffed[len(sniffed)-1]
+	if !slices.ContainsFunc(sniffed, func(c candidate) bool { return !slices.Equal(c.args, newest.args) }) {
+		return newest.f, newest.args, nil
+	}
+	for i := len(sniffed) - 1; i >= 0; i-- {
+		if c := sniffed[i]; bytes.Equal(c.f.Encode(c.args), data) {
+			return c.f, c.args, nil
+		}
+	}
+	names := make([]Format, len(sniffed))
+	for i, c := range sniffed {
+		names[i] = c.f
+	}
+	return nil, nil, fmt.Errorf("reads differently in the formats %s and none writes it back unchanged; set %s to the version of the go command that wrote it",
+		formatNames(names), GoVersionEnv)
+}
+
+// formatNames joins the names of formats with ", " for messages.
+func formatNames(formats []Format) string {
+	names := make([]string, len(formats))
+	for i, f := range formats {
+		names[i] = f.Name()
+	}
+	return strings.Join(names, ", ")
 }
 
 // sniff implements Format.Sniff for f.
