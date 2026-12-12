@@ -10,7 +10,9 @@ package toolexec
 //   - WriteResponseFile writes one (cmd/go passLongArgsInResponseFiles /
 //     encodeArg).
 //
-// Nothing in this package calls them yet.
+// The gobuildd toolexec command calls ExpandArgs before building the
+// invocation. Only Exec writes a response file, so every interceptor
+// sees the full argv.
 
 import (
 	"bytes"

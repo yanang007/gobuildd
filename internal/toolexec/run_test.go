@@ -130,6 +130,15 @@ func TestMissingToolIsReportedOnStderr(t *testing.T) {
 	}
 }
 
+func TestRunUnreadableResponseFile(t *testing.T) {
+	var stderr bytes.Buffer
+	args := []string{"@" + filepath.Join(t.TempDir(), "missing")}
+	code := toolexec.Run(context.Background(), args, toolexec.Options{Stderr: &stderr})
+	if code != 2 || !strings.Contains(stderr.String(), "gobuildd toolexec: read response file") {
+		t.Errorf("exit %d, stderr %q, want exit 2 and a read error", code, stderr.String())
+	}
+}
+
 func TestMissingToolIsAUsageError(t *testing.T) {
 	var stderr bytes.Buffer
 	if code := toolexec.Run(context.Background(), nil, toolexec.Options{Stderr: &stderr}); code != 2 || !strings.Contains(stderr.String(), "missing tool") {
