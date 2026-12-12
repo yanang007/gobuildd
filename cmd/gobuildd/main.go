@@ -127,8 +127,9 @@ func main() {
 	}
 	// Expand "@file" arguments before dispatch, so every command, and
 	// toolexec's whole chain, sees the full argv. gobuildd never branches
-	// on its own argv[0].
-	args, err := ptoolexec.ExpandArgs(os.Args[1:])
+	// on its own argv[0]. The format is that of GOBUILDD_GO_VERSION, which
+	// trace exec sets; unset or unparsable, it is detected per file.
+	args, err := ptoolexec.ExpandArgs(ptoolexec.EnvFormat(os.Getenv(ptoolexec.GoVersionEnv)), os.Args[1:])
 	if err != nil {
 		os.Exit(app.Fail(err))
 	}

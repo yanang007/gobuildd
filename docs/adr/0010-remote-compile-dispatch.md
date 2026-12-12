@@ -77,3 +77,5 @@ Round 1 is the e2e suite on each OS: dispatched output must equal a local compil
 ## Package layout
 
 `backend/` is renamed to `cache/` (`cache/{disk,remote,breaker,chain}`) so that "backend" stops meaning both storage and execution, and a new public `executor/` package holds the Action/result interface with `executor/remote` as its HTTP client. Like `cache`, it is documented as unstable (ADR 0008).
+
+_Amended by #161: an `@` response file no longer means a local compile. The `gobuildd` entry expands every `@file` argument before toolexec runs, so dispatch plans from the full argv, and a compile whose arguments arrive in a response file is dispatched like an inline one; the `response_file` fallback reason is gone. An unknown flag still means a local compile. The response file is only how the local command line is passed, never an input: the dispatched Command carries the expanded arguments, rewritten as above, so it does not depend on the client OS's command line limit._
