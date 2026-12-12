@@ -193,12 +193,40 @@ func TestSniffAndDetect(t *testing.T) {
 	if _, got, err := Detect(LineFormat.Encode(same)); err != nil || !slices.Equal(got, same) {
 		t.Errorf("Detect(ambiguous, same args) = %q, %v; want %q", got, err, same)
 	}
-	// Both succeed with different arguments, or neither does: an error
-	// that names the variable.
+	// Both succeed with different arguments: the newest format that writes
+	// the file back unchanged wins.
+	spacedArgs := []string{"toolexec", plain, "a b"}
+	for _, tt := range []struct {
+		name string
+		data []byte
+		want Format
+	}{
+		// GCC reads "a" and "b" and cannot write the file back.
+		{"line file", LineFormat.Encode(spacedArgs), LineFormat},
+		// Line reads `"a b"` and writes it back too, but GCC is newer.
+		{"gcc file", GCCFormat.Encode(spacedArgs), GCCFormat},
+	} {
+		f, got, err := Detect(tt.data)
+		if err != nil || f != tt.want || !slices.Equal(got, spacedArgs) {
+			t.Errorf("Detect(%s) = %v, %q, %v; want %s, %q", tt.name, f, got, err, tt.want.Name(), spacedArgs)
+		}
+	}
+
+	// DetectAmong only considers the formats it is given.
+	if f, got, err := DetectAmong(LineFormat.Encode(spacedArgs), LineFormat); err != nil || f != LineFormat || !slices.Equal(got, spacedArgs) {
+		t.Errorf("DetectAmong(line file, LineFormat) = %v, %q, %v; want %s", f, got, err, LineFormat.Name())
+	}
+	if f, got, err := DetectAmong(LineFormat.Encode(spacedArgs)); err == nil || !strings.Contains(err.Error(), GoVersionEnv) {
+		t.Errorf("DetectAmong(no formats) = %v, %q, %v; want an error naming %s", f, got, err, GoVersionEnv)
+	}
+
+	// Both succeed with different arguments and neither writes the CRLF file
+	// back, or neither succeeds: an error that names the variable.
+	crlf := []byte("toolexec\r\n" + lineEncodeArg(plain) + "\r\na b\r\n")
 	for name, data := range map[string][]byte{
-		"differ":  LineFormat.Encode([]string{"toolexec", plain, "a b"}),
-		"neither": []byte("toolexec\nno-such-tool\n"),
-		"empty":   nil,
+		"no round trip": crlf,
+		"neither":       []byte("toolexec\nno-such-tool\n"),
+		"empty":         nil,
 	} {
 		if f, got, err := Detect(data); err == nil || !strings.Contains(err.Error(), GoVersionEnv) {
 			t.Errorf("Detect(%s) = %v, %q, %v; want an error naming %s", name, f, got, err, GoVersionEnv)
