@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -127,6 +128,34 @@ func TestMissingToolIsReportedOnStderr(t *testing.T) {
 	}
 	if res.Err == nil || res.ExitCode != 127 {
 		t.Errorf("interceptor saw %+v, want exit code 127 with the start error", res)
+	}
+}
+
+func TestRunExpandsToolArgsBeforeParsing(t *testing.T) {
+	// A flags-only file needs the version from the tool environment.
+	path := filepath.Join(t.TempDir(), "args")
+	want := []string{"-p", "example.com/p", "with space.go"}
+	if err := os.WriteFile(path, ptoolexec.GCCFormat.Encode(want), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(ptoolexec.GoVersionEnv, "go1.26")
+	var stderr bytes.Buffer
+	var got ptoolexec.Event
+	capture := func(_ context.Context, inv *ptoolexec.Invocation, _ ptoolexec.Handler) ptoolexec.Result {
+		got = inv.Event()
+		return ptoolexec.Result{}
+	}
+	opts := toolexec.Options{
+		Stderr: &stderr, Env: []string{ptoolexec.GoVersionEnv + "=go1.27"},
+		Interceptors: []ptoolexec.Interceptor{capture},
+	}
+	args := []string{"compile", "@" + path}
+	if code := toolexec.Run(context.Background(), args, opts); code != 0 || got.Path != "compile" || !slices.Equal(got.Args, want) {
+		t.Fatalf("exit %d, stderr %q, event %+v, want compile %q", code, stderr.String(), got, want)
+	}
+	opts.Env = []string{}
+	if code := toolexec.Run(context.Background(), args, opts); code != 2 || !strings.Contains(stderr.String(), ptoolexec.GoVersionEnv) {
+		t.Errorf("exit %d, stderr %q, want exit 2 naming %s", code, stderr.String(), ptoolexec.GoVersionEnv)
 	}
 }
 
