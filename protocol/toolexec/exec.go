@@ -2,12 +2,15 @@ package toolexec
 
 import (
 	"context"
+	"debug/buildinfo"
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,8 +25,12 @@ const waitDelay = 5 * time.Second
 // and Result.Err wraps ctx's error.
 //
 // After every BeforeStart hook has run and before Start, Exec decides as
-// cmd/go does whether the final command needs a response file
-// (NeedsResponseFile on cmd.Path and cmd.Args). If it does, cmd.Args becomes
+// cmd/go does whether the final command needs a response file. It reads the
+// Go version the real tool was built with (debug/buildinfo, cached by the
+// tool's absolute path, size and mtime), picks that version's Format with
+// ForGoVersion, and applies NeedsResponseFile to cmd.Path and cmd.Args. If
+// the version cannot be read, Exec writes no response file and starts the
+// tool with the full argv. If a file is needed, cmd.Args becomes
 // {cmd.Args[0], "@" + file} for a file written by WriteResponseFile, which
 // is removed once Exec is done with the tool: after Wait, and also when
 // Start fails. A failed write returns Result{ExitCode: 1, Err} without
@@ -41,8 +48,8 @@ func Exec(ctx context.Context, inv *Invocation) Result {
 			return Result{ExitCode: 1, Err: err}
 		}
 	}
-	if cmdNeedsResponseFile(cmd) {
-		args, cleanup, err := WriteResponseFile(cmd.Args)
+	if f := cmdResponseFileFormat(cmd); f != nil {
+		args, cleanup, err := WriteResponseFile(f, cmd.Args)
 		if err != nil {
 			return Result{ExitCode: 1, Err: err}
 		}
@@ -72,22 +79,73 @@ func Exec(ctx context.Context, inv *Invocation) Result {
 	return res
 }
 
-// cmdNeedsResponseFile reports whether cmd's final command needs a response
-// file. cmd/go always spells the suffix ".exe" (cfg.ToolExeSuffix), and so
-// do executor discovery and os/exec.LookPath, which lowercases PATHEXT. But
-// the executor's toolchain registry accepts a compile path such as
+// cmdResponseFileFormat returns the format of the response file cmd's final
+// command needs, or nil when it needs none or the tool's Go version cannot
+// be read.
+//
+// cmd/go always spells the suffix ".exe" (cfg.ToolExeSuffix), and so do
+// executor discovery and os/exec.LookPath, which lowercases PATHEXT. But the
+// executor's toolchain registry accepts a compile path such as
 // `C:\go\pkg\tool\windows_amd64\compile.EXE`, since Windows names are
 // case-insensitive: its isCompile and Event.Tool both drop the suffix
 // case-insensitively and read it as "compile". Respelling the suffix here
 // keeps this decision consistent with them, while NeedsResponseFile stays
 // as case-sensitive as cmd/go. All three compare the base name
 // case-sensitively, so COMPILE.EXE is not compile to any of them.
-func cmdNeedsResponseFile(cmd *exec.Cmd) bool {
+func cmdResponseFileFormat(cmd *exec.Cmd) Format {
 	path := cmd.Path
 	if ext := filepath.Ext(path); ext != ".exe" && strings.EqualFold(ext, ".exe") {
 		path = path[:len(path)-len(ext)] + ".exe"
 	}
-	return NeedsResponseFile(path, cmd.Args)
+	// Read the tool's binary only when some format could need a file, so
+	// short command lines and other tools cost nothing.
+	if !NeedsResponseFile(LineFormat, path, cmd.Args) && !NeedsResponseFile(GCCFormat, path, cmd.Args) {
+		return nil
+	}
+	f := toolFormat(cmd.Path)
+	if f == nil || !NeedsResponseFile(f, path, cmd.Args) {
+		return nil
+	}
+	return f
+}
+
+// toolFormatKey identifies one build of a tool binary.
+type toolFormatKey struct {
+	path  string
+	size  int64
+	mtime int64
+}
+
+// toolFormats caches toolFormat by toolFormatKey; a value is a Format, or
+// nil when the version could not be read or parsed.
+var toolFormats sync.Map
+
+// toolFormat returns the response file format of the tool binary at path,
+// from the Go version debug/buildinfo reads in it, or nil when that fails.
+// Results are cached by absolute path, size and mtime, so a rebuilt or
+// replaced tool is read again.
+func toolFormat(path string) Format {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil
+	}
+	fi, err := os.Stat(abs)
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil
+	}
+	key := toolFormatKey{abs, fi.Size(), fi.ModTime().UnixNano()}
+	if v, ok := toolFormats.Load(key); ok {
+		f, _ := v.(Format)
+		return f
+	}
+	var f Format
+	if bi, err := buildinfo.ReadFile(abs); err == nil {
+		f, _ = ForGoVersion(bi.GoVersion)
+	}
+	// A nil interface stored as such reads back as nil above.
+	v, _ := toolFormats.LoadOrStore(key, f)
+	f, _ = v.(Format)
+	return f
 }
 
 // waitResult maps how a started tool ended to a Result: its own exit code,

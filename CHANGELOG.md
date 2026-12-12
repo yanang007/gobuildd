@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A compile whose arguments arrive in an `@file` response file is now expanded and dispatched to the executor like an inline one. It no longer falls back to a local compile with `response_file`.
 - **Go API (unstable):** `protocol/toolexec.Exec` now writes a response file for the started tool when its command line needs one, as cmd/go decides, and removes it afterwards. Hooks, events, interceptors and traces still see the full argv; only the started process sees `@file`.
 - `gobuildd` now names an unknown command on stderr. When the name looks like a tool path, it adds a hint to use `-toolexec="gobuildd toolexec"`.
+- Response files now follow the format of the Go version that writes them. Go 1.27 changed cmd/go's response file format to GCC-style quoting and added `pack` to the tools that get response files. gobuildd reads and writes both formats. When `gobuildd trace exec` injects `-toolexec`, it sets `GOBUILDD_GO_VERSION` to `go env GOVERSION`. Without that variable, gobuildd detects the format from the file's content.
+- **Go API (unstable):** `protocol/toolexec.ExpandArgs`, `NeedsResponseFile` and `WriteResponseFile` now take a `Format` as their first argument. `LineFormat` is the format before Go 1.27 and `GCCFormat` is the format from Go 1.27 on. `ForGoVersion` and `EnvFormat` map a Go version to its format, and `Detect` guesses the format from a file's content. `GoVersionEnv` names `GOBUILDD_GO_VERSION`. `Exec` takes the format from the Go version in the started tool's build info.
 
 ## [0.11.0] - 2026-12-10
 

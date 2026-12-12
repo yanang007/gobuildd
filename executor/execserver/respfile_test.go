@@ -2,6 +2,7 @@ package execserver_test
 
 import (
 	"context"
+	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -40,7 +41,17 @@ func TestRunnerPassesALongCommandToCompileInAResponseFile(t *testing.T) {
 		strings.Repeat("long/prefix/", 4000) + "=>"
 	cmd := []string{"-o", "out/_pkg_.a", "-trimpath", trim, "src/0/p.go"}
 	rig.action.Command = cmd
-	if !toolexec.NeedsResponseFile(compile, append([]string{compile}, cmd...)) {
+	// Exec picks the format from the Go version in the tool's build info, so
+	// the test reads it from the fake compile the same way.
+	info, err := buildinfo.ReadFile(compile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	format, err := toolexec.ForGoVersion(info.GoVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !toolexec.NeedsResponseFile(format, compile, append([]string{compile}, cmd...)) {
 		t.Fatal("test command is not over the response file threshold")
 	}
 
@@ -70,11 +81,15 @@ func TestRunnerPassesALongCommandToCompileInAResponseFile(t *testing.T) {
 	if !ok {
 		t.Fatalf("no content recorded for %s", rec.Args[0])
 	}
-	if n := strings.Count(content, "\n"); n != len(cmd) {
-		t.Errorf("response file has %d lines; want one per argument, %d", n, len(cmd))
-	}
-	if want := `back\\slash\\\nsecond line`; !strings.Contains(content, want) {
-		t.Errorf("response file does not hold the encoded argument %q", want)
+	// The line format holds one escaped argument per line; the GCC format's
+	// layout is checked by the round trip below.
+	if format == toolexec.LineFormat {
+		if n := strings.Count(content, "\n"); n != len(cmd) {
+			t.Errorf("response file has %d lines; want one per argument, %d", n, len(cmd))
+		}
+		if want := `back\\slash\\\nsecond line`; !strings.Contains(content, want) {
+			t.Errorf("response file does not hold the encoded argument %q", want)
+		}
 	}
 
 	// Decode the file with the package's own expansion, both in compile and
@@ -86,7 +101,7 @@ func TestRunnerPassesALongCommandToCompileInAResponseFile(t *testing.T) {
 	if err := os.WriteFile(copyPath, []byte(content), 0o666); err != nil {
 		t.Fatal(err)
 	}
-	got, err := toolexec.ExpandArgs([]string{"@" + copyPath})
+	got, err := toolexec.ExpandArgs(format, []string{"@" + copyPath})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -33,8 +34,9 @@ type Record struct {
 	// Files maps each "@path" argument of Args to the raw content of path,
 	// read while the process runs, before the executor removes the file.
 	Files map[string]string `json:"files"`
-	// Expanded is Args expanded with toolexec.ExpandArgs, the decoder the
-	// gobuildd entry uses; empty when ExpandErr is set.
+	// Expanded is Args expanded with toolexec.ExpandArgs in the format of
+	// the Go that built fakecompile, as a real compile of that version reads
+	// it; empty when ExpandErr is set.
 	Expanded []string `json:"expanded"`
 	// ExpandErr is the error ExpandArgs returned, if any.
 	ExpandErr string `json:"expand_err,omitempty"`
@@ -87,7 +89,11 @@ func record() error {
 			r.Files[a] = string(b)
 		}
 	}
-	if exp, err := toolexec.ExpandArgs(r.Args); err != nil {
+	f, err := toolexec.ForGoVersion(runtime.Version())
+	if err != nil {
+		return err
+	}
+	if exp, err := toolexec.ExpandArgs(f, r.Args); err != nil {
 		r.ExpandErr = err.Error()
 	} else {
 		r.Expanded = exp
