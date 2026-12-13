@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-13
+
 ### Added
 
 - `gobuildd toolexec` uses the calling Go command's `GOVERSION` to read `@file` arguments. Go 1.26 and earlier use one escaped argument per line. Go 1.27 and later use GCC quoting and also pass response files to `pack`. A missing or invalid version stops the wrapper with exit code 2 only when it needs to expand a file.
@@ -225,6 +227,7 @@ Configuration changes break compatibility with v0.1.0.
 
 - Initial release: `gocached prog` GOCACHEPROG client and `gocached serve` HTTP cache server.
 
+[0.12.0]: https://github.com/yanang007/gobuildd/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/yanang007/gobuildd/compare/v0.10.2...v0.11.0
 [0.10.2]: https://github.com/yanang007/gobuildd/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/yanang007/gobuildd/compare/v0.10.0...v0.10.1
