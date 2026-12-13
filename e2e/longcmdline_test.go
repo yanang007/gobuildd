@@ -9,8 +9,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-
-	ptoolexec "github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
 // longFiles is the number of source files of the long package.
@@ -130,8 +128,7 @@ func TestTraceExecGoBuildsAPackageWhoseCompileCommandLineNeedsAResponseFile(t *t
 // the long package, whose compile command line goes in a response file,
 // with an -X value holding backslashes, spaces and double quotes, padded so
 // that the link command line goes in one too. The binary must print the
-// value unchanged. The test leaves GOBUILDD_GO_VERSION unset: trace exec
-// must set it so the wrapper reads the format used by the build.
+// value unchanged. The go command supplies GOVERSION to the wrapper.
 func TestTraceExecGoPassesBackslashesSpacesAndQuotesThroughResponseFiles(t *testing.T) {
 	pkg := longPackage(t)
 	mainGo := "package main\n\nimport \"fmt\"\n\nvar v string\n\nfunc main() {\n\tprintln(total())\n\tfmt.Print(v)\n}\n"
@@ -159,7 +156,7 @@ func TestTraceExecGoPassesBackslashesSpacesAndQuotesThroughResponseFiles(t *test
 		"GOBUILDD_TRACE_RUSAGE", "GOBUILDD_TRACE_FILE", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
 		"TRACEPARENT", "TRACESTATE", "GOBUILDD_TRACE_KEY", "GOBUILDD_TRACE_SESSION_DIR", "GOBUILDD_URL", "GOBUILDD_TOKEN",
 		"GOBUILDD_TRACE_SKIP", "GOBUILDD_DISPATCH_PACKAGES", "GOBUILDD_EXEC_URL", "GOBUILDD_EXEC_DEBUG_RECORD",
-		"XDG_CACHE_HOME", "LOCALAPPDATA", "GO_BUILDER_NAME", ptoolexec.GoVersionEnv),
+		"XDG_CACHE_HOME", "LOCALAPPDATA", "GO_BUILDER_NAME", "GOVERSION"),
 		"XDG_CACHE_HOME="+cache,
 		"LOCALAPPDATA="+cache,
 		"GOCACHE="+filepath.Join(t.TempDir(), "fresh"),
@@ -175,10 +172,8 @@ func TestTraceExecGoPassesBackslashesSpacesAndQuotesThroughResponseFiles(t *test
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("trace exec --go -- go build: %v\n%s", err, stderr.String())
 	}
-	for _, bad := range []string{"long command lines may fail", "GOVERSION"} {
-		if strings.Contains(stderr.String(), bad) {
-			t.Errorf("stderr mentions %q:\n%s", bad, stderr.String())
-		}
+	if strings.Contains(stderr.String(), "long command lines may fail") {
+		t.Errorf("compile alias unavailable:\n%s", stderr.String())
 	}
 
 	got, err := exec.Command(out).Output()

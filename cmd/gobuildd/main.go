@@ -29,6 +29,8 @@
 //
 // Environment for toolexec:
 //
+//	GOVERSION               supplied by go, required only to expand @file
+//	                        arguments in the calling toolchain's format
 //	GOBUILDD_TRACE          if set (non-empty), each tool run is spooled as a
 //	                        tool span "<tool> <package>" under TRACEPARENT,
 //	                        with the trace variables above; no TRACEPARENT

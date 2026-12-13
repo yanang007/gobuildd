@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -22,20 +21,6 @@ func writeRespFile(t *testing.T, dir, name, content string) string {
 		t.Fatal(err)
 	}
 	return p
-}
-
-// writeTool writes an empty regular file named like a tool under dir and
-// returns its path, for Sniff to find.
-func writeTool(t *testing.T, dir string) string {
-	t.Helper()
-	if err := os.MkdirAll(dir, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	name := "compile"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	return writeRespFile(t, dir, name, "")
 }
 
 func TestForGoVersion(t *testing.T) {
@@ -71,16 +56,10 @@ func TestForGoVersion(t *testing.T) {
 			t.Errorf("ForGoVersion(%q) = %s, want %s", tt.v, got.Name(), tt.want.Name())
 		}
 	}
-	for _, v := range []string{"", " ", "1.27", "go", "gox", "go1.x", "go1.27foo", "golang1.27", "unknown"} {
+	for _, v := range []string{"", " ", "1.27", "go", "gox", "go1.x", "go1.27foo", "golang1.27", "unknown", "devel nonsense", "go1.26 go1.27"} {
 		if f, err := ForGoVersion(v); err == nil {
 			t.Errorf("ForGoVersion(%q) = %s, want an error", v, f.Name())
 		}
-		if f := EnvFormat(v); f != nil {
-			t.Errorf("EnvFormat(%q) = %s, want nil", v, f.Name())
-		}
-	}
-	if f := EnvFormat("go1.27.5"); f != GCCFormat {
-		t.Errorf("EnvFormat(go1.27.5) = %v, want gcc", f)
 	}
 }
 
@@ -154,82 +133,6 @@ func TestGCCDecode(t *testing.T) {
 	}
 }
 
-func TestSniffAndDetect(t *testing.T) {
-	plain := writeTool(t, filepath.Join(t.TempDir(), "plain"))
-	// A space makes the two formats encode the tool path differently.
-	spaced := writeTool(t, filepath.Join(t.TempDir(), "a b"))
-	args := []string{spaced, "-o", "x.a"}
-
-	for _, f := range formats {
-		data := f.Encode(args)
-		got, ok := f.Sniff(data)
-		if !ok || !slices.Equal(got, args) {
-			t.Errorf("%s.Sniff(own file) = %q, %v; want %q", f.Name(), got, ok, args)
-		}
-		df, dargs, err := Detect(data)
-		if err != nil || df != f || !slices.Equal(dargs, args) {
-			t.Errorf("Detect(%s file) = %v, %q, %v; want %s", f.Name(), df, dargs, err, f.Name())
-		}
-		for _, bad := range [][]string{
-			{filepath.Dir(spaced)}, // a directory
-			{spaced + ".missing"},
-			{""},
-		} {
-			if _, ok := f.Sniff(f.Encode(bad)); ok {
-				t.Errorf("%s.Sniff(%q) succeeded", f.Name(), bad)
-			}
-		}
-	}
-	if _, ok := LineFormat.Sniff([]byte(lineEncodeArg(plain) + "\n" + `bad\tescape`)); ok {
-		t.Error("LineFormat.Sniff succeeded on a malformed escape")
-	}
-
-	// Both read the same arguments: either is fine.
-	same := []string{plain, "-p", "main"}
-	if _, got, err := Detect(LineFormat.Encode(same)); err != nil || !slices.Equal(got, same) {
-		t.Errorf("Detect(ambiguous, same args) = %q, %v; want %q", got, err, same)
-	}
-	// Both succeed with different arguments: the newest format that writes
-	// the file back unchanged wins.
-	spacedArgs := []string{plain, "a b"}
-	for _, tt := range []struct {
-		name string
-		data []byte
-		want Format
-	}{
-		// GCC reads "a" and "b" and cannot write the file back.
-		{"line file", LineFormat.Encode(spacedArgs), LineFormat},
-		// Line reads `"a b"` and writes it back too, but GCC is newer.
-		{"gcc file", GCCFormat.Encode(spacedArgs), GCCFormat},
-	} {
-		f, got, err := Detect(tt.data)
-		if err != nil || f != tt.want || !slices.Equal(got, spacedArgs) {
-			t.Errorf("Detect(%s) = %v, %q, %v; want %s, %q", tt.name, f, got, err, tt.want.Name(), spacedArgs)
-		}
-	}
-
-	// DetectAmong only considers the formats it is given.
-	if f, got, err := DetectAmong(LineFormat.Encode(spacedArgs), LineFormat); err != nil || f != LineFormat || !slices.Equal(got, spacedArgs) {
-		t.Errorf("DetectAmong(line file, LineFormat) = %v, %q, %v; want %s", f, got, err, LineFormat.Name())
-	}
-	if f, got, err := DetectAmong(LineFormat.Encode(spacedArgs)); err == nil || !strings.Contains(err.Error(), GoVersionEnv) {
-		t.Errorf("DetectAmong(no formats) = %v, %q, %v; want an error naming %s", f, got, err, GoVersionEnv)
-	}
-
-	// Both succeed with different arguments and neither writes the CRLF file
-	// back, or neither succeeds: an error that names the variable.
-	crlf := []byte(lineEncodeArg(plain) + "\r\na b\r\n")
-	for name, data := range map[string][]byte{
-		"no round trip": crlf,
-		"neither":       []byte("no-such-tool\n"),
-		"empty":         nil,
-	} {
-		if f, got, err := Detect(data); err == nil || !strings.Contains(err.Error(), GoVersionEnv) {
-			t.Errorf("Detect(%s) = %v, %q, %v; want an error naming %s", name, f, got, err, GoVersionEnv)
-		}
-	}
-}
-
 func TestExpandArgsLine(t *testing.T) {
 	dir := t.TempDir()
 	inner := writeRespFile(t, dir, "inner", `x\\y`+"\nz\n")
@@ -268,19 +171,14 @@ func TestExpandArgsGCC(t *testing.T) {
 	}
 }
 
-// With no format, the outer file is detected and nested files are decoded
-// in its format, though they could not be detected on their own.
-func TestExpandArgsDetectNested(t *testing.T) {
-	dir := t.TempDir()
-	tool := writeTool(t, filepath.Join(dir, "a b"))
-	inner := writeRespFile(t, dir, "inner", `'x y' ""`)
-	outer := writeRespFile(t, dir, "outer", string(GCCFormat.Encode([]string{tool, "@" + inner})))
-	got, err := ExpandArgs(nil, []string{"@" + outer})
-	if want := []string{tool, "x y", ""}; err != nil || !slices.Equal(got, want) {
-		t.Errorf("ExpandArgs(nil, outer) = %q, %v; want %q", got, err, want)
+func TestExpandArgsRequiresFormat(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := ExpandArgs(nil, []string{"@" + inner}); err == nil || !strings.Contains(err.Error(), GoVersionEnv) {
-		t.Errorf("ExpandArgs(nil, undetectable) error = %v, want one naming %s", err, GoVersionEnv)
+	path := writeRespFile(t, t.TempDir(), "args", string(LineFormat.Encode([]string{exe, "-V=full"})))
+	if _, err := ExpandArgs(nil, []string{"@" + path}); err == nil || !strings.Contains(err.Error(), "format") {
+		t.Errorf("ExpandArgs without a format: %v, want a format error", err)
 	}
 }
 

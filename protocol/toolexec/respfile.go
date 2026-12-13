@@ -10,10 +10,8 @@ package toolexec
 //   - LineFormat, for Go 1.26 and earlier, from go1.25.12,
 //   - GCCFormat, for Go 1.27 and later, from go1.27.5.
 //
-// ForGoVersion picks the format of a Go version and Detect guesses it from a
-// file's content. The gobuildd toolexec command calls ExpandArgs before
-// building the invocation. Only Exec writes a response file, so every
-// interceptor sees the full argv.
+// The wrapper expands files using the calling Go version before building
+// the invocation. Exec chooses the output format from the tool binary.
 
 import (
 	"bytes"
@@ -34,11 +32,6 @@ import (
 // ExecArgLengthLimit (unchanged between them).
 const ExecArgLengthLimit = 30 << 10
 
-// GoVersionEnv names the variable holding the Go version (`go env
-// GOVERSION`) of the go command that wrote the response files gobuildd gets.
-// trace exec sets it whenever it injects -toolexec; cmd/go passes it on.
-const GoVersionEnv = "GOBUILDD_GO_VERSION"
-
 // Format is one version of cmd/go's response file format.
 type Format interface {
 	// Name names the format in messages: "line" or "gcc".
@@ -51,10 +44,6 @@ type Format interface {
 	// UsesResponseFile reports whether cmd/go passes response files to the
 	// tool with base name tool, ".exe" already removed.
 	UsesResponseFile(tool string) bool
-	// Sniff reports whether data looks like a file cmd/go wrote in this
-	// format: it decodes without error and the first argument names an
-	// existing regular file. It returns the decoded arguments.
-	Sniff(data []byte) ([]string, bool)
 }
 
 var (
@@ -78,162 +67,6 @@ var lineFormatTools = []string{"compile", "link", "cgo", "asm", "cover"}
 // (the switch on prog).
 var gccFormatTools = []string{"compile", "link", "cgo", "asm", "cover", "pack"}
 
-// ForGoVersion returns the format of the Go version v, as printed by
-// `go env GOVERSION` or runtime/debug.BuildInfo.GoVersion: GCCFormat for Go
-// 1.27 and later, LineFormat below that. Prereleases and suffixes count as
-// their release: go1.27rc1 and "go1.27.5 X:jsonv2" are GCC format. A devel
-// version is read by the release it names ("devel go1.28-abc ..."); one
-// that names none is a development tip, newer than every release, so
-// GCCFormat. Any other string is an error.
-func ForGoVersion(v string) (Format, error) {
-	fields := strings.Fields(v)
-	if len(fields) == 0 {
-		return nil, fmt.Errorf("toolexec: empty Go version")
-	}
-	f := fields[0]
-	if f == "devel" {
-		if len(fields) < 2 || !strings.HasPrefix(fields[1], "go") {
-			return GCCFormat, nil
-		}
-		f = fields[1]
-	}
-	major, minor, ok := parseGoVersion(f)
-	if !ok {
-		return nil, fmt.Errorf("toolexec: unparsable Go version %q", v)
-	}
-	if major > 1 || minor >= 27 {
-		return GCCFormat, nil
-	}
-	return LineFormat, nil
-}
-
-// parseGoVersion parses "go<major>[.<minor>]" followed by nothing or by a
-// patch, prerelease or devel suffix (".5", "rc1", "beta1", "-abc").
-func parseGoVersion(s string) (major, minor int, ok bool) {
-	rest, ok := strings.CutPrefix(s, "go")
-	if !ok {
-		return 0, 0, false
-	}
-	if major, rest, ok = leadingInt(rest); !ok {
-		return 0, 0, false
-	}
-	if r, dot := strings.CutPrefix(rest, "."); dot {
-		if minor, rest, ok = leadingInt(r); !ok {
-			return 0, 0, false
-		}
-	}
-	for _, p := range []string{"", ".", "rc", "beta", "-"} {
-		if p == "" && rest == "" || p != "" && strings.HasPrefix(rest, p) {
-			return major, minor, true
-		}
-	}
-	return 0, 0, false
-}
-
-// leadingInt parses the decimal digits at the start of s.
-func leadingInt(s string) (n int, rest string, ok bool) {
-	i := 0
-	for i < len(s) && s[i] >= '0' && s[i] <= '9' && i < 9 {
-		n = n*10 + int(s[i]-'0')
-		i++
-	}
-	return n, s[i:], i > 0
-}
-
-// EnvFormat returns the format of the Go version v, the value of
-// GoVersionEnv, or nil when v is empty or cannot be parsed, so the caller
-// detects the format instead.
-func EnvFormat(v string) Format {
-	if v == "" {
-		return nil
-	}
-	f, err := ForGoVersion(v)
-	if err != nil {
-		return nil
-	}
-	return f
-}
-
-// AllFormats lists every response file format, oldest first, the order
-// DetectAmong expects. Detect is DetectAmong(data, AllFormats...).
-var AllFormats = []Format{LineFormat, GCCFormat}
-
-// Detect guesses the format of a response file from its content among
-// AllFormats; see DetectAmong.
-func Detect(data []byte) (Format, []string, error) {
-	return DetectAmong(data, AllFormats...)
-}
-
-// DetectAmong guesses the format of a response file from its content among
-// formats, given oldest first, and returns it with the decoded arguments.
-//
-// Each format's Sniff is tried. When one succeeds it wins, and when all that
-// succeed agree on the arguments the newest of them does. When they
-// disagree, the newest one whose Encode gives back data byte for byte wins:
-// a file cmd/go wrote always round-trips in its own format, and an older
-// format, whose encoding changes fewer bytes, often round-trips a newer
-// format's file too, so newer goes first. With LineFormat and GCCFormat
-// this picks GCCFormat whenever it round-trips, and is wrong only for a Go
-// 1.26 file holding an argument that itself is a double-quoted string
-// needing GCC quoting, or a Go 1.27 file whose quoted arguments hold
-// invalid UTF-8.
-//
-// When no format sniffs, or the ones that do disagree and none round-trips,
-// DetectAmong returns an error naming GoVersionEnv.
-func DetectAmong(data []byte, formats ...Format) (Format, []string, error) {
-	type candidate struct {
-		f    Format
-		args []string
-	}
-	var sniffed []candidate
-	for _, f := range formats {
-		if args, ok := f.Sniff(data); ok {
-			sniffed = append(sniffed, candidate{f, args})
-		}
-	}
-	if len(sniffed) == 0 {
-		return nil, nil, fmt.Errorf("matches none of the formats %s; set %s to the version of the go command that wrote it",
-			formatNames(formats), GoVersionEnv)
-	}
-	newest := sniffed[len(sniffed)-1]
-	if !slices.ContainsFunc(sniffed, func(c candidate) bool { return !slices.Equal(c.args, newest.args) }) {
-		return newest.f, newest.args, nil
-	}
-	for i := len(sniffed) - 1; i >= 0; i-- {
-		if c := sniffed[i]; bytes.Equal(c.f.Encode(c.args), data) {
-			return c.f, c.args, nil
-		}
-	}
-	names := make([]Format, len(sniffed))
-	for i, c := range sniffed {
-		names[i] = c.f
-	}
-	return nil, nil, fmt.Errorf("reads differently in the formats %s and none writes it back unchanged; set %s to the version of the go command that wrote it",
-		formatNames(names), GoVersionEnv)
-}
-
-// formatNames joins the names of formats with ", " for messages.
-func formatNames(formats []Format) string {
-	names := make([]string, len(formats))
-	for i, f := range formats {
-		names[i] = f.Name()
-	}
-	return strings.Join(names, ", ")
-}
-
-// sniff implements Format.Sniff for f.
-func sniff(f Format, data []byte) ([]string, bool) {
-	args, err := f.Decode(data)
-	if err != nil || len(args) == 0 || args[0] == "" {
-		return nil, false
-	}
-	fi, err := os.Stat(args[0])
-	if err != nil || !fi.Mode().IsRegular() {
-		return nil, false
-	}
-	return args, true
-}
-
 // maxResponseFileDepth bounds the recursion of ExpandArgs. objabi has no
 // bound and overflows the stack on a file that names itself; we return an
 // error instead. No file cmd/go writes is ever nested.
@@ -243,14 +76,9 @@ const maxResponseFileDepth = 64
 // with the arguments stored in the file at path, recursively, as the Go
 // tools do. A relative path is resolved against the current directory.
 //
-// Each file is decoded with f; when f is nil, each "@path" of args is
-// decoded with the format Detect finds for it. A nested file is decoded with
-// the format of the file that names it.
-//
-// When args contains no "@" argument, ExpandArgs returns args itself.
-// Unlike objabi, which exits or panics, it returns an error when a file
-// cannot be read or decoded, its format cannot be detected, or nesting
-// exceeds a fixed depth.
+// All files, including nested files, use f. A response file requires a
+// non-nil format. Arguments without a file are returned unchanged.
+// Read errors, decoding errors and excessive nesting return an error.
 //
 // Ported from go1.25.12 and go1.27.5 src/cmd/internal/objabi/flag.go
 // expandArgs.
@@ -268,6 +96,9 @@ func expandArgs(f Format, in []string, depth int) ([]string, error) {
 			}
 			continue
 		}
+		if f == nil {
+			return nil, errors.New("toolexec: response file requires a format")
+		}
 		name := s[1:]
 		if depth >= maxResponseFileDepth {
 			return nil, fmt.Errorf("toolexec: response file %s: nested more than %d deep", name, maxResponseFileDepth)
@@ -280,17 +111,11 @@ func expandArgs(f Format, in []string, depth int) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("toolexec: read response file: %w", err)
 		}
-		ff := f
-		var args []string
-		if ff == nil {
-			ff, args, err = Detect(data)
-		} else {
-			args, err = ff.Decode(data)
-		}
+		args, err := f.Decode(data)
 		if err != nil {
 			return nil, fmt.Errorf("toolexec: response file %s: %w", name, err)
 		}
-		sub, err := expandArgs(ff, args, depth+1)
+		sub, err := expandArgs(f, args, depth+1)
 		if err != nil {
 			return nil, err
 		}
@@ -396,8 +221,6 @@ func (lineFormat) Encode(args []string) []byte { return encodeLines(args, lineEn
 
 func (lineFormat) UsesResponseFile(tool string) bool { return slices.Contains(lineFormatTools, tool) }
 
-func (f lineFormat) Sniff(data []byte) ([]string, bool) { return sniff(f, data) }
-
 // lineDecodeArg decodes one line format line. A backslash followed by
 // anything other than a backslash or "n" is an error; a lone trailing
 // backslash is dropped, as objabi does. Like objabi it ranges over runes, so
@@ -474,8 +297,6 @@ func (gccFormat) Decode(data []byte) ([]string, error) { return gccParseArgs(dat
 func (gccFormat) Encode(args []string) []byte { return encodeLines(args, gccEncodeArg) }
 
 func (gccFormat) UsesResponseFile(tool string) bool { return slices.Contains(gccFormatTools, tool) }
-
-func (f gccFormat) Sniff(data []byte) ([]string, bool) { return sniff(f, data) }
 
 // gccParseArgs parses response file content into arguments using
 // GCC-compatible rules. Arguments are separated by whitespace. Single quotes

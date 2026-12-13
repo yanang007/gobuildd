@@ -268,6 +268,8 @@ export GOFLAGS="'-toolexec=\"C:/Program Files/gobuildd/gobuildd.exe\" toolexec'"
 
 go 会在空格处把 `GOFLAGS` 拆成多个 flag，除非 flag 被引号括起，所以整个 `-toolexec=...` 在变量值里需要再加一层引号。
 
+`gobuildd toolexec` 收到 `@file` 参数时，会根据调用它的 Go 命令提供的 `GOVERSION` 解码响应文件。手动传入响应文件时，请将 `GOVERSION` 设为写入该文件的 Go 版本。版本缺失或无效时，包装器会在启动工具前以退出码 2 结束。直接传递参数时无需设置版本。
+
 **Windows 限制。** 设置 `-toolexec` 包装器后，只有当包装器程序名为 `compile`、`link`、`cgo`、`asm` 或 `cover` 时，go 才会用 `@` 响应文件传递过长的工具参数（[golang/go#70046](https://github.com/golang/go/issues/70046)）。因此自行在 `GOFLAGS` 中设置 `gobuildd toolexec` 时，编译命令行超过 Windows 32 KiB 上限的包会以 `The filename or extension is too long` 失败。这需要一个文件很多、路径又很长的包，例如位于超过 100 个字符的模块缓存路径下的大型生成 SDK 包（约 130 个文件）。请让 `GOMODCACHE` 和检出路径保持简短。`gobuildd trace exec --go` 不受此限制：由它自己添加 `-toolexec` 时（在所有操作系统上），它运行 gobuildd 可执行文件的一个名为 `compile`（Windows 上为 `compile.exe`）的别名，位于 `<用户缓存目录>/gobuildd/toolexec/<key>/` 下，`<key>` 随 gobuildd 可执行文件变化，因此 go 会使用响应文件。该别名直接运行 `toolexec`，第一个参数就是工具路径。`GOFLAGS` 中已有的 `-toolexec` 保持不变。无法创建该别名时，它打印一行提示并改为运行 gobuildd 本身。每次工具运行还会多花约 55 ms。见 `docs/research/toolexec-windows.md`。
 
 未设置 `GOBUILDD_TRACE`，且 `GOBUILDD_DISPATCH_PACKAGES` 未设置、为空、为 `none` 或只有逗号时，它只运行工具，不读取任何其他内容。

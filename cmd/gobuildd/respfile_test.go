@@ -57,7 +57,7 @@ func TestToolexecResponseFile(t *testing.T) {
 	} {
 		cmd := exec.Command(bin, args[1:]...)
 		cmd.Args[0] = args[0]
-		cmd.Env = append(os.Environ(), toolexec.GoVersionEnv+"=go1.26")
+		cmd.Env = append(os.Environ(), "GOVERSION=go1.26")
 		if out, err := cmd.CombinedOutput(); err != nil || string(out) != "gobuildd dev\n" {
 			t.Errorf("%v: %q, %v", cmd.Args, out, err)
 		}
