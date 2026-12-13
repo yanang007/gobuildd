@@ -12,7 +12,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/yanang007/gobuildd/internal/envx"
+	"github.com/yanang007/gobuildd/internal/conf"
 	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
@@ -57,27 +57,47 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	}
 	ev := toolexec.Event{Path: args[0], Args: args[1:]}
 	if len(opts.Interceptors) > 0 {
-		// Raw read on purpose: TOOLEXEC_IMPORTPATH is set by go for each
-		// tool, part of the toolexec protocol rather than gobuildd config,
-		// and protocol/toolexec reads it the same way.
-		ev = parse(args, envx.Get(env, "TOOLEXEC_IMPORTPATH"))
+		ev, err = parseEvent(args, env)
+		if err != nil {
+			fmt.Fprintln(opts.Stderr, "gobuildd toolexec:", err)
+			return 2
+		}
 	}
 	inv := toolexec.NewInvocation(ev, env, "", opts.Stdin, opts.Stdout, opts.Stderr)
 	res := toolexec.Chain(toolexec.Exec, opts.Interceptors...)(ctx, inv)
 	// On the pass-through path only a signal diagnostic needs the tool
 	// name and package. Leave successful invocations unparsed.
 	if res.Signal != nil && len(opts.Interceptors) == 0 {
-		ev = parse(args[:1], envx.Get(env, "TOOLEXEC_IMPORTPATH"))
+		ev, err = parseEvent(args[:1], env)
+		if err != nil {
+			// Preserve the tool's signal even if the package is unavailable.
+			ev = parse(args[:1], "")
+		}
 	}
 	return exitCode(ev.Classify(res), opts.Stderr)
+}
+
+func parseEvent(args, env []string) (Event, error) {
+	var cfg struct {
+		ImportPath string `env:"TOOLEXEC_IMPORTPATH"`
+	}
+	if err := conf.ParseEnviron(&cfg, env); err != nil {
+		return Event{}, err
+	}
+	return parse(args, cfg.ImportPath), nil
 }
 
 // Keep the common inline path free of Go version lookups and parsing.
 func expandArgs(args, env []string) ([]string, error) {
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "@") {
-			format := toolexec.EnvFormat(envx.Get(env, toolexec.GoVersionEnv))
-			return toolexec.ExpandArgs(format, args)
+			var cfg struct {
+				GoVersion toolexec.GoVersion `env:"GOVERSION,required,notEmpty"`
+			}
+			if err := conf.ParseEnviron(&cfg, env); err != nil {
+				return nil, fmt.Errorf("toolexec: %w", err)
+			}
+			return toolexec.ExpandArgs(cfg.GoVersion.Format(), args)
 		}
 	}
 	return args, nil

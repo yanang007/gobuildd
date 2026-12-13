@@ -131,38 +131,60 @@ func TestMissingToolIsReportedOnStderr(t *testing.T) {
 	}
 }
 
-func TestRunExpandsToolArgsBeforeParsing(t *testing.T) {
-	// A flags-only file needs the version from the tool environment.
+func TestRunResponseFileVersion(t *testing.T) {
+	// Both formats can spell this argument the same way on disk.
 	path := filepath.Join(t.TempDir(), "args")
-	want := []string{"-p", "example.com/p", "with space.go"}
-	if err := os.WriteFile(path, ptoolexec.GCCFormat.Encode(want), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("\"a b\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(ptoolexec.GoVersionEnv, "go1.26")
-	var stderr bytes.Buffer
-	var got ptoolexec.Event
-	capture := func(_ context.Context, inv *ptoolexec.Invocation, _ ptoolexec.Handler) ptoolexec.Result {
-		got = inv.Event()
-		return ptoolexec.Result{}
+	t.Setenv("GOVERSION", "go1.26")
+	for _, tc := range []struct {
+		name string
+		env  []string
+		want []string
+	}{
+		{"line", []string{"GOVERSION=go1.26"}, []string{`"a b"`}},
+		{"gcc", []string{"GOVERSION=go1.27rc1"}, []string{"a b"}},
+		{"absent", []string{}, nil},
+		{"empty", []string{"GOVERSION="}, nil},
+		{"invalid", []string{"GOVERSION=unknown"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			var got []string
+			capture := func(_ context.Context, inv *ptoolexec.Invocation, _ ptoolexec.Handler) ptoolexec.Result {
+				got = inv.Event().Args
+				return ptoolexec.Result{}
+			}
+			opts := toolexec.Options{
+				Stderr: &stderr, Env: tc.env,
+				Interceptors: []ptoolexec.Interceptor{capture},
+			}
+			args := []string{"compile", "@" + path}
+			code := toolexec.Run(context.Background(), args, opts)
+			if tc.want == nil {
+				if code != 2 || got != nil || !strings.Contains(stderr.String(), "GOVERSION") {
+					t.Errorf("exit %d, stderr %q, args %q, want GOVERSION error before invocation", code, stderr.String(), got)
+				}
+			} else if code != 0 || !slices.Equal(got, tc.want) {
+				t.Errorf("exit %d, stderr %q, args %q, want %q", code, stderr.String(), got, tc.want)
+			}
+		})
 	}
-	opts := toolexec.Options{
-		Stderr: &stderr, Env: []string{ptoolexec.GoVersionEnv + "=go1.27"},
-		Interceptors: []ptoolexec.Interceptor{capture},
-	}
-	args := []string{"compile", "@" + path}
-	if code := toolexec.Run(context.Background(), args, opts); code != 0 || got.Path != "compile" || !slices.Equal(got.Args, want) {
-		t.Fatalf("exit %d, stderr %q, event %+v, want compile %q", code, stderr.String(), got, want)
-	}
-	opts.Env = []string{}
-	if code := toolexec.Run(context.Background(), args, opts); code != 2 || !strings.Contains(stderr.String(), ptoolexec.GoVersionEnv) {
-		t.Errorf("exit %d, stderr %q, want exit 2 naming %s", code, stderr.String(), ptoolexec.GoVersionEnv)
+}
+
+func TestRunInlineIgnoresGoVersion(t *testing.T) {
+	t.Setenv("GOVERSION", "unknown")
+	want := toolRun{0, "from stdin", `args=["a.go"] env=seen`}
+	if got := runTool(t, testExe(t), []string{"a.go"}, 0); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
 
 func TestRunUnreadableResponseFile(t *testing.T) {
 	var stderr bytes.Buffer
 	args := []string{"@" + filepath.Join(t.TempDir(), "missing")}
-	code := toolexec.Run(context.Background(), args, toolexec.Options{Stderr: &stderr})
+	code := toolexec.Run(context.Background(), args, toolexec.Options{Stderr: &stderr, Env: []string{"GOVERSION=go1.26"}})
 	if code != 2 || !strings.Contains(stderr.String(), "gobuildd toolexec: read response file") {
 		t.Errorf("exit %d, stderr %q, want exit 2 and a read error", code, stderr.String())
 	}
