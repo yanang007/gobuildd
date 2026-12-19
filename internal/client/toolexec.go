@@ -7,10 +7,12 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/yanang007/gobuildd/envx"
 	toolusage "github.com/yanang007/gobuildd/executor/rusage"
+	"github.com/yanang007/gobuildd/executor/serial"
 	toolspan "github.com/yanang007/gobuildd/executor/tracing"
+	"github.com/yanang007/gobuildd/internal/conf"
 	"github.com/yanang007/gobuildd/internal/dispatch"
-	"github.com/yanang007/gobuildd/internal/envx"
 	"github.com/yanang007/gobuildd/internal/toolexec"
 	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/tracing"
@@ -38,33 +40,26 @@ func RunToolexec(args []string) int {
 }
 
 // Toolexec runs one tool through the chain of ADR 0011 in its fixed order:
-// tracing, dispatch, rusage, Exec. It is the chain's composition root: it
-// parses the trace and dispatch configuration and TRACEPARENT once, builds
-// each interceptor once (the dispatcher included), creates the
-// TracerProvider and shuts it down after the tool has run. Each interceptor
-// is in the chain only when it is on: tracing with GOBUILDD_TRACE, dispatch
-// when GOBUILDD_DISPATCH_PACKAGES selects packages (ADR 0010), rusage with
-// GOBUILDD_TRACE and GOBUILDD_TRACE_RUSAGE. With tracing and dispatch off it
-// expands response files and runs the tool without parsing an Event
-// (ADR 0006). An invalid trace or dispatch setting fails the tool
-// with exit 2 and an error naming the variable, without running it; a
-// malformed TRACEPARENT only warns.
+// tracing, dispatch, serial, rusage, Exec. It parses configuration once,
+// builds only enabled interceptors and shuts down the TracerProvider after
+// the tool runs. With all interceptors off it expands response files and
+// runs the tool without parsing an Event (ADR 0006). Invalid tracing or
+// dispatch settings exit 2 before execution. A malformed TRACEPARENT or
+// invalid serial setting only warns.
 func Toolexec(args []string, o ToolexecOptions) int {
 	env := o.Env
 	if env == nil {
 		env = os.Environ()
 	}
-	// Raw read on purpose: GOBUILDD_TRACE and GOBUILDD_DISPATCH_PACKAGES are
-	// the zero-cost check of ADR 0006. With both off, toolexec parses no
-	// config and only runs the tool, so a globally set -toolexec costs one
-	// process start per tool.
+	// Raw reads for the zero-cost check of ADR 0006.
 	traceOn := envx.Get(env, traceEnv) != ""
 	dispOn := dispatchOn(env)
+	serialOn := packageRulesOn(env, serial.PackagesEnv)
 	var ics []ptoolexec.Interceptor
-	if traceOn || dispOn {
+	if traceOn || dispOn || serialOn {
 		// Every interceptor's config is parsed here, before any interceptor
 		// is built (ADR 0011), so none gets a partly valid config.
-		cfg, err := tracing.ConfigFromEnviron(env, nil)
+		cfg, err := toolTraceConfig(env, traceOn || dispOn)
 		if err != nil {
 			return configError(o.Stderr, err)
 		}
@@ -78,6 +73,13 @@ func Toolexec(args []string, o ToolexecOptions) int {
 		// Warnings go to the trace session's warnings.log, if there is a
 		// session, never to the tool's stderr.
 		cfg.Warn = warnLog(cfg, parent)
+		var scfg serial.Config
+		if serialOn {
+			if err := envx.ParseEnviron(&scfg, env); err != nil {
+				warnf(cfg.Warn, "serial disabled: %v", err)
+				serialOn = false
+			}
+		}
 		if traceOn {
 			var tp trace.TracerProvider
 			if parentErr == nil {
@@ -96,6 +98,10 @@ func Toolexec(args []string, o ToolexecOptions) int {
 			// go is the parent of prog and of every toolexec it runs.
 			ics = append(ics, newDispatcher(dcfg, cfg.Warn, dispatch.SpoolPath(os.Getppid())).Interceptor())
 		}
+		if serialOn {
+			scfg.Warn = func(err error) { warnf(cfg.Warn, "serial: %v", err) }
+			ics = append(ics, serial.Interceptor(scfg))
+		}
 		if traceOn && cfg.Rusage {
 			ics = append(ics, toolusage.Interceptor())
 		}
@@ -103,6 +109,19 @@ func Toolexec(args []string, o ToolexecOptions) int {
 	return toolexec.Run(context.Background(), args, toolexec.Options{
 		Stdin: o.Stdin, Stdout: o.Stdout, Stderr: o.Stderr, Env: env, Interceptors: ics,
 	})
+}
+
+// With only serialization enabled, read just the session location. An
+// unused exporter setting must not prevent compilation or silence warnings.
+func toolTraceConfig(env []string, full bool) (tracing.Config, error) {
+	if full {
+		return tracing.ConfigFromEnviron(env, nil)
+	}
+	var session conf.SessionEnv
+	if err := envx.ParseEnviron(&session, env); err != nil {
+		return tracing.Config{}, err
+	}
+	return tracing.Config{SessionDir: session.SessionDir, BaseDir: session.BaseDir, Key: session.Key}, nil
 }
 
 // exitConfig is the exit code of a tool not run because of an invalid

@@ -4,7 +4,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/yanang007/gobuildd/internal/envx"
+	"github.com/yanang007/gobuildd/envx"
 )
 
 func TestLookupReturnsTheLastValue(t *testing.T) {

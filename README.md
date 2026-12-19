@@ -272,7 +272,22 @@ When `gobuildd toolexec` receives an `@file` argument, it uses `GOVERSION` from 
 
 **Windows limitation.** With a `-toolexec` wrapper, go passes long tool arguments in `@` response files only when the wrapper program is named `compile`, `link`, `cgo`, `asm` or `cover` ([golang/go#70046](https://github.com/golang/go/issues/70046)). With `gobuildd toolexec` set in `GOFLAGS` yourself, a package whose compile command line exceeds Windows' 32 KiB limit then fails with `The filename or extension is too long`. That needs a package with many files under a long path, such as a large generated SDK package (about 130 files) in a module cache path of over 100 characters. Keep `GOMODCACHE` and the checkout path short. `gobuildd trace exec --go` avoids this: when it adds `-toolexec` itself, on every OS, it runs an alias of the gobuildd binary named `compile` (`compile.exe` on Windows) in `<user cache dir>/gobuildd/toolexec/<key>/`, where `<key>` changes with the gobuildd binary, so go uses response files. The alias runs `toolexec` directly, with the tool path as its first argument. A `-toolexec` already in `GOFLAGS` is left as it is. When the alias cannot be created, it prints a one-line note and runs gobuildd itself. Each tool run also costs about 55 ms more. See `docs/research/toolexec-windows.md`.
 
-Without `GOBUILDD_TRACE`, and with `GOBUILDD_DISPATCH_PACKAGES` unset, empty, `none` or only commas, it only runs the tool and reads nothing else.
+With tracing, remote dispatch and serial compilation off, the wrapper expands response files and runs the tool without parsing its invocation.
+
+### Limit concurrent local compiles
+
+To reduce peak memory use, group large packages that should take turns compiling within one Go command. With the wrapper enabled, set the following variables before running your build.
+
+```sh
+export GOBUILDD_SERIAL_PACKAGES='!^example[.]com/a/small$,^example[.]com/(a|b)/,^example[.]com/(c|d)/'
+export GOBUILDD_SERIAL_TIMEOUT=10m
+```
+
+Each positive comma-separated RE2 rule defines a group. The first matching rule wins. Here `a/foo` and `b/bar` under `example.com` share a lock. Packages under `c` and `d` share a separate lock and may run alongside them. The leading `!` excludes `example.com/a/small`. Matching uses the same import paths as remote dispatch, including removal of the ` [p.test]` suffix. Unset, empty, `none` or only spaces and commas disables grouping.
+
+Only local `compile` runs participate, including fallbacks from remote dispatch. Each Go command has its own locks under its temporary work directory. Waiting wrappers occupy Go parallelism slots. With tracing on, the tool span records the total wait in `gobuildd.serial.wait_ms`.
+
+`GOBUILDD_SERIAL_TIMEOUT` is a positive duration (default `10m`). Each lock handoff restarts the waiters' timers. There is no FIFO ordering or total wait limit. After a full interval without progress a waiter compiles unlocked, so several packages may start together. Invalid serial settings, an unrecognized work directory or lock errors also allow compilation to proceed. Warnings go to the trace session's `warnings.log` when available.
 
 ## Remote compile dispatch
 
@@ -437,7 +452,7 @@ Spans of `begin` and `exec` are `internal` unless `-k` says otherwise; tool and 
 
 Finished spans are written as OTLP JSON files into a trace session directory and stay there until exported, so spans of a killed job can be exported later. An export sends the spans in batches of `GOBUILDD_TRACE_EXPORT_BATCH` spans (default 512), `GOBUILDD_TRACE_EXPORT_CONCURRENCY` batches at once (default 4), built from whole files where possible. A file is removed once all its spans are sent, so after a failed batch only its files are kept and the next export sends them again. A file larger than a batch is split; if only part of it is sent, the whole file is kept and the sent spans are sent again on retry (backends dedupe by span ID). After each session export, gobuildd prints `gobuildd trace: exported N spans of trace <trace_id>` on stderr, one line per trace in the session (a shared `GOBUILDD_TRACE_SESSION_DIR` can hold several); with `GOBUILDD_TRACE_URL_TEMPLATE` (e.g. `https://jaeger.intra/trace/{trace_id}`) the line ends with that URL instead of the bare trace ID.
 
-Span attributes are typed in OTLP JSON. `process.exit.code`, `gobuildd.exit_code`, `gobuildd.size` (in bytes) and `gobuildd.batch_size` are ints (`intValue`, a decimal string as OTLP JSON writes 64-bit integers); every other attribute, including those from `-a` and `GOBUILDD_TRACE_ATTRS`, is a string (`stringValue`). With `GOBUILDD_TRACE_RUSAGE`, `gobuildd.cpu.user` and `gobuildd.cpu.system` are doubles (`doubleValue`) and `gobuildd.memory.peak` is an int.
+Span attributes are typed in OTLP JSON. `process.exit.code`, `gobuildd.exit_code`, `gobuildd.size` (in bytes), `gobuildd.serial.wait_ms` and `gobuildd.batch_size` are ints (`intValue`, a decimal string as OTLP JSON writes 64-bit integers). Other attributes, including those from `-a` and `GOBUILDD_TRACE_ATTRS`, are strings (`stringValue`). With `GOBUILDD_TRACE_RUSAGE`, `gobuildd.cpu.user` and `gobuildd.cpu.system` are doubles (`doubleValue`) and `gobuildd.memory.peak` is an int.
 
 | Variable | Meaning |
 | -------- | ------- |

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gobuildd/internal/conf"
+	"github.com/yanang007/gobuildd/envx"
 )
 
 // parseExec parses env into a Config as ConfigFromEnv does, without the
@@ -17,7 +17,7 @@ func parseExec(t *testing.T, env map[string]string) (Config, error) {
 	for k, v := range env {
 		values[k] = v
 	}
-	return c, conf.ParseMap(&c, values)
+	return c, envx.ParseMap(&c, values)
 }
 
 func TestResolveExecDefaultsCapacityToTheCPUs(t *testing.T) {

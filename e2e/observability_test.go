@@ -23,7 +23,8 @@ func tracedDispatch(t *testing.T, execURL string, args []string, extra ...string
 	file := filepath.Join(t.TempDir(), "trace.jsonl")
 	traceEnv := []string{"GOBUILDD_TRACE_BASE_DIR=" + t.TempDir(), "GOBUILDD_TRACE_FILE=" + file}
 	tp, _ := gobuilddTrace(t, traceEnv, "begin", "-n", "build")
-	env := append(dispatchEnv(execURL, `^example\.com/fixture`), "GOBUILDD_TRACE=1", "TRACEPARENT="+tp, "TRACESTATE=")
+	env := append(dispatchEnv(execURL, `^example\.com/fixture`), "GOBUILDD_TRACE=1", "TRACEPARENT="+tp, "TRACESTATE=",
+		`GOBUILDD_SERIAL_PACKAGES=^example\.com/fixture/greet$`)
 	env = append(append(env, traceEnv...), extra...)
 	if code, stderr := goWith(t, fixtureDir(), t.TempDir(), args, env...); code != 0 {
 		t.Fatalf("go %v: exit %d\n%s", args, code, stderr)
@@ -33,6 +34,12 @@ func tracedDispatch(t *testing.T, execURL string, args []string, extra ...string
 	for _, s := range readExported(t, file) {
 		if s.Attrs["gobuildd.tool"] == "compile" {
 			got[s.Attrs["gobuildd.package"]] = s.Attrs["gobuildd.dispatch"]
+			if s.Attrs["gobuildd.package"] == "example.com/fixture/greet" {
+				_, waited := s.Attrs["gobuildd.serial.wait_ms"]
+				if waited != strings.HasPrefix(s.Attrs["gobuildd.dispatch"], "fallback:") {
+					t.Errorf("only local fallbacks should enter the serial group: %v", s.Attrs)
+				}
+			}
 		}
 	}
 	return got

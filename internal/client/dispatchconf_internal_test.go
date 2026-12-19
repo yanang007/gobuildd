@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gobuildd/internal/conf"
+	"github.com/yanang007/gobuildd/envx"
 	"github.com/yanang007/gobuildd/internal/dispatch"
 )
 
@@ -67,7 +67,7 @@ func TestLoadDispatchDisabled(t *testing.T) {
 // exactly when GOBUILDD_DISPATCH_PACKAGES decodes to no rules.
 func TestDispatchOnAgreesWithTheRuleParser(t *testing.T) {
 	for _, v := range []string{"", " ", "none", " none ", " , ", ",,", "\t,\n", "^a$", "none,", " , ^a", "!^a$"} {
-		var rs conf.Rules[struct{}]
+		var rs envx.Rules[struct{}]
 		if err := rs.UnmarshalText([]byte(v)); err != nil {
 			t.Fatalf("%q: %v", v, err)
 		}

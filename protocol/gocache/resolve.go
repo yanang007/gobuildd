@@ -52,7 +52,7 @@ func Resolve(o ResolveOptions) (string, error) {
 	}
 	if o.Getenv == nil {
 		// Raw read on purpose: protocol/ imports only the standard library
-		// (ADR 0008), so it cannot use internal/conf. gobuildd itself always
+		// (ADR 0008), so it cannot use envx. gobuildd itself always
 		// passes Getenv (conf.CacheDirEnv.Resolve returns its parsed
 		// GOCACHE); os.Getenv is only the default for other users of this
 		// public package.

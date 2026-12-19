@@ -1,4 +1,4 @@
-package conf_test
+package envx_test
 
 import (
 	"maps"
@@ -6,23 +6,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gobuildd/internal/conf"
+	"github.com/yanang007/gobuildd/envx"
 )
 
 // values is a config made of every generic value type.
 type values struct {
-	Duration conf.Duration `env:"T_DURATION"`
-	Count    conf.Count    `env:"T_COUNT"`
-	Flag     conf.Flag     `env:"T_FLAG"`
-	Toggle   conf.Toggle   `env:"T_TOGGLE"`
-	Set      conf.NameSet  `env:"T_SET"`
-	NodeTag  conf.NodeTag  `env:"T_NODE_TAG"`
+	Duration envx.Duration `env:"T_DURATION"`
+	Count    envx.Count    `env:"T_COUNT"`
+	Flag     envx.Flag     `env:"T_FLAG"`
+	Toggle   envx.Toggle   `env:"T_TOGGLE"`
+	Set      envx.NameSet  `env:"T_SET"`
 }
 
 func parse(t *testing.T, env map[string]string) (values, error) {
 	t.Helper()
 	var v values
-	err := conf.ParseMap(&v, env)
+	err := envx.ParseMap(&v, env)
 	return v, err
 }
 
@@ -48,12 +47,11 @@ func TestValueTypesParse(t *testing.T) {
 			return maps.Equal(map[string]bool(v.Set), map[string]bool{"a": true, "b": true}) && v.Set.Has("a") && !v.Set.Has("c")
 		}},
 		{map[string]string{"T_SET": ""}, func(v values) bool { return len(v.Set) == 0 }},
-		{map[string]string{"T_NODE_TAG": "runner-3"}, func(v values) bool { return v.NodeTag == "runner-3" }},
 		// Unset or empty keeps the zero value.
 		{nil, func(v values) bool {
-			return v.Duration == 0 && v.Count == 0 && !bool(v.Flag) && !bool(v.Toggle) && v.NodeTag == ""
+			return v.Duration == 0 && v.Count == 0 && !bool(v.Flag) && !bool(v.Toggle)
 		}},
-		{map[string]string{"T_DURATION": "", "T_COUNT": "", "T_NODE_TAG": ""}, func(v values) bool { return v.Duration == 0 && v.Count == 0 && v.NodeTag == "" }},
+		{map[string]string{"T_DURATION": "", "T_COUNT": ""}, func(v values) bool { return v.Duration == 0 && v.Count == 0 }},
 	} {
 		v, err := parse(t, tc.env)
 		if err != nil {
@@ -76,7 +74,6 @@ func TestValueTypesErrorsNameTheVariableAndValue(t *testing.T) {
 		{"T_COUNT", "x", `T_COUNT "x": want a whole number`},
 		{"T_COUNT", "0", `T_COUNT "0": must be positive`},
 		{"T_COUNT", "-1", `T_COUNT "-1": must be positive`},
-		{"T_NODE_TAG", "bad tag", `T_NODE_TAG "bad tag": `},
 	} {
 		_, err := parse(t, map[string]string{tc.key: tc.value})
 		if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
@@ -88,7 +85,7 @@ func TestValueTypesErrorsNameTheVariableAndValue(t *testing.T) {
 func TestParseErrorEchoesTheProcessEnvironment(t *testing.T) {
 	t.Setenv("T_COUNT", "0")
 	var v values
-	err := conf.Parse(&v)
+	err := envx.Parse(&v)
 	if err == nil || err.Error() != `T_COUNT "0": must be positive` {
 		t.Errorf("err = %v, want T_COUNT \"0\": must be positive", err)
 	}

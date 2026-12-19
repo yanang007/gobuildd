@@ -5,34 +5,32 @@ import (
 	"io"
 	"strings"
 
+	"github.com/yanang007/gobuildd/envx"
 	"github.com/yanang007/gobuildd/internal/conf"
+	"github.com/yanang007/gobuildd/internal/wire"
 )
 
 // NodeTagAttr is the span attribute that carries GOBUILDD_NODE_TAG.
 const NodeTagAttr = "gobuildd.node_tag"
 
 // EnvConfig is the tracing environment shared by every process that writes
-// spans: the trace commands, toolexec and prog. The package reads no
-// environment: the commands' assembly code parses it into EnvConfig with
-// the conf parser (ConfigFromEnviron does that and Config), and each field
-// validates while it is parsed, so one invalid value rejects the whole
-// config.
+// spans, including the trace commands, toolexec and prog. Commands pass
+// their environment to ConfigFromEnviron, which uses envx to parse each
+// field. One invalid value rejects the whole config.
 type EnvConfig struct {
-	SessionDir string       `env:"GOBUILDD_TRACE_SESSION_DIR"`
-	BaseDir    string       `env:"GOBUILDD_TRACE_BASE_DIR"`
-	Key        string       `env:"GOBUILDD_TRACE_KEY"`
-	Service    string       `env:"OTEL_SERVICE_NAME"`
-	Attrs      attrs        `env:"GOBUILDD_TRACE_ATTRS"`
-	NodeTag    conf.NodeTag `env:"GOBUILDD_NODE_TAG"`
-	File       string       `env:"GOBUILDD_TRACE_FILE"`
+	conf.SessionEnv
+	Service string       `env:"OTEL_SERVICE_NAME"`
+	Attrs   attrs        `env:"GOBUILDD_TRACE_ATTRS"`
+	NodeTag wire.NodeTag `env:"GOBUILDD_NODE_TAG"`
+	File    string       `env:"GOBUILDD_TRACE_FILE"`
 	// Skip lists the skip keys of spans not to record, see Config.Skip.
-	Skip conf.NameSet `env:"GOBUILDD_TRACE_SKIP"`
+	Skip envx.NameSet `env:"GOBUILDD_TRACE_SKIP"`
 	// Batch and Concurrency bound export requests; unset or empty keeps
 	// DefaultExportBatch and DefaultExportConcurrency.
-	Batch       conf.Count  `env:"GOBUILDD_TRACE_EXPORT_BATCH"`
-	Concurrency conf.Count  `env:"GOBUILDD_TRACE_EXPORT_CONCURRENCY"`
+	Batch       envx.Count  `env:"GOBUILDD_TRACE_EXPORT_BATCH"`
+	Concurrency envx.Count  `env:"GOBUILDD_TRACE_EXPORT_CONCURRENCY"`
 	URLTemplate string      `env:"GOBUILDD_TRACE_URL_TEMPLATE"`
-	Rusage      conf.Toggle `env:"GOBUILDD_TRACE_RUSAGE"`
+	Rusage      envx.Toggle `env:"GOBUILDD_TRACE_RUSAGE"`
 	OTLPEnv
 }
 
@@ -105,13 +103,13 @@ func (e EnvConfig) Config(warn io.Writer) (Config, error) {
 }
 
 // ConfigFromEnviron is the assembly of Config from environ (KEY=value
-// pairs, as os.Environ): EnvConfig parsed by conf.ParseEnviron, then
+// pairs, as os.Environ): EnvConfig parsed by envx.ParseEnviron, then
 // EnvConfig.Config. Any invalid value is an error naming the variable, and
 // the returned Config is then the zero Config: a config is never half
 // read. Only the commands' assembly code calls it.
 func ConfigFromEnviron(environ []string, warn io.Writer) (Config, error) {
 	var e EnvConfig
-	if err := conf.ParseEnviron(&e, environ); err != nil {
+	if err := envx.ParseEnviron(&e, environ); err != nil {
 		return Config{}, err
 	}
 	return e.Config(warn)

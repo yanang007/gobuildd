@@ -36,8 +36,10 @@
 //	                        with the trace variables above; no TRACEPARENT
 //	                        records nothing. Warnings go to warnings.log in
 //	                        the trace session dir, never to the tool's stderr.
-//	                        With tracing and dispatch off, the tool runs
-//	                        directly after response file expansion.
+//	GOBUILDD_SERIAL_PACKAGES  comma-separated RE2 rules, one group per positive
+//	                          rule, to serialize local compiles per Go command
+//	GOBUILDD_SERIAL_TIMEOUT   wait without a lock handoff before compiling
+//	                          unlocked (default 10m)
 //	GOBUILDD_TRACE_SKIP     comma-separated skip keys of tool spans not to
 //	                        record: tool.compile, tool.asm, tool.link,
 //	                        tool.cgo, tool.vet, tool.other

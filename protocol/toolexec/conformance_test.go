@@ -158,6 +158,9 @@ func TestParsesArgumentsOfRealGo(t *testing.T) {
 		if want := []string{a.Objdir + "_pkg_.a"}; len(ev.Outputs) != 1 || ev.Outputs[0] != want[0] {
 			t.Errorf("compile %s: outputs %q, want %q", pkg, ev.Outputs, want)
 		}
+		if want := filepath.Dir(filepath.Clean(a.Objdir)); ev.WorkDir != want {
+			t.Errorf("compile %s: work directory %q, want %q from the action graph", pkg, ev.WorkDir, want)
+		}
 		if ev.ActionID != a.ActionID {
 			t.Errorf("compile %s: action ID %q, want %q from the action graph", pkg, ev.ActionID, a.ActionID)
 		}

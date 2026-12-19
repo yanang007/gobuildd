@@ -88,7 +88,7 @@ func TestTraceSkipParseErrors(t *testing.T) {
 	}
 }
 
-// A set but empty GOBUILDD_SERVER_TRACE_SKIP keeps the default, as conf.Parse
+// A set but empty GOBUILDD_SERVER_TRACE_SKIP keeps the default, as envx.Parse
 // does for every variable: cache is skipped and exec is traced.
 func TestConfigFromEnvEmptyTraceSkipKeepsTheDefault(t *testing.T) {
 	t.Setenv(traceSkipVar, "")
