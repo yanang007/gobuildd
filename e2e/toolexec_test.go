@@ -135,7 +135,11 @@ func TestToolexecKeepsActionIDsAndBinary(t *testing.T) {
 	plain := buildWithGraph(t, fixture)
 	for _, trace := range []string{"", "1"} {
 		t.Run("trace="+trace, func(t *testing.T) {
-			wrapped := buildWithGraph(t, fixture, "GOFLAGS="+toolexecFlags(), "GOBUILDD_TRACE="+trace)
+			env := []string{"GOFLAGS=" + toolexecFlags(), "GOBUILDD_TRACE=" + trace}
+			if trace != "" {
+				env = append(env, `GOBUILDD_SERIAL_PACKAGES=^example\.com/fixture`)
+			}
+			wrapped := buildWithGraph(t, fixture, env...)
 			if diff := diffActionIDs(plain.actionIDs, wrapped.actionIDs); len(diff) > 0 {
 				t.Errorf("action IDs differ with toolexec:\n%s", strings.Join(diff, "\n"))
 			}

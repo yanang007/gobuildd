@@ -3,8 +3,10 @@ package client
 import (
 	"time"
 
+	"github.com/yanang007/gobuildd/envx"
 	"github.com/yanang007/gobuildd/internal/bundler"
 	"github.com/yanang007/gobuildd/internal/conf"
+	"github.com/yanang007/gobuildd/internal/wire"
 )
 
 // breakerMaxFailures is how many consecutive remote failures disable the
@@ -16,24 +18,24 @@ type Config struct {
 	conf.CacheDirEnv
 	URL           string        `env:"GOBUILDD_URL"` // empty means local only
 	Token         string        `env:"GOBUILDD_TOKEN"`
-	NodeTag       conf.NodeTag  `env:"GOBUILDD_NODE_TAG"`
-	RemoteTimeout conf.Duration `env:"GOBUILDD_TIMEOUT" envDefault:"2s"`
-	DrainTimeout  conf.Duration `env:"GOBUILDD_DRAIN_TIMEOUT"`
-	Quiet         conf.Flag     `env:"GOBUILDD_QUIET"`
+	NodeTag       wire.NodeTag  `env:"GOBUILDD_NODE_TAG"`
+	RemoteTimeout envx.Duration `env:"GOBUILDD_TIMEOUT" envDefault:"2s"`
+	DrainTimeout  envx.Duration `env:"GOBUILDD_DRAIN_TIMEOUT"`
+	Quiet         envx.Flag     `env:"GOBUILDD_QUIET"`
 	// Trace turns on prog spans when set to any non-empty value (traceEnv).
 	Trace string `env:"GOBUILDD_TRACE"`
 	// SkipKinds lists the kinds not uploaded.
 	conf.SkipKindsEnv
 	// SkipCommands lists regex rules that, when matched against the parent
 	// process command line, cause the session to bypass the remote backend.
-	// "none" disables. The rule language is conf.Rules.
-	SkipCommands conf.Rules[struct{}] `env:"GOBUILDD_SKIP_COMMANDS" envDefault:"!^go list .*-(export|compiled)(=true)?( |$),^go list( |$)"`
+	// "none" disables. The rule language is envx.Rules.
+	SkipCommands envx.Rules[struct{}] `env:"GOBUILDD_SKIP_COMMANDS" envDefault:"!^go list .*-(export|compiled)(=true)?( |$),^go list( |$)"`
 	conf.BatchLimits
-	SmallMax      conf.Count    `env:"GOBUILDD_UPLOAD_SMALL_MAX"`
-	BatchDelay    conf.Duration `env:"GOBUILDD_UPLOAD_BATCH_DELAY"`
-	Concurrency   conf.Count    `env:"GOBUILDD_UPLOAD_CONCURRENCY"`
-	BufferBytes   conf.Count    `env:"GOBUILDD_UPLOAD_BUFFER_BYTES"`
-	UploadTimeout conf.Duration `env:"GOBUILDD_UPLOAD_TIMEOUT"`
+	SmallMax      envx.Count    `env:"GOBUILDD_UPLOAD_SMALL_MAX"`
+	BatchDelay    envx.Duration `env:"GOBUILDD_UPLOAD_BATCH_DELAY"`
+	Concurrency   envx.Count    `env:"GOBUILDD_UPLOAD_CONCURRENCY"`
+	BufferBytes   envx.Count    `env:"GOBUILDD_UPLOAD_BUFFER_BYTES"`
+	UploadTimeout envx.Duration `env:"GOBUILDD_UPLOAD_TIMEOUT"`
 }
 
 // upload returns the client's upload batching options.
@@ -53,13 +55,13 @@ func (c Config) upload() bundler.Options {
 func DefaultConfig() Config {
 	d := DefaultUpload
 	return Config{
-		DrainTimeout:  conf.Duration(DefaultDrainTimeout),
-		BatchLimits:   conf.BatchLimits{BatchItems: conf.Count(d.MaxItems), BatchBytes: conf.Count(d.MaxBytes)},
-		SmallMax:      conf.Count(d.Oversize),
-		BatchDelay:    conf.Duration(d.MaxDelay),
-		Concurrency:   conf.Count(d.Concurrency),
-		BufferBytes:   conf.Count(d.BufferBytes),
-		UploadTimeout: conf.Duration(DefaultUploadTimeout),
+		DrainTimeout:  envx.Duration(DefaultDrainTimeout),
+		BatchLimits:   conf.BatchLimits{BatchItems: envx.Count(d.MaxItems), BatchBytes: envx.Count(d.MaxBytes)},
+		SmallMax:      envx.Count(d.Oversize),
+		BatchDelay:    envx.Duration(d.MaxDelay),
+		Concurrency:   envx.Count(d.Concurrency),
+		BufferBytes:   envx.Count(d.BufferBytes),
+		UploadTimeout: envx.Duration(DefaultUploadTimeout),
 	}
 }
 
@@ -68,7 +70,7 @@ func DefaultConfig() Config {
 // is an error naming the variable, and prog refuses to start.
 func ConfigFromEnv() (Config, error) {
 	cfg := DefaultConfig()
-	if err := conf.Parse(&cfg); err != nil {
+	if err := envx.Parse(&cfg); err != nil {
 		return cfg, err
 	}
 	return cfg, cfg.Resolve()

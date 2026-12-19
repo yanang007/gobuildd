@@ -12,7 +12,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/yanang007/gobuildd/internal/conf"
+	"github.com/yanang007/gobuildd/envx"
 	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
@@ -81,7 +81,7 @@ func parseEvent(args, env []string) (Event, error) {
 	var cfg struct {
 		ImportPath string `env:"TOOLEXEC_IMPORTPATH"`
 	}
-	if err := conf.ParseEnviron(&cfg, env); err != nil {
+	if err := envx.ParseEnviron(&cfg, env); err != nil {
 		return Event{}, err
 	}
 	return parse(args, cfg.ImportPath), nil
@@ -94,7 +94,7 @@ func expandArgs(args, env []string) ([]string, error) {
 			var cfg struct {
 				GoVersion toolexec.GoVersion `env:"GOVERSION,required,notEmpty"`
 			}
-			if err := conf.ParseEnviron(&cfg, env); err != nil {
+			if err := envx.ParseEnviron(&cfg, env); err != nil {
 				return nil, fmt.Errorf("toolexec: %w", err)
 			}
 			return toolexec.ExpandArgs(cfg.GoVersion.Format(), args)

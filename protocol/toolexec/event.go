@@ -17,8 +17,14 @@ type Event struct {
 	Args       []string // tool arguments, without the path
 	ImportPath string   // TOOLEXEC_IMPORTPATH; empty for the -V=full probe
 	Outputs    []string // files or dirs the tool writes, from -o, -asmhdr, -objdir, -dynout
-	BuildID    string   // value of -buildid (compile, link)
-	ActionID   string   // first segment of BuildID: the action ID as buildid.HashToString
+	// WorkDir is cmd/go's temporary $WORK directory, inferred from absolute
+	// Outputs under go-build<digits>/b<digits> (for example, compile's -o
+	// or -asmhdr). It is empty if no such path is found or the paths disagree.
+	// Interceptors can use it to share state such as locks across tool
+	// processes belonging to one Go command. The tool's cwd is Invocation.Dir().
+	WorkDir  string
+	BuildID  string // value of -buildid (compile, link)
+	ActionID string // first segment of BuildID: the action ID as buildid.HashToString
 	// VersionProbe marks `<tool> -V=full`, which go runs once per tool and
 	// hashes into every action ID. Its output must pass through unchanged.
 	VersionProbe bool
@@ -119,6 +125,7 @@ func Parse(args []string, importPath string) Event {
 	for _, f := range flags {
 		ev.Outputs = append(ev.Outputs, flagValues(ev.Args, f)...)
 	}
+	ev.WorkDir = workDir(ev.Outputs)
 	if ids := flagValues(ev.Args, "-buildid"); len(ids) > 0 {
 		ev.BuildID = ids[len(ids)-1]
 		ev.ActionID, _, _ = strings.Cut(ev.BuildID, "/")
@@ -127,6 +134,38 @@ func Parse(args []string, importPath string) Event {
 		ev.compile = &compileView{args: ev.Args}
 	}
 	return ev
+}
+
+// cmd/go/internal/work uses MkdirTemp with prefix "go-build" and names
+// action directories b%03d. An output may be the action directory itself
+// (cgo -objdir) or nested inside it (link -o).
+func workDir(outputs []string) string {
+	var work string
+	for _, out := range outputs {
+		if !filepath.IsAbs(out) {
+			continue
+		}
+		for dir := filepath.Clean(out); ; {
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			if numberedDir(dir, "b", 3) && numberedDir(parent, "go-build", 1) {
+				if work != "" && work != parent {
+					return ""
+				}
+				work = parent
+				break
+			}
+			dir = parent
+		}
+	}
+	return work
+}
+
+func numberedDir(path, prefix string, minDigits int) bool {
+	suffix, ok := strings.CutPrefix(filepath.Base(path), prefix)
+	return ok && len(suffix) >= minDigits && strings.Trim(suffix, "0123456789") == ""
 }
 
 // toolName is the base name of path without a ".exe" suffix.

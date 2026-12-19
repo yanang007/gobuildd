@@ -272,7 +272,22 @@ go 会在空格处把 `GOFLAGS` 拆成多个 flag，除非 flag 被引号括起�
 
 **Windows 限制。** 设置 `-toolexec` 包装器后，只有当包装器程序名为 `compile`、`link`、`cgo`、`asm` 或 `cover` 时，go 才会用 `@` 响应文件传递过长的工具参数（[golang/go#70046](https://github.com/golang/go/issues/70046)）。因此自行在 `GOFLAGS` 中设置 `gobuildd toolexec` 时，编译命令行超过 Windows 32 KiB 上限的包会以 `The filename or extension is too long` 失败。这需要一个文件很多、路径又很长的包，例如位于超过 100 个字符的模块缓存路径下的大型生成 SDK 包（约 130 个文件）。请让 `GOMODCACHE` 和检出路径保持简短。`gobuildd trace exec --go` 不受此限制：由它自己添加 `-toolexec` 时（在所有操作系统上），它运行 gobuildd 可执行文件的一个名为 `compile`（Windows 上为 `compile.exe`）的别名，位于 `<用户缓存目录>/gobuildd/toolexec/<key>/` 下，`<key>` 随 gobuildd 可执行文件变化，因此 go 会使用响应文件。该别名直接运行 `toolexec`，第一个参数就是工具路径。`GOFLAGS` 中已有的 `-toolexec` 保持不变。无法创建该别名时，它打印一行提示并改为运行 gobuildd 本身。每次工具运行还会多花约 55 ms。见 `docs/research/toolexec-windows.md`。
 
-未设置 `GOBUILDD_TRACE`，且 `GOBUILDD_DISPATCH_PACKAGES` 未设置、为空、为 `none` 或只有逗号时，它只运行工具，不读取任何其他内容。
+未开启追踪、远程分发和串行编译时，包装器展开响应文件后直接运行工具，跳过工具调用解析。
+
+### 限制本地编译并发
+
+为降低内存峰值，可以把大包分组，让同一次 Go 命令中同组的包轮流编译。启用包装器后，在构建前设置以下变量。
+
+```sh
+export GOBUILDD_SERIAL_PACKAGES='!^example[.]com/a/small$,^example[.]com/(a|b)/,^example[.]com/(c|d)/'
+export GOBUILDD_SERIAL_TIMEOUT=10m
+```
+
+用逗号分隔 RE2 规则，每条正向规则定义一个互斥组，第一条匹配的规则生效。上例中，`example.com` 下的 `a/foo` 和 `b/bar` 共用一把锁，`c` 和 `d` 下的包共用另一把锁，两组可以并行编译。第一条规则用 `!` 排除了 `example.com/a/small`。包路径与远程分发采用相同的匹配方式，会去掉 ` [p.test]` 后缀。未设置、为空、设为 `none` 或只有空格和逗号时关闭分组。
+
+只有本地执行的 `compile` 受限，包括远程分发回退到本地的编译。每次 Go 命令都在自己的临时工作目录中使用独立的锁。等待中的包装器会占用 Go 的并行名额。开启追踪后，工具 span 的 `gobuildd.serial.wait_ms` 记录累计等待毫秒数。
+
+`GOBUILDD_SERIAL_TIMEOUT` 为正时长，默认 `10m`。每次锁换手时，等待者重新计时。不保证先进先出，累计等待时间也没有上限。连续一个超时周期没有进展时，等待者直接无锁编译，因此多个包可能同时开始编译。互斥配置无效、无法识别工作目录或锁操作出错时，也会继续编译。有追踪会话时，警告写入会话的 `warnings.log`。
 
 ## 远程编译分发
 
@@ -437,7 +452,7 @@ GOBUILDD_TRACE_KEY=$PIPELINE_ID gobuildd trace end --export
 
 已结束的 span 以 OTLP JSON 文件写入追踪会话目录，在导出前一直保留，所以被杀掉的任务的 span 也能事后导出。导出时 span 按批发送，每批 `GOBUILDD_TRACE_EXPORT_BATCH` 个 span（默认 512），同时发送 `GOBUILDD_TRACE_EXPORT_CONCURRENCY` 批（默认 4），尽量以整个文件组批。一个文件的所有 span 都发送成功后才删除该文件，因此某批失败时只保留该批的文件，下次导出再发送它们。大于一批的文件会被拆分；若只发送了其中一部分，则整个文件保留，重试时已发送的 span 会再次发送（后端按 span ID 去重）。每次导出一个会话后，gobuildd 在 stderr 上为会话中的每个 trace 打印一行 `gobuildd trace: exported N spans of trace <trace_id>`（共享的 `GOBUILDD_TRACE_SESSION_DIR` 可能包含多个 trace）；设置了 `GOBUILDD_TRACE_URL_TEMPLATE`（例如 `https://jaeger.intra/trace/{trace_id}`）时，行尾打印该 URL 而不是 trace ID。
 
-span 属性在 OTLP JSON 中带有类型。`process.exit.code`、`gobuildd.exit_code`、`gobuildd.size`（单位为字节）和 `gobuildd.batch_size` 是整数（`intValue`，按 OTLP JSON 对 64 位整数的写法为十进制字符串）；其余所有属性，包括来自 `-a` 和 `GOBUILDD_TRACE_ATTRS` 的属性，都是字符串（`stringValue`）。设置 `GOBUILDD_TRACE_RUSAGE` 时，`gobuildd.cpu.user` 和 `gobuildd.cpu.system` 是浮点数（`doubleValue`），`gobuildd.memory.peak` 是整数。
+span 属性在 OTLP JSON 中带有类型。`process.exit.code`、`gobuildd.exit_code`、`gobuildd.size`（单位为字节）、`gobuildd.serial.wait_ms` 和 `gobuildd.batch_size` 是整数（`intValue`，按 OTLP JSON 对 64 位整数的写法为十进制字符串）。其余属性，包括来自 `-a` 和 `GOBUILDD_TRACE_ATTRS` 的属性，都是字符串（`stringValue`）。设置 `GOBUILDD_TRACE_RUSAGE` 时，`gobuildd.cpu.user` 和 `gobuildd.cpu.system` 是浮点数（`doubleValue`），`gobuildd.memory.peak` 是整数。
 
 | 变量 | 含义 |
 | ---- | ---- |

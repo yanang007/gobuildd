@@ -1,22 +1,4 @@
-package conf
-
-// Rule lists: RE2 rule lists, parsed and matched.
-//
-// The language is shared by GOBUILDD_SKIP_COMMANDS, GOBUILDD_DISPATCH_PACKAGES
-// and the executor's demand rules (ADR 0009, ADR 0010):
-//
-//   - a "!" prefix marks a negative rule;
-//   - the first matching rule wins;
-//   - "none" and an empty value mean no rules;
-//   - surrounding spaces are ignored.
-//
-// A Rules[T] is its own encoding.TextUnmarshaler, so the env parser decodes a
-// variable straight into it. When *T is not a text unmarshaler (use
-// struct{}), rules carry no value and are separated by commas. When *T is a
-// text unmarshaler, each rule is pattern=>value, rules are separated by
-// semicolons, an entry is split at its last "=>", and the value is decoded by
-// T's own UnmarshalText. A valued pattern cannot hold "," or ";": write \x2c
-// or \x3b.
+package envx
 
 import (
 	"encoding"
@@ -33,8 +15,14 @@ type Rule[T any] struct {
 	Value T              // the rule's value; zero for an unvalued rule (Select never returns a negative rule)
 }
 
-// Rules is a decoded rule list. The zero value matches nothing, which is
-// what "none" and an empty value decode to.
+// Rules is an ordered list of regular expressions. The first matching rule
+// wins. A leading "!" excludes a match. Surrounding spaces are ignored.
+// The zero value, an empty string and "none" all select nothing.
+//
+// Use Rules[struct{}] for comma-separated patterns without values.
+// If *T implements [encoding.TextUnmarshaler], use semicolon-separated
+// pattern=>value pairs. Each pair splits at the last "=>" and T decodes the
+// value. Write \x2c and \x3b for literal commas and semicolons in the pattern.
 type Rules[T any] []Rule[T]
 
 // UnmarshalText replaces the rule list with text. An empty value or "none"
@@ -109,10 +97,16 @@ func (rs Rules[T]) Match(s string) (index int, ok bool) {
 	return 0, false
 }
 
-// Select returns the first rule matching s when it is positive. ok is false
-// when no rule matches or the first match is a negative rule.
+// SelectIndex returns the index of the first matching rule if it is
+// positive. A negative first match excludes s from all later rules.
+func (rs Rules[T]) SelectIndex(s string) (int, bool) {
+	i, ok := rs.Match(s)
+	return i, ok && !rs[i].Neg
+}
+
+// Select returns the rule selected by SelectIndex.
 func (rs Rules[T]) Select(s string) (Rule[T], bool) {
-	if i, ok := rs.Match(s); ok && !rs[i].Neg {
+	if i, ok := rs.SelectIndex(s); ok {
 		return rs[i], true
 	}
 	return Rule[T]{}, false

@@ -3,13 +3,14 @@
 // 0010). The dispatch interceptor itself is the public executor/dispatch,
 // which the client builds from Config once, when it assembles the chain.
 // The package reads no environment: the client's assembly code parses it
-// into Config with conf.ParseMap.
+// into Config with envx.ParseEnviron.
 package dispatch
 
 import (
 	"time"
 
-	"github.com/yanang007/gobuildd/internal/conf"
+	"github.com/yanang007/gobuildd/envx"
+	"github.com/yanang007/gobuildd/internal/wire"
 )
 
 // PackagesEnv selects the packages to dispatch. Empty, none, or only
@@ -24,16 +25,16 @@ const DefaultTimeout = 10 * time.Minute
 type Config struct {
 	// Packages selects the import paths to dispatch; no rules means
 	// dispatch is off.
-	Packages conf.Rules[struct{}] `env:"GOBUILDD_DISPATCH_PACKAGES"`
+	Packages envx.Rules[struct{}] `env:"GOBUILDD_DISPATCH_PACKAGES"`
 	// ExecURL is the executor; empty means URL.
 	ExecURL string       `env:"GOBUILDD_EXEC_URL"`
 	URL     string       `env:"GOBUILDD_URL"`
 	Token   string       `env:"GOBUILDD_TOKEN"`
-	NodeTag conf.NodeTag `env:"GOBUILDD_NODE_TAG"`
+	NodeTag wire.NodeTag `env:"GOBUILDD_NODE_TAG"`
 	// Timeout bounds queueing and execution of one dispatched compile.
-	Timeout conf.Duration `env:"GOBUILDD_DISPATCH_TIMEOUT"`
+	Timeout envx.Duration `env:"GOBUILDD_DISPATCH_TIMEOUT"`
 	// QueueTimeout optionally limits the wait for executor resources.
-	QueueTimeout conf.Duration `env:"GOBUILDD_DISPATCH_QUEUE_TIMEOUT"`
+	QueueTimeout envx.Duration `env:"GOBUILDD_DISPATCH_QUEUE_TIMEOUT"`
 	// RecordDir, when set, records every action that ran remotely there
 	// for replay.
 	RecordDir string `env:"GOBUILDD_EXEC_DEBUG_RECORD"`
@@ -41,7 +42,7 @@ type Config struct {
 
 // DefaultConfig is Config before the environment is parsed into it.
 func DefaultConfig() Config {
-	return Config{Timeout: conf.Duration(DefaultTimeout)}
+	return Config{Timeout: envx.Duration(DefaultTimeout)}
 }
 
 // On reports whether any package is selected for dispatch.

@@ -1,5 +1,6 @@
-// Package envx reads variables from an environment list such as
-// os.Environ or exec.Cmd.Env, the way os/exec resolves it.
+// Package envx reads environment variables and parses env-tagged structs.
+// Parse reads the process environment. ParseEnviron and Lookup resolve
+// KEY=value lists such as exec.Cmd.Env using os/exec's precedence rules.
 package envx
 
 import (

@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/yanang007/gobuildd/internal/envx"
+	"github.com/yanang007/gobuildd/envx"
 )
 
 // presetGo is the name of the go preset: build tracing for every go

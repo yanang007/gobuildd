@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yanang007/gobuildd/internal/envx"
+	"github.com/yanang007/gobuildd/envx"
 )
 
 // fakeSelf writes a stand-in gobuildd binary and returns its path.

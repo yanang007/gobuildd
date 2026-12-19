@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yanang007/gobuildd/envx"
 	"github.com/yanang007/gobuildd/executor/execserver"
 	"github.com/yanang007/gobuildd/internal/conf"
 )
@@ -18,9 +19,9 @@ type Config struct {
 	conf.CacheDirEnv
 	Addr         string        `env:"GOBUILDD_ADDR" envDefault:":8080"`
 	Token        string        `env:"GOBUILDD_TOKEN"` // empty means no authentication
-	MetricsPull  conf.Flag     `env:"GOBUILDD_METRICS_PULL"`
+	MetricsPull  envx.Flag     `env:"GOBUILDD_METRICS_PULL"`
 	Pushgateway  string        `env:"GOBUILDD_PUSHGATEWAY"`
-	PushInterval conf.Duration `env:"GOBUILDD_PUSH_INTERVAL"`
+	PushInterval envx.Duration `env:"GOBUILDD_PUSH_INTERVAL"`
 	// SkipKinds lists the kinds refused on put.
 	conf.SkipKindsEnv
 	conf.BatchLimits
@@ -28,7 +29,7 @@ type Config struct {
 	TraceSkip TraceSkip `env:"GOBUILDD_SERVER_TRACE_SKIP" envDefault:"cache"`
 
 	// Exec turns on the executor for remote compile dispatch (ADR 0010).
-	Exec conf.Flag `env:"GOBUILDD_EXEC"`
+	Exec envx.Flag `env:"GOBUILDD_EXEC"`
 	// ExecDir holds the scratch CAS and the action directories; empty means
 	// "exec" under the cache dir's parent.
 	ExecDir string `env:"GOBUILDD_EXEC_DIR"`
@@ -37,15 +38,15 @@ type Config struct {
 	ExecGoroots []string `env:"GOBUILDD_EXEC_GOROOTS" envSeparator:","`
 	// ExecDefaultGoroots searches the default GOROOT globs (mise, ~/sdk,
 	// GOMODCACHE toolchains, /usr/local/go). Any value but "1" turns it off.
-	ExecDefaultGoroots conf.Flag `env:"GOBUILDD_EXEC_DEFAULT_GOROOTS" envDefault:"1"`
+	ExecDefaultGoroots envx.Flag `env:"GOBUILDD_EXEC_DEFAULT_GOROOTS" envDefault:"1"`
 	// ExecCASBytes caps the scratch CAS; least recently used blobs are
 	// evicted beyond it.
-	ExecCASBytes conf.Count `env:"GOBUILDD_EXEC_CAS_BYTES"`
+	ExecCASBytes envx.Count `env:"GOBUILDD_EXEC_CAS_BYTES"`
 	// ExecResources is the capacity in abstract units, e.g. cpu=32,mem=64;
 	// unset means cpu=<number of CPUs>.
 	ExecResources execCapacity `env:"GOBUILDD_EXEC_RESOURCES"`
 	// ExecDemand maps import paths to demand: regex=>name=n,…;regex=>….
-	ExecDemand conf.Rules[execserver.Resources] `env:"GOBUILDD_EXEC_DEMAND"`
+	ExecDemand envx.Rules[execserver.Resources] `env:"GOBUILDD_EXEC_DEMAND"`
 	// ExecDefaultDemand is the demand of a package no rule matches; unset
 	// means one unit of every capacity dimension.
 	ExecDefaultDemand execserver.Resources `env:"GOBUILDD_EXEC_DEFAULT_DEMAND"`
@@ -105,11 +106,11 @@ const DefaultExecCASBytes = 10 << 30
 // naming the variable, so the server refuses to start.
 func ConfigFromEnv() (Config, error) {
 	cfg := Config{
-		PushInterval: conf.Duration(DefaultPushInterval),
+		PushInterval: envx.Duration(DefaultPushInterval),
 		BatchLimits:  conf.BatchLimits{BatchItems: DefaultMaxBatchItems, BatchBytes: DefaultMaxBatchBytes},
 		ExecCASBytes: DefaultExecCASBytes,
 	}
-	if err := conf.Parse(&cfg); err != nil {
+	if err := envx.Parse(&cfg); err != nil {
 		return cfg, err
 	}
 	if err := cfg.Resolve(); err != nil {

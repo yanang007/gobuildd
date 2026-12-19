@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/yanang007/gobuildd/internal/envx"
+	"github.com/yanang007/gobuildd/envx"
 	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/tracing"
 )

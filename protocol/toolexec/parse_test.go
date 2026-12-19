@@ -90,6 +90,35 @@ func TestParseCompileOutputsIncludeAsmhdr(t *testing.T) {
 	}
 }
 
+func TestParseWorkDir(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "go-build12345")
+	obj := filepath.Join(work, "b1001")
+	header := filepath.Join(obj, "go_asm.h")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"compile", "-o", filepath.Join(obj, "custom.a"), "-unknown"}, work},
+		{[]string{"compile", "-asmhdr=" + header}, work},
+		{[]string{"compile", "-o", "local.a", "-asmhdr", header}, work},
+		{[]string{"compile", "-o", filepath.Join(obj, "_pkg_.a"), "-asmhdr", header}, work},
+		{[]string{"asm", "-o", filepath.Join(obj, "symabis")}, work},
+		{[]string{"link", "-o", filepath.Join(obj, "exe", "app")}, work},
+		{[]string{"cgo", "-objdir", obj}, work},
+		{[]string{"compile", "-o", filepath.Join("go-build123", "b001", "out")}, ""},
+		{[]string{"compile", "-o", filepath.Join(root, "go-buildXYZ", "b001", "out")}, ""},
+		{[]string{"compile", "-o", filepath.Join(work, "b12", "out")}, ""},
+		{[]string{"compile", "-o", filepath.Join(work, "b00x", "out")}, ""},
+		{[]string{"compile", "-o", filepath.Join(root, "go-build99", "b002", "out"), "-asmhdr", header}, ""},
+		{[]string{"compile", "-V=full"}, ""},
+	} {
+		if got := toolexec.Parse(tc.args, "p").WorkDir; got != tc.want {
+			t.Errorf("Parse(%q).WorkDir = %q, want %q", tc.args, got, tc.want)
+		}
+	}
+}
+
 func TestParseCachesTheCompileError(t *testing.T) {
 	args := []string{toolDir + "compile.exe", "-o", "x.a", "-trimpath", "a=>b", "-newflag", "a.go"}
 	got := toolexec.Parse(args, "p")

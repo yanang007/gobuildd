@@ -17,6 +17,18 @@ const MaxNodeTagLen = 128
 // not valid.
 const NodeTagInvalid = "invalid"
 
+// NodeTag is a client node tag validated when configuration is decoded.
+type NodeTag string
+
+// UnmarshalText accepts the same node tags as the server.
+func (t *NodeTag) UnmarshalText(text []byte) error {
+	if err := ValidNodeTag(string(text)); err != nil {
+		return err
+	}
+	*t = NodeTag(text)
+	return nil
+}
+
 // ValidNodeTag reports whether tag may be sent as a node tag: 1 to
 // MaxNodeTagLen bytes of ASCII letters, digits, '.', '_', '-' and '/'.
 func ValidNodeTag(tag string) error {

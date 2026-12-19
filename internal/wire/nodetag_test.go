@@ -6,8 +6,25 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yanang007/gobuildd/envx"
 	"github.com/yanang007/gobuildd/internal/wire"
 )
+
+func TestNodeTagConfig(t *testing.T) {
+	for _, value := range []string{"", "runner-3", "bad tag"} {
+		var cfg struct {
+			Tag wire.NodeTag `env:"GOBUILDD_NODE_TAG"`
+		}
+		err := envx.ParseMap(&cfg, map[string]string{"GOBUILDD_NODE_TAG": value})
+		if value == "bad tag" {
+			if err == nil || !strings.HasPrefix(err.Error(), `GOBUILDD_NODE_TAG "bad tag": `) {
+				t.Errorf("invalid tag error = %v", err)
+			}
+		} else if err != nil || string(cfg.Tag) != value {
+			t.Errorf("tag %q: got %q, %v", value, cfg.Tag, err)
+		}
+	}
+}
 
 func TestValidNodeTag(t *testing.T) {
 	for _, tag := range []string{"ci", "ci-linux_01", "group/repo.name", strings.Repeat("a", wire.MaxNodeTagLen)} {

@@ -15,7 +15,7 @@ func TestInterceptorsDoNotImportInternal(t *testing.T) {
 	}
 	const module = "github.com/yanang007/gobuildd"
 	out, err := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}",
-		module+"/executor/tracing", module+"/executor/rusage", module+"/executor/dispatch").Output()
+		module+"/executor/tracing", module+"/executor/rusage", module+"/executor/dispatch", module+"/executor/serial").Output()
 	if err != nil {
 		var stderr string
 		if exitErr, ok := err.(*exec.ExitError); ok {
@@ -30,6 +30,6 @@ func TestInterceptorsDoNotImportInternal(t *testing.T) {
 		}
 	}
 	if len(bad) > 0 {
-		t.Errorf("executor/tracing, executor/rusage or executor/dispatch depends on internal packages:\n%s", strings.Join(bad, "\n"))
+		t.Errorf("public interceptors depend on internal packages:\n%s", strings.Join(bad, "\n"))
 	}
 }

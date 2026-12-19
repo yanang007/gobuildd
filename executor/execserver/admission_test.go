@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yanang007/gobuildd/envx"
 	"github.com/yanang007/gobuildd/executor/execserver"
-	"github.com/yanang007/gobuildd/internal/conf"
 )
 
 func admission(t *testing.T, capacity string) *execserver.Admission {
@@ -30,9 +30,9 @@ func res(t *testing.T, s string) execserver.Resources {
 }
 
 // demandRules decodes s as GOBUILDD_EXEC_DEMAND rules.
-func demandRules(t *testing.T, s string) conf.Rules[execserver.Resources] {
+func demandRules(t *testing.T, s string) envx.Rules[execserver.Resources] {
 	t.Helper()
-	var rs conf.Rules[execserver.Resources]
+	var rs envx.Rules[execserver.Resources]
 	if err := rs.UnmarshalText([]byte(s)); err != nil {
 		t.Fatal(err)
 	}
