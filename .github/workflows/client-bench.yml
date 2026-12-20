@@ -1,0 +1,34 @@
+name: client benchmarks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.12"
+      - run: go run ./bench/client
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+      - shell: bash
+        run: cat dist/client-bench/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-bench-${{ runner.os }}-${{ runner.arch }}
+          path: dist/client-bench
+          if-no-files-found: error
