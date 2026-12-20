@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-20
+
+### Added
+
+- `gobuildd toolexec` can reduce peak memory use by letting large packages take turns compiling within one Go command. Set `GOBUILDD_SERIAL_PACKAGES` to a comma-separated list of regular expressions. Each positive rule defines a group, the first match wins and a leading `!` excludes a package. Only local compiles wait, including fallbacks from remote dispatch. The tool span records the wait in `gobuildd.serial.wait_ms`.
+- `GOBUILDD_SERIAL_TIMEOUT` sets how long a compile waits without a lock handoff (default `10m`). Each handoff restarts the timer. If the timer expires or coordination fails, compilation proceeds unlocked, so several packages may start together.
+- **Go API (unstable)** — `executor/serial.Interceptor` accepts a `serial.Config` with package rules or a custom `Group` function. `protocol/toolexec.Event.WorkDir` identifies the Go command's temporary work directory from tool outputs. The public `envx` package provides environment lookup, parsing and reusable types such as `Rules` and `Duration`.
+
 ## [0.12.0] - 2026-12-13
 
 ### Added
@@ -227,6 +235,7 @@ Configuration changes break compatibility with v0.1.0.
 
 - Initial release: `gocached prog` GOCACHEPROG client and `gocached serve` HTTP cache server.
 
+[0.13.0]: https://github.com/yanang007/gobuildd/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/yanang007/gobuildd/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/yanang007/gobuildd/compare/v0.10.2...v0.11.0
 [0.10.2]: https://github.com/yanang007/gobuildd/compare/v0.10.1...v0.10.2
