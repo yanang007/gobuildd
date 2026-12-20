@@ -11,13 +11,24 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
+	"os"
 	"strconv"
 	"time"
 
 	"github.com/yanang007/gobuildd/envx"
+	"github.com/yanang007/gobuildd/internal/diagnostics"
 	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/tracing"
+	"github.com/yanang007/gobuildd/warnlog"
 )
+
+// Main runs the trace command on process stdio. Only this entry point
+// changes the process logger, so callers can run concurrent sets with Run.
+func Main(args []string) int {
+	defer diagnostics.Install(os.Stderr, "gobuildd trace: ")()
+	return Run(args, Options{Environ: os.Environ(), Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
+}
 
 // Options configures Run.
 type Options struct {
@@ -57,11 +68,12 @@ func Run(args []string, opts Options) int {
 		fmt.Fprintf(opts.Stderr, "gobuildd trace: unknown command %q\n%s\n", args[0], usage)
 		return 2
 	}
-	cfg, err := tracing.ConfigFromEnviron(opts.Environ, opts.Stderr)
+	cfg, err := tracing.ConfigFromEnviron(opts.Environ)
 	if err != nil {
 		configError(opts.Stderr, args[0], err)
 		return 2
 	}
+	cfg.Report = opts.Stderr
 	return cmd(args[1:], opts, cfg)
 }
 
@@ -131,7 +143,7 @@ func begin(args []string, opts Options, cfg tracing.Config) int {
 	tp, err := Begin(opts.Environ, cfg, sf, bf)
 	fmt.Fprintln(opts.Stdout, tp)
 	if err != nil {
-		warn(opts.Stderr, "begin", err)
+		warn("begin", err)
 	}
 	return 0
 }
@@ -155,7 +167,7 @@ func end(args []string, opts Options, cfg tracing.Config) int {
 	tp, err := closeSpan(opts.Environ, cfg, attrs, nil, status, func(bool) bool { return *export })
 	fmt.Fprintln(opts.Stdout, tp)
 	if err != nil {
-		warn(opts.Stderr, "end", err)
+		warn("end", err)
 	}
 	return 0
 }
@@ -283,7 +295,7 @@ func set(args []string, opts Options, cfg tracing.Config) int {
 		return 2
 	}
 	if err := Set(opts.Environ, cfg, attrs); err != nil {
-		warn(opts.Stderr, "set", err)
+		warn("set", err)
 	}
 	return 0
 }
@@ -306,7 +318,7 @@ func export(args []string, opts Options, cfg tracing.Config) int {
 		return 2
 	}
 	if err := Export(opts.Environ, cfg, *all); err != nil {
-		warn(opts.Stderr, "export", err)
+		warn("export", err)
 	}
 	return 0
 }
@@ -321,10 +333,16 @@ func Export(environ []string, cfg tracing.Config, all bool) error {
 		return cfg.ExportAll()
 	}
 	cur, err := tracectx.FromEnviron(environ)
+	identified := cfg.SessionDir != "" || cfg.Key != ""
 	if err != nil {
+		// A directory or key identifies tool warnings independently of
+		// TRACEPARENT. Leave spans untouched until the parent is fixed.
+		if identified {
+			warnlog.Drain(cfg.SessionDirFor(cur.TraceID()), cfg.Report)
+		}
 		return err
 	}
-	if !cur.IsValid() && cfg.SessionDir == "" && cfg.Key == "" {
+	if !cur.IsValid() && !identified {
 		return errors.New("no current session: set TRACEPARENT, GOBUILDD_TRACE_KEY or GOBUILDD_TRACE_SESSION_DIR, or use --all")
 	}
 	return cfg.Export(cfg.SessionDirFor(cur.TraceID()))
@@ -336,6 +354,6 @@ func newFlagSet(name string, opts Options) *flag.FlagSet {
 	return fs
 }
 
-func warn(stderr io.Writer, cmd string, err error) {
-	fmt.Fprintf(stderr, "gobuildd trace %s: warning: %v\n", cmd, err)
+func warn(cmd string, err error) {
+	slog.Warn(cmd, "err", err)
 }

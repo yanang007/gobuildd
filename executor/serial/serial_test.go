@@ -15,6 +15,7 @@ import (
 
 	"github.com/yanang007/gobuildd/envx"
 	"github.com/yanang007/gobuildd/executor/serial"
+	"github.com/yanang007/gobuildd/internal/diagnostics"
 	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
@@ -27,12 +28,11 @@ func workDir(t *testing.T) string {
 	return work
 }
 
-func compile(work string, group int, warn func(error), run func()) {
+func compile(work string, group int, run func()) {
 	inv := toolexec.NewInvocation(toolexec.Parse([]string{"compile", "-o", filepath.Join(work, "b001", "_pkg_.a")}, "example/p"), nil, "", nil, nil, nil)
 	ic := serial.Interceptor(serial.Config{
 		Group:   func(string) (int, bool) { return group, true },
 		Timeout: envx.Duration(time.Second),
-		Warn:    warn,
 	})
 	ic(context.Background(), inv, func(context.Context, *toolexec.Invocation) toolexec.Result {
 		run()
@@ -54,17 +54,17 @@ func TestGroupOverridesPackageRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	synctest.Test(t, func(t *testing.T) {
-		var warning error
-		cfg.Warn = func(err error) { warning = err }
+		var warning strings.Builder
+		defer diagnostics.Install(&warning, "")()
 		run := func(want time.Duration) {
 			t.Helper()
-			warning = nil
+			warning.Reset()
 			start := time.Now()
 			res := serial.Interceptor(cfg)(t.Context(), inv, func(context.Context, *toolexec.Invocation) toolexec.Result {
 				return toolexec.Result{ExitCode: 7}
 			})
-			if elapsed := time.Since(start); res.ExitCode != 7 || elapsed != want || (warning != nil) != (want > 0) {
-				t.Errorf("exit %d after %v with warning %v, want exit 7 after %v", res.ExitCode, elapsed, warning, want)
+			if elapsed := time.Since(start); res.ExitCode != 7 || elapsed != want || (warning.Len() != 0) != (want > 0) {
+				t.Errorf("exit %d after %v with warning %v, want exit 7 after %v", res.ExitCode, elapsed, warning.String(), want)
 			}
 		}
 		run(time.Second) // The first positive rule selects the occupied group.
@@ -86,7 +86,12 @@ func TestHolder(t *testing.T) {
 	if work == "" {
 		return
 	}
-	compile(work, 0, func(err error) { t.Fatal(err) }, func() {
+	var warning strings.Builder
+	defer diagnostics.Install(&warning, "")()
+	compile(work, 0, func() {
+		if warning.Len() > 0 {
+			t.Fatal(warning.String())
+		}
 		fmt.Println("running")
 		io.Copy(io.Discard, os.Stdin)
 	})
@@ -135,15 +140,13 @@ func TestStalledHolder(t *testing.T) {
 	work := workDir(t)
 	stop := holder(t, work)
 	synctest.Test(t, func(t *testing.T) {
+		var warnings strings.Builder
+		defer diagnostics.Install(&warnings, "")()
 		start := time.Now()
 		// The first waiter's timeout must not refresh the second waiter's.
 		done := make(chan time.Duration, 2)
 		wait := func() {
-			var warning error
-			compile(work, 0, func(err error) { warning = err }, func() {
-				if warning == nil || !strings.Contains(warning.Error(), "timeout") {
-					t.Errorf("want timeout warning, got %v", warning)
-				}
+			compile(work, 0, func() {
 				done <- time.Since(start)
 			})
 		}
@@ -153,11 +156,19 @@ func TestStalledHolder(t *testing.T) {
 		if first, second := <-done, <-done; first != time.Second || second != 1500*time.Millisecond {
 			t.Errorf("waiters ran at %v and %v, want 1s and 1.5s", first, second)
 		}
+		if got := warnings.String(); strings.Count(got, "timeout") != 2 || strings.Count(got, "level=WARN") != 2 {
+			t.Errorf("want a timeout warning per waiter, got %q", got)
+		}
 	})
 	stop(true)
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		compile(work, 0, func(err error) { t.Fatal(err) }, func() {})
+		var warning strings.Builder
+		defer diagnostics.Install(&warning, "")()
+		compile(work, 0, func() {})
+		if warning.Len() > 0 {
+			t.Error(warning.String())
+		}
 		if time.Since(start) >= time.Second {
 			t.Error("lock not released after process death")
 		}
@@ -172,13 +183,18 @@ func TestReleaseJustBeforeDeadlineDoesNotAdvanceGeneration(t *testing.T) {
 			time.Sleep(950 * time.Millisecond)
 			stop(false)
 		}()
-		var warning error
-		compile(work, 0, func(err error) { warning = err }, func() {
-			if warning == nil || !strings.Contains(warning.Error(), "timeout") {
-				t.Errorf("want timeout warning, got %v", warning)
+		var warning strings.Builder
+		defer diagnostics.Install(&warning, "")()
+		compile(work, 0, func() {
+			if !strings.Contains(warning.String(), "timeout") {
+				t.Errorf("want timeout warning, got %v", warning.String())
 			}
 			// The timeout must leave the group free for a new compile.
-			compile(work, 0, func(err error) { t.Error(err) }, func() {})
+			warning.Reset()
+			compile(work, 0, func() {})
+			if warning.Len() > 0 {
+				t.Error(warning.String())
+			}
 		})
 	})
 }
@@ -191,14 +207,23 @@ func TestHandoffRestartsInactivityTimeout(t *testing.T) {
 	// change between polls so this test never depends on FIFO scheduling.
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		unexpected := func(err error) { t.Error(err) }
-		compile(other, 0, unexpected, func() {})
-		compile(work, 1, unexpected, func() {})
+		var warnings strings.Builder
+		defer diagnostics.Install(&warnings, "")()
+		defer func() {
+			if warnings.Len() > 0 {
+				t.Error(warnings.String())
+			}
+		}()
+		compile(other, 0, func() {})
+		compile(work, 1, func() {})
 		if time.Since(start) != 0 {
 			t.Fatal("unrelated group or build had to wait")
 		}
 		done := make(chan time.Duration, 1)
-		go compile(work, 0, unexpected, func() { done <- time.Since(start) })
+		go func() {
+			compile(work, 0, func() {})
+			done <- time.Since(start)
+		}()
 		time.Sleep(550 * time.Millisecond)
 		stop(false)
 		stop = holder(t, work)

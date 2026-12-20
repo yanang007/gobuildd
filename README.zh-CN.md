@@ -483,7 +483,11 @@ span 名为 `<tool> <package>`，例如 `compile example.com/p`；go 没有给�
 
 `GOBUILDD_TRACE_SKIP` 接受逗号分隔的跳过键列表，列出的不记录：`tool.compile`、`tool.asm`、`tool.link`、`tool.cgo`、`tool.vet`，其他工具为 `tool.other`，例如 `GOBUILDD_TRACE_SKIP=tool.vet,tool.other`。
 
-运行时的追踪失败绝不会让工具失败，也绝不会写入工具的 stderr：go 会缓存 compile 和 link 的输出，并在每次命中缓存时重放。无效的追踪设置则不同：开启 `GOBUILDD_TRACE` 或 dispatch 时，`gobuildd toolexec` 不运行工具，在 stderr 上打印指明该变量的错误并以 2 退出，因此构建在第一个工具处停止。失败的工具不会被缓存，所以该错误不会被重放。格式错误的 `TRACEPARENT` 仍然只是警告。警告会追加到 trace 会话目录中的 `warnings.log`（最多 64 KiB，之后追加一行 "further warnings dropped"），`trace export` 会在自己的 stderr 上打印它们并删除该文件。没有会话目录时警告被丢弃。只有无法启动的工具才会报告在 stderr 上，而这种情况下构建本来就会失败。
+运行时的追踪失败绝不会让工具失败，也绝不会写入工具的 stderr：go 会缓存 compile 和 link 的输出，并在每次命中缓存时重放。无效的追踪设置则不同：开启 `GOBUILDD_TRACE` 或 dispatch 时，`gobuildd toolexec` 不运行工具，在 stderr 上打印指明该变量的错误并以 2 退出，因此构建在第一个工具处停止。失败的工具不会被缓存，所以该错误不会被重放。格式错误的 `TRACEPARENT` 仍然只是警告。工具无法启动时，错误会写入 stderr，构建也会失败。
+
+即使没有开启追踪，串行编译和远程分发也能记录警告。首次出现警告时，`toolexec` 依次尝试用 `GOBUILDD_TRACE_SESSION_DIR`、`GOBUILDD_TRACE_KEY` 和有效 `TRACEPARENT` 中的 trace ID 定位会话。它将 WARN 及以上级别的日志追加到会话目录中的 `warnings.log`（上限 64 KiB，之后追加一行 "further warnings dropped"）。无法定位会话或写入失败时，警告会被静默丢弃。使用相同的会话设置运行 `gobuildd trace export` 即可一次性打印并删除日志，即使没有 span 或 span 导出失败也一样。如果 `TRACEPARENT` 格式错误，导出命令仍会打印通过目录或会话键定位到的警告，并保留 span，直到你修正或取消设置该变量。
+
+`prog` 和 `trace` 会将运行时警告写入 stderr。三个命令都使用 Go 的 `log/slog`，每条日志占一行，以命令名为前缀。在自定义包装器中使用 gobuildd 拦截器时，请在运行拦截器链之前设置默认日志处理器，避免诊断信息进入工具的 stdout 和 stderr。例如，使用公开的 [warnlog](warnlog) 包和会话目录 `dir` 调用 `slog.SetDefault(slog.New(warnlog.NewHandler(warnlog.New(dir), "mytool: ")))`。
 
 ### GOCACHEPROG span
 

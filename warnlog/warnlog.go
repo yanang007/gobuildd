@@ -1,4 +1,6 @@
-package tracing
+// Package warnlog collects warnings from tools that must leave stderr
+// untouched. Go caches compiler output and replays it on cache hits.
+package warnlog
 
 import (
 	"bytes"
@@ -7,33 +9,28 @@ import (
 	"path/filepath"
 )
 
-// Warnings of processes whose stderr must stay untouched (toolexec: go
-// caches a compile's or link's output and replays it on every cache hit)
-// are appended to warningsFile in the session directory, up to
-// warningsLimit bytes; then warningsDropped is appended once and later
-// warnings are dropped. `trace export` prints the file and removes it.
 const (
 	warningsFile    = "warnings.log"
 	warningsLimit   = 64 << 10
 	warningsDropped = "gobuildd trace: further warnings dropped\n"
 )
 
-// WarnLog returns a writer that appends to warnings.log in session directory
+// New returns a writer that appends to warnings.log in session directory
 // dir, creating both when missing, and stops at a 64 KiB cap. With dir
 // empty, or when the file cannot be written, warnings are dropped. Write
 // never fails, so a warning can never fail the caller. Each Write is meant
 // to be one whole warning; concurrent processes may overshoot the cap a
 // little.
-func WarnLog(dir string) io.Writer {
+func New(dir string) io.Writer {
 	if dir == "" {
 		return io.Discard
 	}
-	return warnLog(filepath.Join(dir, warningsFile))
+	return writer(filepath.Join(dir, warningsFile))
 }
 
-type warnLog string
+type writer string
 
-func (path warnLog) Write(p []byte) (int, error) {
+func (path writer) Write(p []byte) (int, error) {
 	if err := os.MkdirAll(filepath.Dir(string(path)), 0o777); err != nil {
 		return len(p), nil
 	}
@@ -75,19 +72,21 @@ func endsWithDropped(path string, size int64) bool {
 	return bytes.Equal(tail, []byte(warningsDropped))
 }
 
-// printWarnings copies warnings.log of session directory dir (at most the
-// cap and the dropped line) to c.Warn and removes it. The warnings are
-// shown once, even when the export that follows fails and keeps the spans.
-func (c Config) printWarnings(dir string) {
+// Drain copies up to 64 KiB plus the truncation notice from warnings.log
+// to dst and removes the file, even if dst is nil or fails. Call it after
+// all writers have finished. An empty dir disables both New and Drain.
+func Drain(dir string, dst io.Writer) {
+	if dir == "" {
+		return
+	}
 	path := filepath.Join(dir, warningsFile)
 	f, err := os.Open(path)
 	if err != nil {
 		return
 	}
-	b, _ := io.ReadAll(io.LimitReader(f, warningsLimit+int64(len(warningsDropped))))
-	f.Close()
-	if c.Warn != nil && len(b) > 0 {
-		c.Warn.Write(b)
+	if dst != nil {
+		io.Copy(dst, io.LimitReader(f, warningsLimit+int64(len(warningsDropped))))
 	}
+	f.Close()
 	os.Remove(path)
 }

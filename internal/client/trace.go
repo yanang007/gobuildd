@@ -3,8 +3,7 @@ package client
 import (
 	"context"
 	"errors"
-	"fmt"
-	"io"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -231,8 +230,8 @@ func sizeAttr(n int64) tracing.Attr {
 }
 
 // flush ends the session span and spools it with every child span. Failures
-// are only warned about on errOut: tracing never changes prog's behaviour.
-func (t *tracer) flush(errOut io.Writer) {
+// are only logged: tracing never changes prog's behaviour.
+func (t *tracer) flush() {
 	if t == nil {
 		return
 	}
@@ -247,6 +246,6 @@ func (t *tracer) flush(errOut io.Writer) {
 		spans = append(spans, sess)
 	}
 	if err := t.cfg.Record(spans...); err != nil {
-		fmt.Fprintf(errOut, "gobuildd trace: warning: writing prog spans: %v\n", err)
+		slog.Warn("writing prog spans", "err", err)
 	}
 }

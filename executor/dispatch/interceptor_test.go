@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/internal/diagnostics"
 	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
@@ -164,6 +165,8 @@ func TestInterceptorRefusesWithoutPlatform(t *testing.T) {
 // the compile view other interceptors already parsed. Compile caches the
 // parse error, so a second parse would show up as a different error value.
 func TestInterceptorReadsTheCachedCompileParse(t *testing.T) {
+	var warnings bytes.Buffer
+	defer diagnostics.Install(&warnings, "")()
 	var outerErr error
 	outer := func(ctx context.Context, inv *toolexec.Invocation, next toolexec.Handler) toolexec.Result {
 		ev := inv.Event()
@@ -183,5 +186,8 @@ func TestInterceptorReadsTheCachedCompileParse(t *testing.T) {
 	}
 	if got := reported.Decision(); got != "fallback:unknown_flag:-newflag" {
 		t.Errorf("decision = %q", got)
+	}
+	if bytes.Count(warnings.Bytes(), []byte("level=WARN")) != 1 || !bytes.Contains(warnings.Bytes(), []byte("decision=fallback:unknown_flag")) {
+		t.Errorf("want one fallback warning, got %q", warnings.String())
 	}
 }

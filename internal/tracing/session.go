@@ -2,11 +2,11 @@ package tracing
 
 import (
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +15,9 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/yanang007/gobuildd/internal/conf"
 	"github.com/yanang007/gobuildd/protocol/gocache/fsx"
+	"github.com/yanang007/gobuildd/warnlog"
 )
 
 // Exporter sends finished spans to a trace backend.
@@ -30,7 +32,7 @@ type Config struct {
 	// (GOBUILDD_TRACE_SESSION_DIR). Otherwise each session is a
 	// subdirectory of BaseDir.
 	SessionDir string
-	BaseDir    string // GOBUILDD_TRACE_BASE_DIR, default DefaultBaseDir()
+	BaseDir    string // GOBUILDD_TRACE_BASE_DIR, default conf.DefaultBaseDir()
 	// Key (GOBUILDD_TRACE_KEY) derives the outermost span ID, the trace ID
 	// when there is no parent, and the session directory name.
 	Key     string
@@ -50,9 +52,9 @@ type Config struct {
 	// address in a backend, with {trace_id} replaced by the trace ID. Export
 	// reports it instead of the bare trace ID.
 	URLTemplate string
-	// Warn receives warnings that do not stop the operation, such as a
-	// non-empty GOBUILDD_TRACE_SESSION_DIR. Nil discards them.
-	Warn io.Writer
+	// Report receives the export summary and the contents of warnings.log.
+	// Nil suppresses both. Runtime warnings use slog.
+	Report io.Writer
 	// Rusage (GOBUILDD_TRACE_RUSAGE) adds the CPU time and peak memory of
 	// the child process, as executor/rusage measures it, to tool and
 	// `trace exec` spans.
@@ -67,26 +69,11 @@ const (
 	DefaultExportConcurrency = 4
 )
 
-// DefaultBaseDir is <tmp>/gobuildd-trace.
-func DefaultBaseDir() string {
-	return filepath.Join(os.TempDir(), "gobuildd-trace")
-}
-
 // SessionDirFor returns the session directory for a trace: SessionDir if
 // set, else BaseDir named after the hash of Key, else after the trace ID.
 func (c Config) SessionDirFor(traceID trace.TraceID) string {
-	if c.SessionDir != "" {
-		return c.SessionDir
-	}
-	base := c.BaseDir
-	if base == "" {
-		base = DefaultBaseDir()
-	}
-	if c.Key != "" {
-		h := sha256.Sum256([]byte("gobuildd trace session\x00" + c.Key))
-		return filepath.Join(base, "key-"+hex.EncodeToString(h[:16]))
-	}
-	return filepath.Join(base, traceID.String())
+	session := conf.SessionEnv{SessionDir: c.SessionDir, BaseDir: c.BaseDir, Key: c.Key}
+	return session.DirFor(traceID)
 }
 
 // NewSpan returns a span named name, started now, as a child of parent
@@ -145,16 +132,16 @@ func (c Config) isOpen(sc trace.SpanContext) bool {
 func (c Config) Begin(parent trace.SpanContext, name string, attrs []Attr) (trace.SpanContext, error) {
 	s, flags, outermost := c.beginSpan(parent, name, attrs)
 	dir := c.SessionDirFor(s.TraceID)
-	if outermost && c.SessionDir != "" && c.Warn != nil {
+	if outermost && c.SessionDir != "" {
 		if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
-			fmt.Fprintf(c.Warn, "gobuildd trace: warning: GOBUILDD_TRACE_SESSION_DIR %s is not empty; using it anyway\n", dir)
+			slog.Warn("GOBUILDD_TRACE_SESSION_DIR is not empty, using it anyway", "dir", dir)
 		}
 	}
 	// An open record with the same span ID is left by a crashed run with the
 	// same Key: it is replaced, so the span starts now.
 	path := openPath(dir, s)
-	if _, err := os.Stat(path); err == nil && c.Warn != nil {
-		fmt.Fprintf(c.Warn, "gobuildd trace: warning: span %s is still open from an earlier run; restarting it\n", s.SpanID)
+	if _, err := os.Stat(path); err == nil {
+		slog.Warn("restarting span still open from an earlier run", "span", s.SpanID)
 	}
 	err := fsx.WriteReplace(path, func(w io.Writer) error { return WriteOTLP(w, []Span{s}) })
 	if err != nil {
@@ -268,7 +255,8 @@ func (c Config) EndStatus(cur trace.SpanContext, attrs []Attr, status Status) (p
 // spans was sent by every exporter, so a failed export keeps only the files
 // of the failed batches for a later export.
 func (c Config) Export(dir string) error {
-	c.printWarnings(dir)
+	// Report warnings once, even if some spans need a later export.
+	warnlog.Drain(dir, c.Report)
 	sess, readErr := readSession(dir)
 	batches := c.batches(sess, time.Now())
 	if len(batches) == 0 {
@@ -321,11 +309,11 @@ func (c Config) Export(dir string) error {
 	return errors.Join(readErr, errors.Join(rmErrs...))
 }
 
-// reportExport prints to Warn, for each trace in the exported batches, how
+// reportExport prints to Report, for each trace in the exported batches, how
 // many of its spans were exported and the trace (as a URLTemplate link when
 // set): one line per trace, in the order traces first appear.
 func (c Config) reportExport(batches []batch) {
-	if c.Warn == nil {
+	if c.Report == nil {
 		return
 	}
 	var order []trace.TraceID
@@ -343,7 +331,7 @@ func (c Config) reportExport(batches []batch) {
 		if c.URLTemplate != "" {
 			id = strings.ReplaceAll(c.URLTemplate, "{trace_id}", id)
 		}
-		fmt.Fprintf(c.Warn, "gobuildd trace: exported %d spans of trace %s\n", counts[tid], id)
+		fmt.Fprintf(c.Report, "gobuildd trace: exported %d spans of trace %s\n", counts[tid], id)
 	}
 }
 
@@ -426,7 +414,7 @@ func (c Config) sendBatches(batches []batch) []error {
 func (c Config) ExportAll() error {
 	base := c.BaseDir
 	if base == "" {
-		base = DefaultBaseDir()
+		base = conf.DefaultBaseDir()
 	}
 	entries, err := os.ReadDir(base)
 	if errors.Is(err, fs.ErrNotExist) {

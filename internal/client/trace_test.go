@@ -58,7 +58,7 @@ func traced(t *testing.T, opts client.Options, skip ...string) (client.Options, 
 	for _, s := range skip {
 		environ = append(environ, "GOBUILDD_TRACE_SKIP="+s)
 	}
-	cfg, err := tracing.ConfigFromEnviron(environ, nil)
+	cfg, err := tracing.ConfigFromEnviron(environ)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestTracingFailureKeepsProtocolAndStatsLine(t *testing.T) {
 	if stats["get"] != "1" || stats["miss"] != "1" || stats["put"] != "1" || stats["upload_ok"] != "1" {
 		t.Fatalf("stats %v", stats)
 	}
-	if !strings.Contains(s.stderr.String(), "gobuildd trace: warning") {
+	if !strings.Contains(s.stderr.String(), "gobuildd prog: level=WARN") {
 		t.Errorf("want a trace warning on stderr, got:\n%s", s.stderr.String())
 	}
 }

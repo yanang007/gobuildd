@@ -21,6 +21,7 @@ import (
 	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/internal/bundler"
 	"github.com/yanang007/gobuildd/internal/client"
+	"github.com/yanang007/gobuildd/internal/diagnostics"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
@@ -147,6 +148,7 @@ func start(t *testing.T, opts client.Options) *session {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	s := &session{t: t, in: inW, out: json.NewDecoder(bufio.NewReader(outR)), stderr: &syncBuffer{}, done: make(chan error, 1)}
+	t.Cleanup(diagnostics.Install(s.stderr, "gobuildd prog: "))
 	go func() {
 		err := client.Run(context.Background(), inR, outW, s.stderr, opts)
 		outW.Close()
@@ -295,7 +297,7 @@ func TestDrainTimeoutDropsPendingUploads(t *testing.T) {
 	if stats["upload_ok"] != "0" || stats["upload_fail"] != "2" {
 		t.Fatalf("both stuck uploads should be dropped and counted as failed, got %v", stats)
 	}
-	if !strings.Contains(s.stderr.String(), "dropped 2") {
+	if !strings.Contains(s.stderr.String(), "dropped=2") {
 		t.Fatalf("dropping uploads should be logged, stderr:\n%s", s.stderr.String())
 	}
 }
@@ -306,8 +308,13 @@ func TestFailedUploadIsCountedAndPutSucceeds(t *testing.T) {
 	if r := s.read(); r.ID != id || r.Err != "" || r.DiskPath == "" {
 		t.Fatalf("put should succeed when its upload fails, got %+v", r)
 	}
+	s.put("second")
+	s.read()
 	stats := s.close()
-	if stats["upload_ok"] != "0" || stats["upload_fail"] != "1" {
+	if got := s.stderr.String(); strings.Count(got, "level=WARN") != 1 || !strings.Contains(got, "server unavailable") {
+		t.Errorf("want only the first upload failure, got %q", got)
+	}
+	if stats["upload_ok"] != "0" || stats["upload_fail"] != "2" {
 		t.Fatalf("failed upload should be counted, got %v", stats)
 	}
 }

@@ -2,8 +2,7 @@ package client
 
 import (
 	"context"
-	"fmt"
-	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/cache/remote"
+	"github.com/yanang007/gobuildd/internal/diagnostics"
 	"github.com/yanang007/gobuildd/internal/dispatch"
 	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/tracing"
@@ -28,6 +28,7 @@ const traceEnv = "GOBUILDD_TRACE"
 // RunProg reads Config from the environment and serves one go command's
 // GOCACHEPROG session on the process's stdio.
 func RunProg() error {
+	defer diagnostics.Install(os.Stderr, "gobuildd prog: ")()
 	cfg, err := ConfigFromEnv()
 	if err != nil {
 		return err
@@ -56,7 +57,7 @@ func RunProg() error {
 		DispatchSpool: spool,
 	}
 	if cfg.Trace != "" {
-		opts.Trace, opts.TraceParent, err = progTrace(os.Environ(), os.Stderr)
+		opts.Trace, opts.TraceParent, err = progTrace(os.Environ())
 		if err != nil {
 			return err
 		}
@@ -86,24 +87,18 @@ func progDispatchSpool(env []string) (string, error) {
 // build at startup, naming the variable. TRACEPARENT still fails open: a
 // malformed one is a warning on stderr, and without a valid one the
 // returned parent is invalid, so nothing is recorded.
-func progTrace(env []string, stderr io.Writer) (tracing.Config, trace.SpanContext, error) {
-	cfg, err := tracing.ConfigFromEnviron(env, stderr)
+func progTrace(env []string) (tracing.Config, trace.SpanContext, error) {
+	cfg, err := tracing.ConfigFromEnviron(env)
 	if err != nil {
 		return tracing.Config{}, trace.SpanContext{}, err
 	}
 	parent, err := tracectx.FromEnviron(env)
 	if err != nil {
-		fmt.Fprintln(stderr, "gobuildd trace: warning:", err)
+		slog.Warn("trace", "err", err)
 		return tracing.Config{}, trace.SpanContext{}, nil
 	}
 	if !parent.IsValid() {
 		return tracing.Config{}, parent, nil
 	}
 	return cfg, parent, nil
-}
-
-func warnf(w io.Writer, format string, args ...any) {
-	if w != nil {
-		fmt.Fprintf(w, "gobuildd toolexec: "+format+"\n", args...)
-	}
 }

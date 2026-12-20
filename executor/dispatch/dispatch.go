@@ -15,7 +15,8 @@
 // the contract of protocol/toolexec: it never writes text of its own to the
 // tool's stdout or stderr, where only a kept remote compile's own output is
 // replayed, and it reports every Outcome, with any error, to
-// Options.Report.
+// Options.Report. Install a default slog handler that keeps warnings off
+// tool stdio. The interceptor logs each Outcome.Err itself.
 //
 // The package imports none of gobuildd's internal packages. The program
 // that builds the chain creates the Dispatcher once and injects the
@@ -29,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,7 +75,7 @@ type Options struct {
 	// reported in the Outcome and changes nothing else.
 	Record func(action executor.Action, blobs []Blob, res executor.Result) error
 	// Report, if set, receives the Outcome of every invocation the
-	// interceptor sees, for warnings and statistics. It must never write to
+	// interceptor sees, for decisions and statistics. It must never write to
 	// the tool's stdout or stderr.
 	Report func(Outcome)
 }
@@ -109,7 +111,11 @@ func (d *Dispatcher) Interceptor() toolexec.Interceptor {
 	return func(ctx context.Context, inv *toolexec.Invocation, next toolexec.Handler) toolexec.Result {
 		ev := inv.Event()
 		out := d.Try(ctx, &ev, inv.Env(), inv.Stdout(), inv.Stderr())
-		trace.SpanFromContext(ctx).SetAttributes(attribute.String(Attr, out.Decision()))
+		decision := out.Decision()
+		trace.SpanFromContext(ctx).SetAttributes(attribute.String(Attr, decision))
+		if out.Err != nil {
+			slog.Warn("dispatch", "decision", decision, "err", out.Err)
+		}
 		if d.report != nil {
 			d.report(out)
 		}

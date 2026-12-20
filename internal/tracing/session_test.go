@@ -9,6 +9,7 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/yanang007/gobuildd/internal/diagnostics"
 	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/tracing"
 )
@@ -112,7 +113,8 @@ func TestNonEmptySessionDirWarnsAndIsUsed(t *testing.T) {
 		t.Fatal(err)
 	}
 	var warn strings.Builder
-	cfg := tracing.Config{SessionDir: dir, Warn: &warn}
+	defer diagnostics.Install(&warn, "gobuildd trace: ")()
+	cfg := tracing.Config{SessionDir: dir}
 	sc, err := cfg.Begin(trace.SpanContext{}, "build", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +134,7 @@ func TestBeginRestartsStaleOpenSpanFromCrashedRun(t *testing.T) {
 	cfg, exp := newConfig(t)
 	cfg.Key = "job-42"
 	var warn strings.Builder
-	cfg.Warn = &warn
+	defer diagnostics.Install(&warn, "gobuildd trace: ")()
 	crashed, err := cfg.Begin(trace.SpanContext{}, "build", []tracing.Attr{{Key: "run", Value: tracing.String("1")}})
 	if err != nil {
 		t.Fatal(err)

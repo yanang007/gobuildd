@@ -4,6 +4,7 @@ package serial
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -30,12 +31,11 @@ type Config struct {
 	// Timeout bounds the time without a successful lock acquisition in the group.
 	// The default is ten minutes.
 	Timeout envx.Duration `env:"GOBUILDD_SERIAL_TIMEOUT"`
-	// Warn receives errors outside the tool's stdio. It may be nil.
-	Warn func(error) `env:"-"`
 }
 
 // Interceptor serializes each selected group independently. Place it inside
 // remote dispatch so only local compiles and fallbacks wait.
+// Install a default slog handler that keeps warnings off tool stdio.
 func Interceptor(cfg Config) toolexec.Interceptor {
 	if cfg.Group == nil {
 		cfg.Group = cfg.Packages.SelectIndex
@@ -55,22 +55,18 @@ func Interceptor(cfg Config) toolexec.Interceptor {
 			return next(ctx, inv)
 		}
 		if ev.WorkDir == "" {
-			if cfg.Warn != nil {
-				cfg.Warn(fmt.Errorf("%s: cannot identify Go work directory from compile outputs", pkg))
-			}
+			slog.Warn("serial: cannot identify Go work directory from compile outputs", "package", pkg)
 			return next(ctx, inv)
 		}
 		start := time.Now()
 		lock, err := acquire(ctx, ev.WorkDir, group, timeout)
 		trace.SpanFromContext(ctx).SetAttributes(attribute.Int64("gobuildd.serial.wait_ms", time.Since(start).Milliseconds()))
 		if err != nil {
-			if cfg.Warn != nil {
-				cfg.Warn(fmt.Errorf("%s (group %d): %w", pkg, group, err))
-			}
+			slog.Warn("serial: lock failed", "package", pkg, "group", group, "err", err)
 		} else {
 			defer func() {
-				if err := lock.Unlock(); err != nil && cfg.Warn != nil {
-					cfg.Warn(fmt.Errorf("%s: unlock: %w", pkg, err))
+				if err := lock.Unlock(); err != nil {
+					slog.Warn("serial: unlock failed", "package", pkg, "group", group, "err", err)
 				}
 			}()
 		}

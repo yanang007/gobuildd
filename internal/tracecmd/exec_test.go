@@ -44,7 +44,7 @@ func TestMain(m *testing.M) {
 	case mode == "trace":
 		next, _ := os.LookupEnv(childEnv + "_NEXT")
 		os.Setenv(childEnv, next)
-		os.Exit(tracecmd.Run(os.Args[1:], tracecmd.Options{Environ: os.Environ(), Stdout: os.Stdout, Stderr: os.Stderr}))
+		os.Exit(tracecmd.Main(os.Args[1:]))
 	}
 	os.Exit(m.Run())
 }

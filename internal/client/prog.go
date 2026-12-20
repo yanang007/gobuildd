@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"runtime"
 	"strings"
 	"sync"
@@ -148,7 +149,7 @@ func Run(ctx context.Context, in io.Reader, out, errOut io.Writer, opts Options)
 	if err == nil && !s.closed {
 		// EOF without close: still give pending uploads their chance.
 		s.drain()
-		s.tr.flush(errOut)
+		s.tr.flush()
 	}
 	return err
 }
@@ -298,7 +299,7 @@ func (s *session) skips(k gocache.Kind) bool {
 func (s *session) Close(context.Context) error {
 	s.closed = true
 	s.printStats(s.errOut, s.drain())
-	s.tr.flush(s.errOut)
+	s.tr.flush()
 	return nil
 }
 
@@ -395,7 +396,7 @@ func (s *session) finishUpload(actionID []byte, k gocache.Kind, err error) {
 	s.stats.uploadFail.Add(1)
 	if !s.loggedFail {
 		s.loggedFail = true
-		fmt.Fprintf(s.errOut, "gobuildd upload: %x: %v (further failures are only counted)\n", actionID, err)
+		slog.Warn("upload failed (further failures are only counted)", "action_id", fmt.Sprintf("%x", actionID), "err", err)
 	}
 }
 
@@ -412,7 +413,7 @@ func (s *session) drain() time.Duration {
 		n := s.pending
 		s.stats.uploadFail.Add(n)
 		s.upMu.Unlock()
-		fmt.Fprintf(s.errOut, "gobuildd upload: drain timed out after %s, dropped %d pending uploads\n", s.opts.DrainTimeout, n)
+		slog.Warn("upload drain timed out", "timeout", s.opts.DrainTimeout, "dropped", n)
 	}
 	return time.Since(begin)
 }

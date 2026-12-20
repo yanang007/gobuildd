@@ -2,7 +2,6 @@ package tracing
 
 import (
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/yanang007/gobuildd/envx"
@@ -67,19 +66,18 @@ func (o OTLPEnv) Exporter() (*HTTPExporter, error) {
 	return HTTPExporterFromEnv(func(k string) string { return values[k] })
 }
 
-// Config returns the Config e describes, with warnings going to warn:
+// Config returns the Config e describes:
 // attributes from GOBUILDD_TRACE_ATTRS plus gobuildd.node_tag from
 // GOBUILDD_NODE_TAG, exporters from GOBUILDD_TRACE_FILE and the OTLP
 // variables. An invalid OTLP setting is an error naming the variable, and
 // the returned Config is then the zero Config.
-func (e EnvConfig) Config(warn io.Writer) (Config, error) {
+func (e EnvConfig) Config() (Config, error) {
 	c := Config{
 		SessionDir:  e.SessionDir,
 		BaseDir:     e.BaseDir,
 		Key:         e.Key,
 		Service:     e.Service,
 		Attrs:       []Attr(e.Attrs),
-		Warn:        warn,
 		Rusage:      bool(e.Rusage),
 		Batch:       int(e.Batch),
 		Concurrency: int(e.Concurrency),
@@ -107,12 +105,12 @@ func (e EnvConfig) Config(warn io.Writer) (Config, error) {
 // EnvConfig.Config. Any invalid value is an error naming the variable, and
 // the returned Config is then the zero Config: a config is never half
 // read. Only the commands' assembly code calls it.
-func ConfigFromEnviron(environ []string, warn io.Writer) (Config, error) {
+func ConfigFromEnviron(environ []string) (Config, error) {
 	var e EnvConfig
 	if err := envx.ParseEnviron(&e, environ); err != nil {
 		return Config{}, err
 	}
-	return e.Config(warn)
+	return e.Config()
 }
 
 // ParseAttr parses one "key=value" attribute.

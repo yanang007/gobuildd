@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yanang007/gobuildd/internal/diagnostics"
 	"github.com/yanang007/gobuildd/internal/tracecmd"
 )
 
@@ -47,6 +48,7 @@ func (s *shell) environ() []string {
 func (s *shell) run(args ...string) (stdout, stderr string) {
 	s.t.Helper()
 	var out, errb bytes.Buffer
+	defer diagnostics.Install(&errb, "gobuildd trace: ")()
 	code := tracecmd.Run(args, tracecmd.Options{Environ: s.environ(), Stdout: &out, Stderr: &errb})
 	if code != 0 {
 		s.t.Fatalf("trace %v: exit %d\n%s", args, code, errb.String())
@@ -86,6 +88,38 @@ func TestBeginEndPrintsTheParentChainUnderIncomingTraceparent(t *testing.T) {
 	}
 }
 
+func TestExportWithMalformedParentDrainsOnlyWarnings(t *testing.T) {
+	for _, setting := range []string{"GOBUILDD_TRACE_SESSION_DIR", "GOBUILDD_TRACE_KEY"} {
+		t.Run(setting, func(t *testing.T) {
+			base := t.TempDir()
+			file := filepath.Join(t.TempDir(), "trace.jsonl")
+			sh := newShell(t, "GOBUILDD_TRACE_BASE_DIR="+base, "GOBUILDD_TRACE_FILE="+file)
+			sh.env[setting] = "job"
+			if setting == "GOBUILDD_TRACE_SESSION_DIR" {
+				sh.env[setting] = filepath.Join(base, "session")
+			}
+			tp := sh.export("begin", "-n", "job")
+			entries, err := os.ReadDir(base)
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("expected one session: %v, %v", entries, err)
+			}
+			if err := os.WriteFile(filepath.Join(base, entries[0].Name(), "warnings.log"), []byte("tool warning\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			sh.env["TRACEPARENT"] = "malformed"
+			for _, want := range []int{1, 0} {
+				out, stderr := sh.run("export")
+				if out != "" || strings.Count(stderr, "tool warning\n") != want || !strings.Contains(stderr, "invalid TRACEPARENT") {
+					t.Errorf("want %d tool warnings and a parent warning, got %q, %q", want, out, stderr)
+				}
+			}
+			sh.env["TRACEPARENT"] = tp
+			sh.export("end", "--export")
+			spansByName(t, file, 1)
+		})
+	}
+}
+
 func TestFailuresWarnExitZeroAndKeepTraceparent(t *testing.T) {
 	// A regular file where the session dir should be: nothing can be written.
 	notADir := filepath.Join(t.TempDir(), "file")
@@ -110,7 +144,7 @@ func TestFailuresWarnExitZeroAndKeepTraceparent(t *testing.T) {
 			if out != c.traceparent {
 				t.Errorf("printed %q, want the unchanged %q", out, c.traceparent)
 			}
-			if !strings.Contains(stderr, "warning") {
+			if !strings.Contains(stderr, "level=WARN") {
 				t.Errorf("stderr %q, want a warning", stderr)
 			}
 		})
@@ -287,7 +321,7 @@ func TestExportWithExporterDownWarnsAndExitsZero(t *testing.T) {
 	sh := newShell(t, "OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:1")
 	sh.export("begin", "-n", "build")
 	out, stderr := sh.run("end", "--export")
-	if out != "" || !strings.Contains(stderr, "warning") {
+	if out != "" || !strings.Contains(stderr, "level=WARN") {
 		t.Errorf("end --export with the exporter down printed %q, stderr %q", out, stderr)
 	}
 }
@@ -444,7 +478,7 @@ func TestExportOfAnOpenSpanIncludesSetAttributes(t *testing.T) {
 func TestSetWithoutAnOpenSpanWarnsAndExitsZero(t *testing.T) {
 	for _, tp := range []string{"", jenkins} {
 		sh := newShell(t, "TRACEPARENT="+tp)
-		if out, stderr := sh.run("set", "-a", "k=v"); out != "" || !strings.Contains(stderr, "warning") {
+		if out, stderr := sh.run("set", "-a", "k=v"); out != "" || !strings.Contains(stderr, "level=WARN") {
 			t.Errorf("set under %q printed %q, stderr %q; want nothing and a warning", tp, out, stderr)
 		}
 	}

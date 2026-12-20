@@ -54,10 +54,11 @@ func execCmd(args []string, opts Options, cfg tracing.Config) int {
 		// environment. The preset only adds valid values to settings Run
 		// has already checked.
 		var err error
-		if cfg, err = tracing.ConfigFromEnviron(env, opts.Stderr); err != nil {
+		if cfg, err = tracing.ConfigFromEnviron(env); err != nil {
 			configError(opts.Stderr, "exec", err)
 			return 2
 		}
+		cfg.Report = opts.Stderr
 	}
 	return execSpan(argv, sf, opts, cfg)
 }
@@ -68,7 +69,7 @@ func execSpan(argv []string, sf SpanFlags, opts Options, cfg tracing.Config) int
 	environ := opts.Environ
 	tp, beginErr := Begin(opts.Environ, cfg, sf, BeginFlags{})
 	if beginErr != nil {
-		warn(opts.Stderr, "exec", beginErr)
+		warn("exec", beginErr)
 	} else {
 		environ = append(append([]string(nil), opts.Environ...), tracectx.TraceparentEnv+"="+tp)
 	}
@@ -92,7 +93,7 @@ func execSpan(argv []string, sf SpanFlags, opts Options, cfg tracing.Config) int
 	status := tracing.ExitStatus(res.ExitCode, runErr)
 	_, err := closeSpan(environ, cfg, attrs, usage, status, func(outermost bool) bool { return outermost })
 	if err != nil {
-		warn(opts.Stderr, "exec", err)
+		warn("exec", err)
 	}
 	return res.ExitCode
 }

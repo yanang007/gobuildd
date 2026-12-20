@@ -1,7 +1,7 @@
 package client
 
 import (
-	"io"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -15,11 +15,10 @@ import (
 
 // newDispatcher returns the dispatcher (ADR 0010) for cfg, a config that
 // loadDispatch has already validated. Toolexec builds it once, when it
-// assembles the chain. Each outcome's error goes to warn, and each decision
-// other than local is appended to the dispatch spool at spool for `gobuildd
-// prog`'s stats line. With GOBUILDD_EXEC_DEBUG_RECORD set, every action that
-// ran remotely is recorded there by execrecord.
-func newDispatcher(cfg dispatch.Config, warn io.Writer, spool string) *rdispatch.Dispatcher {
+// assembles the chain. It appends each non-local decision to the dispatch
+// spool for the stats line of `gobuildd prog`. With GOBUILDD_EXEC_DEBUG_RECORD
+// set, every action that ran remotely is recorded there by execrecord.
+func newDispatcher(cfg dispatch.Config, spool string) *rdispatch.Dispatcher {
 	o := rdispatch.Options{
 		Select: func(pkg string) bool {
 			_, ok := cfg.Packages.Select(pkg)
@@ -29,12 +28,9 @@ func newDispatcher(cfg dispatch.Config, warn io.Writer, spool string) *rdispatch
 		QueueTimeout: time.Duration(cfg.QueueTimeout),
 		Report: func(out rdispatch.Outcome) {
 			decision := out.Decision()
-			if out.Err != nil {
-				warnf(warn, "dispatch %s: %v", decision, out.Err)
-			}
 			if decision != "local" {
 				if err := dispatch.AppendRecord(spool, decision); err != nil {
-					warnf(warn, "dispatch spool: %v", err)
+					slog.Warn("dispatch spool", "err", err)
 				}
 			}
 		},

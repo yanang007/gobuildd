@@ -71,11 +71,11 @@ func goPreset(environ []string, self string, stderr io.Writer) []string {
 	gocache, err := goEnvGOCACHE(environ)
 	if err != nil {
 		// A go deeper in the command may still run; set everything.
-		warn(stderr, "exec", fmt.Errorf("go env GOCACHE: %w", err))
+		warn("exec", fmt.Errorf("go env GOCACHE: %w", err))
 	}
 	toolexec := self
 	if goflags, _ := envx.Lookup(environ, "GOFLAGS"); !hasToolexec(goflags) {
-		toolexec = toolexecPath(self, newAliasMaker(environ), stderr)
+		toolexec = toolexecPath(self, newAliasMaker(environ))
 	}
 	env, notes := GoEnv(environ, self, toolexec, gocache)
 	for _, n := range notes {
@@ -88,11 +88,10 @@ func goPreset(environ []string, self string, stderr io.Writer) []string {
 // alias of self that m makes, so that cmd/go passes long command lines in
 // response files, or self with a one-line note on stderr when the alias
 // cannot be made.
-func toolexecPath(self string, m aliasMaker, stderr io.Writer) string {
+func toolexecPath(self string, m aliasMaker) string {
 	alias, err := m.make(self)
 	if err != nil {
-		msg := strings.ReplaceAll(err.Error(), "\n", " ")
-		fmt.Fprintf(stderr, "gobuildd trace exec: cannot create the compile alias of gobuildd, so long command lines may fail: %s\n", msg)
+		warn("exec", fmt.Errorf("cannot create the compile alias of gobuildd, so long command lines may fail: %w", err))
 		return self
 	}
 	return alias

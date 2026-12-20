@@ -22,7 +22,7 @@ func TestActionIDStringMatchesGoBuildID(t *testing.T) {
 }
 
 func TestTraceSkipDropsListedSpanTypes(t *testing.T) {
-	cfg, err := tracing.ConfigFromEnviron([]string{"GOBUILDD_TRACE_SKIP= cache.get.hit,cache.upload ,"}, nil)
+	cfg, err := tracing.ConfigFromEnviron([]string{"GOBUILDD_TRACE_SKIP= cache.get.hit,cache.upload ,"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestTraceSkipDropsListedSpanTypes(t *testing.T) {
 			t.Errorf("Skip(%q) = %v, want %v", typ, got, want)
 		}
 	}
-	none, _ := tracing.ConfigFromEnviron(nil, nil)
+	none, _ := tracing.ConfigFromEnviron(nil)
 	if none.Skip("cache.get.hit") {
 		t.Error("without GOBUILDD_TRACE_SKIP every span type should be recorded")
 	}

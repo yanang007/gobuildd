@@ -13,8 +13,9 @@
 //
 //   - It never rewrites or drops the tool's stdout or stderr. Teeing them
 //     is allowed; adding to them is not.
-//   - It reports its own warnings through a logger or writer injected when
-//     it is built, never through the Invocation's Stdout or Stderr.
+//   - It keeps its warnings off the Invocation's Stdout and Stderr. When
+//     using gobuildd interceptors, the program must install a default slog
+//     handler that keeps diagnostics off both streams before running the chain.
 //   - The Invocation is read-only. To run something other than the tool
 //     (for example to dispatch it elsewhere), it returns its own Result
 //     instead of calling next.
