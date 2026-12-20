@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-20
+
+### Changed
+
+- Client commands now use Go's `log/slog` for runtime warnings. With only serial compilation enabled, `gobuildd toolexec` skips tracing setup. Dispatch still validates tracing settings. On the first warning, `toolexec` looks up the session and appends to its `warnings.log` if available, keeping diagnostics out of cached tool output.
+- **Go API (unstable)** — The `serial.Config.Warn` callback has been removed. Wrappers that use the interceptors should install a default logger with `slog.SetDefault` before running the chain. The new public `warnlog.NewHandler` accepts a writer and a command prefix. Use `warnlog.New(dir)` as the writer to keep warnings in the session directory.
+
+### Fixed
+
+- With a malformed `TRACEPARENT`, `gobuildd trace export` now prints and removes warnings when an explicit session directory or key identifies the session. Spans remain available for export after you fix or unset `TRACEPARENT`.
+
+### Added
+
+- `go run ./bench/client` measures warning handling, interceptor setup and end-to-end tool startup on Windows, macOS and Linux. The client benchmarks workflow publishes a report and raw samples for each platform.
+
 ## [0.13.0] - 2026-12-20
 
 ### Added
@@ -235,6 +250,7 @@ Configuration changes break compatibility with v0.1.0.
 
 - Initial release: `gocached prog` GOCACHEPROG client and `gocached serve` HTTP cache server.
 
+[0.13.1]: https://github.com/yanang007/gobuildd/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/yanang007/gobuildd/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/yanang007/gobuildd/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/yanang007/gobuildd/compare/v0.10.2...v0.11.0
