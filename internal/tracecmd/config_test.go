@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yanang007/gobuildd/internal/diagnostics"
 	"github.com/yanang007/gobuildd/internal/tracecmd"
 )
 
@@ -36,6 +37,7 @@ func TestInvalidSettingExits2(t *testing.T) {
 
 func TestMalformedTraceparentOnlyWarns(t *testing.T) {
 	var stdout, stderr bytes.Buffer
+	defer diagnostics.Install(&stderr, "gobuildd trace: ")()
 	code := tracecmd.Run([]string{"begin"}, tracecmd.Options{
 		Environ: []string{"GOBUILDD_TRACE_BASE_DIR=" + t.TempDir(), "TRACEPARENT=garbage"},
 		Stdout:  &stdout,
@@ -47,7 +49,7 @@ func TestMalformedTraceparentOnlyWarns(t *testing.T) {
 	if stdout.String() != "garbage\n" {
 		t.Errorf("stdout = %q, want the unchanged TRACEPARENT", stdout.String())
 	}
-	if !strings.Contains(stderr.String(), "warning") {
+	if !strings.Contains(stderr.String(), "level=WARN") {
 		t.Errorf("stderr = %q, want a warning", stderr.String())
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/yanang007/gobuildd/envx"
+	"github.com/yanang007/gobuildd/internal/diagnostics"
 )
 
 // fakeSelf writes a stand-in gobuildd binary and returns its path.
@@ -250,11 +251,12 @@ func TestToolexecPathFallsBackToSelfWithOneNote(t *testing.T) {
 	m, _ := testMaker(t)
 	m.cacheDir = func() (string, error) { return "", errors.New("no cache dir\nat all") }
 	var stderr bytes.Buffer
-	if got := toolexecPath(self, m, &stderr); got != self {
+	defer diagnostics.Install(&stderr, "gobuildd trace: ")()
+	if got := toolexecPath(self, m); got != self {
 		t.Errorf("toolexec %s, want self %s", got, self)
 	}
 	out := stderr.String()
-	if strings.Count(out, "\n") != 1 || !strings.HasPrefix(out, "gobuildd trace exec: ") || !strings.Contains(out, "long command lines may fail") {
+	if strings.Count(out, "\n") != 1 || !strings.HasPrefix(out, "gobuildd trace: level=WARN") || !strings.Contains(out, "long command lines may fail") {
 		t.Errorf("stderr %q, want one note that long command lines may fail", out)
 	}
 }
@@ -263,7 +265,8 @@ func TestToolexecPathIsTheAliasWithoutANote(t *testing.T) {
 	self := fakeSelf(t)
 	m, base := testMaker(t)
 	var stderr bytes.Buffer
-	got := toolexecPath(self, m, &stderr)
+	defer diagnostics.Install(&stderr, "gobuildd trace: ")()
+	got := toolexecPath(self, m)
 	if !strings.HasPrefix(got, base) || filepath.Base(got) != aliasFile() {
 		t.Errorf("toolexec %s, want the alias under %s", got, base)
 	}
@@ -317,6 +320,7 @@ func cacheBase(base string) string {
 func TestGoPresetInjectsToolexecThroughTheAlias(t *testing.T) {
 	base := filepath.Join(t.TempDir(), "cache with spaces")
 	var stderr bytes.Buffer
+	defer diagnostics.Install(&stderr, "gobuildd trace: ")()
 	// A binary that is not running: Windows cannot delete a hardlink
 	// to a running one, such as the test binary.
 	env := goPreset(cacheEnviron(base), fakeSelf(t), &stderr)

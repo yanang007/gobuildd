@@ -70,7 +70,7 @@ func TestTraceExecReturnsTheExitCodeAndExports(t *testing.T) {
 
 func TestTraceBadTraceparentFailsOpen(t *testing.T) {
 	out, stderr := gobuilddTrace(t, []string{"GOBUILDD_TRACE_BASE_DIR=" + t.TempDir(), "TRACEPARENT=bogus"}, "begin", "-n", "x")
-	if out != "bogus" || !strings.Contains(stderr, "warning") {
+	if out != "bogus" || !strings.Contains(stderr, "gobuildd trace: level=WARN") {
 		t.Errorf("printed %q, stderr %q; want the unchanged TRACEPARENT and a warning", out, stderr)
 	}
 }

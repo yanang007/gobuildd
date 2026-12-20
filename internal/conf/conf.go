@@ -2,7 +2,11 @@
 package conf
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/yanang007/gobuildd/envx"
@@ -51,6 +55,28 @@ type SessionEnv struct {
 	SessionDir string `env:"GOBUILDD_TRACE_SESSION_DIR"`
 	BaseDir    string `env:"GOBUILDD_TRACE_BASE_DIR"`
 	Key        string `env:"GOBUILDD_TRACE_KEY"`
+}
+
+// DefaultBaseDir is the parent of sessions without an explicit base dir.
+func DefaultBaseDir() string {
+	return filepath.Join(os.TempDir(), "gobuildd-trace")
+}
+
+// DirFor locates both spans and warnings. An explicit directory takes
+// precedence over a session key, which takes precedence over the trace ID.
+func (e SessionEnv) DirFor(traceID [16]byte) string {
+	if e.SessionDir != "" {
+		return e.SessionDir
+	}
+	base := e.BaseDir
+	if base == "" {
+		base = DefaultBaseDir()
+	}
+	if e.Key != "" {
+		h := sha256.Sum256([]byte("gobuildd trace session\x00" + e.Key))
+		return filepath.Join(base, "key-"+hex.EncodeToString(h[:16]))
+	}
+	return filepath.Join(base, hex.EncodeToString(traceID[:]))
 }
 
 // KindSet is a GOBUILDD_SKIP_KINDS list: comma-separated kind names. "none"

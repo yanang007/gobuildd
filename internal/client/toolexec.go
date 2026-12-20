@@ -2,7 +2,9 @@ package client
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"log/slog"
 	"os"
 
 	"go.opentelemetry.io/otel/trace"
@@ -11,7 +13,7 @@ import (
 	toolusage "github.com/yanang007/gobuildd/executor/rusage"
 	"github.com/yanang007/gobuildd/executor/serial"
 	toolspan "github.com/yanang007/gobuildd/executor/tracing"
-	"github.com/yanang007/gobuildd/internal/conf"
+	"github.com/yanang007/gobuildd/internal/diagnostics"
 	"github.com/yanang007/gobuildd/internal/dispatch"
 	"github.com/yanang007/gobuildd/internal/toolexec"
 	"github.com/yanang007/gobuildd/internal/tracectx"
@@ -45,7 +47,8 @@ func RunToolexec(args []string) int {
 // the tool runs. With all interceptors off it expands response files and
 // runs the tool without parsing an Event (ADR 0006). Invalid tracing or
 // dispatch settings exit 2 before execution. A malformed TRACEPARENT or
-// invalid serial setting only warns.
+// invalid serial setting only warns. Toolexec controls the process logger
+// for the duration of the command and must not run concurrently.
 func Toolexec(args []string, o ToolexecOptions) int {
 	env := o.Env
 	if env == nil {
@@ -59,28 +62,32 @@ func Toolexec(args []string, o ToolexecOptions) int {
 	if traceOn || dispOn || serialOn {
 		// Every interceptor's config is parsed here, before any interceptor
 		// is built (ADR 0011), so none gets a partly valid config.
-		cfg, err := toolTraceConfig(env, traceOn || dispOn)
-		if err != nil {
-			return configError(o.Stderr, err)
+		defer diagnostics.Install(&toolWarnings{env: env}, "gobuildd toolexec: ")()
+		var cfg tracing.Config
+		// ADR 0007 requires dispatch to validate trace settings too.
+		if traceOn || dispOn {
+			var err error
+			cfg, err = tracing.ConfigFromEnviron(env)
+			if err != nil {
+				return configError(o.Stderr, err)
+			}
 		}
 		var dcfg dispatch.Config
 		if dispOn {
+			var err error
 			if dcfg, _, err = loadDispatch(env); err != nil {
 				return configError(o.Stderr, err)
 			}
 		}
-		parent, parentErr := tracectx.FromEnviron(env)
-		// Warnings go to the trace session's warnings.log, if there is a
-		// session, never to the tool's stderr.
-		cfg.Warn = warnLog(cfg, parent)
 		var scfg serial.Config
 		if serialOn {
 			if err := envx.ParseEnviron(&scfg, env); err != nil {
-				warnf(cfg.Warn, "serial disabled: %v", err)
+				slog.Warn("serial disabled", "err", err)
 				serialOn = false
 			}
 		}
 		if traceOn {
+			parent, parentErr := tracectx.FromEnviron(env)
 			var tp trace.TracerProvider
 			if parentErr == nil {
 				newTP := o.TracerProvider
@@ -96,10 +103,9 @@ func Toolexec(args []string, o ToolexecOptions) int {
 		}
 		if dispOn {
 			// go is the parent of prog and of every toolexec it runs.
-			ics = append(ics, newDispatcher(dcfg, cfg.Warn, dispatch.SpoolPath(os.Getppid())).Interceptor())
+			ics = append(ics, newDispatcher(dcfg, dispatch.SpoolPath(os.Getppid())).Interceptor())
 		}
 		if serialOn {
-			scfg.Warn = func(err error) { warnf(cfg.Warn, "serial: %v", err) }
 			ics = append(ics, serial.Interceptor(scfg))
 		}
 		if traceOn && cfg.Rusage {
@@ -111,19 +117,6 @@ func Toolexec(args []string, o ToolexecOptions) int {
 	})
 }
 
-// With only serialization enabled, read just the session location. An
-// unused exporter setting must not prevent compilation or silence warnings.
-func toolTraceConfig(env []string, full bool) (tracing.Config, error) {
-	if full {
-		return tracing.ConfigFromEnviron(env, nil)
-	}
-	var session conf.SessionEnv
-	if err := envx.ParseEnviron(&session, env); err != nil {
-		return tracing.Config{}, err
-	}
-	return tracing.Config{SessionDir: session.SessionDir, BaseDir: session.BaseDir, Key: session.Key}, nil
-}
-
 // exitConfig is the exit code of a tool not run because of an invalid
 // setting, as for misuse.
 const exitConfig = 2
@@ -133,7 +126,9 @@ const exitConfig = 2
 // so the error does not replay on later cache hits as a warning on the
 // tool's stderr would.
 func configError(stderr io.Writer, err error) int {
-	warnf(stderr, "%v", err)
+	if stderr != nil {
+		fmt.Fprintln(stderr, "gobuildd toolexec:", err)
+	}
 	return exitConfig
 }
 
@@ -151,7 +146,7 @@ func toolTracing(cfg tracing.Config, parent trace.SpanContext, tp trace.TracerPr
 	if err != nil {
 		return func(ctx context.Context, inv *ptoolexec.Invocation, next ptoolexec.Handler) ptoolexec.Result {
 			if !inv.Event().VersionProbe {
-				warnf(cfg.Warn, "trace: %v", err)
+				slog.Warn("trace", "err", err)
 			}
 			return next(ctx, inv)
 		}
@@ -162,16 +157,4 @@ func toolTracing(cfg tracing.Config, parent trace.SpanContext, tp trace.TracerPr
 	return func(ctx context.Context, inv *ptoolexec.Invocation, next ptoolexec.Handler) ptoolexec.Result {
 		return span(trace.ContextWithRemoteSpanContext(ctx, parent), inv, next)
 	}
-}
-
-// warnLog returns where toolexec's warnings go for cfg and the current
-// span cur (from TRACEPARENT): the capped warnings.log of the trace session
-// (from cur, GOBUILDD_TRACE_SESSION_DIR or GOBUILDD_TRACE_KEY), never the
-// tool's stderr, which go caches and replays on every cache hit. Without a
-// session the warnings are dropped.
-func warnLog(cfg tracing.Config, cur trace.SpanContext) io.Writer {
-	if !cur.IsValid() && cfg.SessionDir == "" && cfg.Key == "" {
-		return io.Discard
-	}
-	return tracing.WarnLog(cfg.SessionDirFor(cur.TraceID()))
 }

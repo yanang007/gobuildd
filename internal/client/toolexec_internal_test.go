@@ -4,17 +4,72 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/yanang007/gobuildd/internal/diagnostics"
 	"github.com/yanang007/gobuildd/internal/dispatch"
-	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/tracing"
 	ptoolexec "github.com/yanang007/gobuildd/protocol/toolexec"
 )
+
+func TestToolexecSetupOff(t *testing.T) {
+	opts := ToolexecOptions{Stderr: io.Discard, Env: []string{"GOBUILDD_SERIAL_PACKAGES=none"}}
+	// Missing tool stops Run before process creation.
+	if n := testing.AllocsPerRun(100, func() { Toolexec(nil, opts) }); n != 0 {
+		t.Fatalf("disabled setup took %g allocations", n)
+	}
+}
+
+func TestSerialAloneSkipsTracing(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "session")
+	var stderr bytes.Buffer
+	code := Toolexec(nil, ToolexecOptions{
+		Env:    []string{"GOBUILDD_SERIAL_PACKAGES=^example/", "GOBUILDD_TRACE_SESSION_DIR=" + dir, "GOBUILDD_TRACE_EXPORT_BATCH=0", "TRACEPARENT=bad"},
+		Stderr: &stderr,
+		TracerProvider: func(tracing.Config) (trace.TracerProvider, func()) {
+			t.Fatal("serial started a tracer provider")
+			return nil, nil
+		},
+	})
+	if code != 2 || stderr.String() != "gobuildd toolexec: missing tool\n" {
+		t.Errorf("serial rejected unrelated settings: exit %d, stderr %q", code, stderr.String())
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("quiet setup touched the session: %v", err)
+	}
+}
+
+func TestToolexecLogger(t *testing.T) {
+	old, writer, flags := slog.Default(), log.Writer(), log.Flags()
+	dir := t.TempDir()
+	env := []string{"GOBUILDD_TRACE=1", "GOBUILDD_TRACE_SESSION_DIR=" + t.TempDir()}
+	Toolexec(nil, ToolexecOptions{
+		Env:    env,
+		Stderr: io.Discard,
+		TracerProvider: func(cfg tracing.Config) (trace.TracerProvider, func()) {
+			slog.Info("discard")
+			// Both records must go to the directory in effect for the
+			// first enabled warning. Neither setup nor Info may resolve it.
+			env[1] = "GOBUILDD_TRACE_SESSION_DIR=" + dir
+			slog.Warn("one")
+			env[1] = "GOBUILDD_TRACE_SESSION_DIR=" + t.TempDir()
+			return cfg.TracerProvider(), func() { slog.Error("two") }
+		},
+	})
+	if old != slog.Default() || writer != log.Writer() || flags != log.Flags() {
+		t.Error("toolexec left a process logger installed")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "warnings.log"))
+	if err != nil || string(b) != "gobuildd toolexec: level=WARN msg=one\ngobuildd toolexec: level=ERROR msg=two\n" {
+		t.Errorf("warnings.log = %q, %v", b, err)
+	}
+}
 
 // runTraced runs ic on a compile of pkg inside a recorded tool span and
 // returns the result, whether next ran, and the span's gobuildd.dispatch.
@@ -51,7 +106,8 @@ func TestDispatchRecordsTheDecisionOnTheSpanAndInTheSpool(t *testing.T) {
 		t.Fatal(err)
 	}
 	var warn bytes.Buffer
-	ic := newDispatcher(cfg, &warn, spool).Interceptor()
+	defer diagnostics.Install(&warn, "")()
+	ic := newDispatcher(cfg, spool).Interceptor()
 	for _, c := range []struct{ pkg, want string }{
 		{"example/p", "fallback:no_url"}, // selected, but no GOBUILDD_EXEC_URL
 		{"other/q", "local"},
@@ -73,32 +129,6 @@ func TestDispatchRecordsTheDecisionOnTheSpanAndInTheSpool(t *testing.T) {
 	}
 	if warn.Len() != 0 {
 		t.Errorf("warnings %q, want none", warn.String())
-	}
-}
-
-const sessionTraceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
-
-// warnLogFor is the warnings writer Toolexec sets up for env.
-func warnLogFor(env []string) io.Writer {
-	cfg, _ := tracing.ConfigFromEnviron(env, nil)
-	cur, _ := tracectx.FromEnviron(env)
-	return warnLog(cfg, cur)
-}
-
-func TestWarningsGoToWarningsLogOfTheSession(t *testing.T) {
-	base := t.TempDir()
-	io.WriteString(warnLogFor([]string{"TRACEPARENT=" + sessionTraceparent, "GOBUILDD_TRACE_BASE_DIR=" + base}), "gobuildd toolexec: broken\n")
-	got, err := os.ReadFile(filepath.Join(base, sessionTraceparent[3:35], "warnings.log"))
-	if err != nil || string(got) != "gobuildd toolexec: broken\n" {
-		t.Errorf("warnings.log of the TRACEPARENT session = %q, %v", got, err)
-	}
-}
-
-func TestWarningsWithoutSessionAreDropped(t *testing.T) {
-	base := t.TempDir()
-	io.WriteString(warnLogFor([]string{"GOBUILDD_TRACE_BASE_DIR=" + base}), "lost\n")
-	if entries, _ := os.ReadDir(base); len(entries) != 0 {
-		t.Errorf("wrote %d entries without a session", len(entries))
 	}
 }
 

@@ -8,7 +8,7 @@ import (
 )
 
 func TestParseErrorsNameTheVariableAndValue(t *testing.T) {
-	_, err := tracing.ConfigFromEnviron([]string{"GOBUILDD_TRACE_ATTRS=novalue"}, nil)
+	_, err := tracing.ConfigFromEnviron([]string{"GOBUILDD_TRACE_ATTRS=novalue"})
 	if err == nil {
 		t.Fatal("no error")
 	}

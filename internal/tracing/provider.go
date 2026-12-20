@@ -3,6 +3,7 @@ package tracing
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 // c's trace session. A span it starts is c.NewSpan of the span in ctx (or a
 // new root with trace.WithNewRoot or without one), with the start options'
 // time, kind, attributes and links. When it ends it is spooled with Record;
-// a Record error goes to c.Warn. Every span is recorded, whatever the
+// a Record error goes to slog. Every span is recorded, whatever the
 // parent's sampled flag, as the in-house spans always were.
 //
 // It implements only the OTel API, over Span and the spool, so gobuildd
@@ -84,8 +85,8 @@ func (s *span) End(opts ...trace.SpanEndOption) {
 	s.s.End = end
 	out := s.s
 	s.mu.Unlock()
-	if err := s.p.cfg.Record(out); err != nil && s.p.cfg.Warn != nil {
-		fmt.Fprintf(s.p.cfg.Warn, "gobuildd trace: record span %q: %v\n", out.Name, err)
+	if err := s.p.cfg.Record(out); err != nil {
+		slog.Warn("trace: record span", "span", out.Name, "err", err)
 	}
 }
 

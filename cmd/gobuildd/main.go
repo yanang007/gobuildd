@@ -127,9 +127,7 @@ func main() {
 			return app.Fail(client.RunProg())
 		}},
 		{Name: "toolexec", Args: "<tool> [args...]", Summary: "-toolexec wrapper: GOFLAGS=\"'-toolexec=gobuildd toolexec'\"", Run: client.RunToolexec},
-		{Name: "trace", Args: "begin|end|set|export|exec ...", Summary: "record build trace spans", Run: func(args []string) int {
-			return tracecmd.Run(args, tracecmd.Options{Environ: os.Environ(), Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
-		}},
+		{Name: "trace", Args: "begin|end|set|export|exec ...", Summary: "record build trace spans", Run: tracecmd.Main},
 	}
 	os.Exit(app.Run(os.Args[1:]))
 }

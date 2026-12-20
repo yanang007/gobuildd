@@ -9,22 +9,32 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yanang007/gobuildd/internal/diagnostics"
 	"github.com/yanang007/gobuildd/internal/dispatch"
 	"github.com/yanang007/gobuildd/internal/tracectx"
 )
 
 func TestToolexecFailsOnAnInvalidTraceSetting(t *testing.T) {
-	var stderr bytes.Buffer
-	code := Toolexec([]string{"gobuildd-no-such-tool"}, ToolexecOptions{
-		Stdout: io.Discard,
-		Stderr: &stderr,
-		Env:    []string{traceEnv + "=1", "GOBUILDD_TRACE_SESSION_DIR=" + t.TempDir(), "GOBUILDD_TRACE_EXPORT_BATCH=0"},
-	})
-	if code != exitConfig {
-		t.Errorf("exit code %d, want %d", code, exitConfig)
+	for _, enabled := range []string{traceEnv + "=1", dispatch.PackagesEnv + "=^example/"} {
+		var stderr bytes.Buffer
+		code := Toolexec([]string{"gobuildd-no-such-tool"}, ToolexecOptions{
+			Stdout: io.Discard,
+			Stderr: &stderr,
+			Env:    []string{enabled, "GOBUILDD_TRACE_SESSION_DIR=" + t.TempDir(), "GOBUILDD_TRACE_EXPORT_BATCH=0"},
+		})
+		if code != exitConfig {
+			t.Errorf("%s: exit code %d, want %d", enabled, code, exitConfig)
+		}
+		if got := stderr.String(); !strings.Contains(got, `GOBUILDD_TRACE_EXPORT_BATCH "0"`) {
+			t.Errorf("%s: stderr = %q, want it to name GOBUILDD_TRACE_EXPORT_BATCH and its value", enabled, got)
+		}
 	}
-	if got := stderr.String(); !strings.Contains(got, `GOBUILDD_TRACE_EXPORT_BATCH "0"`) {
-		t.Errorf("stderr = %q, want it to name GOBUILDD_TRACE_EXPORT_BATCH and its value", got)
+}
+
+func TestToolexecInvalidSettingsWithoutStderr(t *testing.T) {
+	opts := ToolexecOptions{Env: []string{traceEnv + "=1", "GOBUILDD_TRACE_EXPORT_BATCH=0"}}
+	if code := Toolexec([]string{"gobuildd-no-such-tool"}, opts); code != exitConfig {
+		t.Errorf("exit code %d, want %d", code, exitConfig)
 	}
 }
 
@@ -95,7 +105,7 @@ func TestToolexecReadsNoConfigWithTracingAndDispatchOff(t *testing.T) {
 }
 
 func TestProgRefusesAnInvalidTraceSetting(t *testing.T) {
-	_, _, err := progTrace([]string{"GOBUILDD_TRACE_EXPORT_BATCH=0"}, io.Discard)
+	_, _, err := progTrace([]string{"GOBUILDD_TRACE_EXPORT_BATCH=0"})
 	if err == nil || !strings.Contains(err.Error(), "GOBUILDD_TRACE_EXPORT_BATCH") {
 		t.Errorf("err = %v, want an error naming GOBUILDD_TRACE_EXPORT_BATCH", err)
 	}
@@ -103,14 +113,15 @@ func TestProgRefusesAnInvalidTraceSetting(t *testing.T) {
 
 func TestProgMalformedTraceparentOnlyWarns(t *testing.T) {
 	var stderr bytes.Buffer
-	_, parent, err := progTrace([]string{tracectx.TraceparentEnv + "=garbage"}, &stderr)
+	defer diagnostics.Install(&stderr, "gobuildd prog: ")()
+	_, parent, err := progTrace([]string{tracectx.TraceparentEnv + "=garbage"})
 	if err != nil {
 		t.Errorf("err = %v, want nil", err)
 	}
 	if parent.IsValid() {
 		t.Error("parent is valid, want invalid")
 	}
-	if !strings.Contains(stderr.String(), "warning") {
+	if !strings.Contains(stderr.String(), "level=WARN") {
 		t.Errorf("stderr = %q, want a warning", stderr.String())
 	}
 }

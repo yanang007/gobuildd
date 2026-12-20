@@ -9,7 +9,7 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"log/slog"
 	"os"
 
 	"go.opentelemetry.io/otel"
@@ -43,9 +43,7 @@ func main() {
 			return app.Fail(client.RunProg())
 		}},
 		{Name: "toolexec", Args: "<tool> [args...]", Summary: "-toolexec wrapper, SDK tool spans", Run: runToolexec},
-		{Name: "trace", Args: "begin|end|set|export|exec ...", Summary: "record build trace spans", Run: func(args []string) int {
-			return tracecmd.Run(args, tracecmd.Options{Environ: os.Environ(), Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
-		}},
+		{Name: "trace", Args: "begin|end|set|export|exec ...", Summary: "record build trace spans", Run: tracecmd.Main},
 	}
 	os.Exit(app.Run(os.Args[1:]))
 }
@@ -70,9 +68,7 @@ func sdkProvider(cfg tracing.Config) (trace.TracerProvider, func()) {
 	// The SDK reports export errors to the global handler, which logs to
 	// stderr by default; the tool's stderr must stay untouched.
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
-		if cfg.Warn != nil {
-			fmt.Fprintln(cfg.Warn, "gobuildd toolexec: trace:", err)
-		}
+		slog.Warn("trace", "err", err)
 	}))
 	var res []attribute.KeyValue
 	if cfg.Service != "" {
