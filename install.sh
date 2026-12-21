@@ -15,6 +15,10 @@ set -eu
 
 REPO_URL=${GITHUB_URL:-https://github.com/yanang007/gobuildd}
 INSTALL_DIR=${INSTALL_DIR:-/usr/local/bin}
+case $INSTALL_DIR in
+/*) ;;
+*) INSTALL_DIR=$PWD/$INSTALL_DIR ;;
+esac
 VERSION=${VERSION:-latest}
 case ${SERVER:-} in
 1) bin=gobuildd-server ;;
@@ -112,4 +116,22 @@ $sudo cp "$tmp/$bin" "$INSTALL_DIR/.$bin.tmp.$$"
 $sudo chmod 0755 "$INSTALL_DIR/.$bin.tmp.$$"
 $sudo mv -f "$INSTALL_DIR/.$bin.tmp.$$" "$INSTALL_DIR/$bin"
 
-echo "install.sh: installed $INSTALL_DIR/$bin ($tag)"
+exe=$INSTALL_DIR/$bin
+printf 'install.sh: installed %s (%s)\n' "$exe" "$tag"
+if [ "$bin" = gobuildd ]; then
+	echo 'Configure Go in this shell:'
+	# Go splits GOFLAGS once, then splits the -toolexec command again.
+	# Quote the executable inside the flag and escape the shell's metacharacters.
+	escaped=$(printf '%s\n' "$exe" | sed 's/[\\$`"]/\\&/g')
+	case $exe in
+	*\'* | *\"*)
+		# Go cannot escape nested quotes. Put this installation first for this shell.
+		printf 'export PATH="%s:$PATH"\n' "${escaped%/*}"
+		escaped=gobuildd ;;
+	esac
+	cat <<EOF
+export GOCACHEPROG="\"$escaped\" prog"
+export GOFLAGS="-trimpath '-toolexec=\"$escaped\" toolexec'"
+EOF
+fi
+echo 'More configuration: https://github.com/yanang007/gobuildd'

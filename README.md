@@ -27,19 +27,26 @@ The server needs no internet access, and the client does not either once it is i
 
 ### Install
 
-While building the runner image:
+On Linux or macOS, run
 
 ```sh
 curl -fsSL https://github.com/yanang007/gobuildd/releases/latest/download/install.sh | sh
 ```
 
-The script picks the archive for the current OS and architecture (`uname`, linux/darwin, amd64/arm64), checks it against the release's `checksums.txt`, and installs `gobuildd` to `/usr/local/bin`. Its options:
+On Windows, run this in Windows PowerShell 5.1 or PowerShell 7
+
+```powershell
+Invoke-RestMethod https://github.com/yanang007/gobuildd/releases/latest/download/install.ps1 | Invoke-Expression
+```
+
+Both installers select the archive for the current OS and architecture (amd64 or arm64), verify its SHA-256 against the same release’s `checksums.txt`, and install `gobuildd`. They print the version, absolute file paths and commands to set `GOCACHEPROG` and `GOFLAGS` in your shell. They leave your Go settings unchanged. If you already use `GOFLAGS`, merge the flags you need before running the printed commands.
 
 | Variable      | Default                                 | Meaning                                    |
 | ------------- | --------------------------------------- | ------------------------------------------ |
 | `SERVER`      | unset                                   | Set to `1` to install `gobuildd-server` instead |
 | `VERSION`     | latest                                  | Release to install, e.g. `v1.2.3`          |
-| `INSTALL_DIR` | `/usr/local/bin`                        | Install directory (uses `sudo` if needed) |
+| `INSTALL_DIR` | `/usr/local/bin` on Linux/macOS, `%LOCALAPPDATA%\Programs\gobuildd\bin` on Windows | Install directory (uses `sudo` if needed on Linux/macOS) |
+| `NO_MODIFY_PATH` | unset | Set to `1` on Windows to skip PATH updates. |
 | `GITHUB_URL`  | `https://github.com/yanang007/gobuildd` | Base URL, e.g. an internal mirror          |
 
 ```sh
@@ -47,7 +54,7 @@ curl -fsSL https://github.com/yanang007/gobuildd/releases/latest/download/instal
   | VERSION=v1.2.3 INSTALL_DIR="$HOME/.local/bin" sh
 ```
 
-On Windows, download the `.zip` archive from the [releases page](https://github.com/yanang007/gobuildd/releases) instead.
+The default Windows install needs no administrator privileges. It adds the install directory to your user and current PowerShell session `PATH` once, even across upgrades. Setting `INSTALL_DIR` or `NO_MODIFY_PATH=1` leaves both unchanged. The printed client commands use absolute paths and work outside `PATH`.
 
 ### Use
 
@@ -144,13 +151,13 @@ Durations are a Go duration (`500ms`, `1m`) or plain seconds (`1.5`). Counts and
 
 ### Install
 
-The server is its own binary, `gobuildd-server`. Install it with the same script:
+On Linux or macOS, use the same script to install the separate `gobuildd-server` binary.
 
 ```sh
 curl -fsSL https://github.com/yanang007/gobuildd/releases/latest/download/install.sh | SERVER=1 sh
 ```
 
-or run the [Docker image](#run-with-docker).
+You can also run the [Docker image](#run-with-docker).
 
 ### Private setup
 
@@ -269,6 +276,8 @@ export GOFLAGS="'-toolexec=\"C:/Program Files/gobuildd/gobuildd.exe\" toolexec'"
 go splits `GOFLAGS` into flags at spaces unless a flag is quoted, so the whole `-toolexec=...` flag needs its own quotes inside the variable.
 
 When `gobuildd toolexec` receives an `@file` argument, it uses `GOVERSION` from the calling Go command to decode the file. If you invoke the wrapper manually with a response file, set `GOVERSION` to the version of Go that wrote it. A missing or invalid version causes exit code 2 before the tool runs. Inline arguments require no version.
+
+**Windows wrapper.** Clients from v0.12.0 onward can run `toolexec` directly when named `compile.exe`. On install or upgrade, the PowerShell installer copies `gobuildd.exe` to `gobuildd-mock\compile.exe` under the install directory. Use the printed `-toolexec` flag pointing directly at this copy. Leave off the `toolexec` subcommand and keep `gobuildd-mock` off `PATH`. Linux and macOS use `gobuildd toolexec` directly.
 
 **Windows limitation.** With a `-toolexec` wrapper, go passes long tool arguments in `@` response files only when the wrapper program is named `compile`, `link`, `cgo`, `asm` or `cover` ([golang/go#70046](https://github.com/golang/go/issues/70046)). With `gobuildd toolexec` set in `GOFLAGS` yourself, a package whose compile command line exceeds Windows' 32 KiB limit then fails with `The filename or extension is too long`. That needs a package with many files under a long path, such as a large generated SDK package (about 130 files) in a module cache path of over 100 characters. Keep `GOMODCACHE` and the checkout path short. `gobuildd trace exec --go` avoids this: when it adds `-toolexec` itself, on every OS, it runs an alias of the gobuildd binary named `compile` (`compile.exe` on Windows) in `<user cache dir>/gobuildd/toolexec/<key>/`, where `<key>` changes with the gobuildd binary, so go uses response files. The alias runs `toolexec` directly, with the tool path as its first argument. A `-toolexec` already in `GOFLAGS` is left as it is. When the alias cannot be created, it prints a one-line note and runs gobuildd itself. Each tool run also costs about 55 ms more. See `docs/research/toolexec-windows.md`.
 
@@ -588,7 +597,7 @@ gobuildd never deletes cache entries.
 
 ## Releases
 
-Pushing a `v*` tag runs goreleaser in GitHub Actions. It builds `CGO_ENABLED=0`, `-trimpath` binaries of `gobuildd` and `gobuildd-server` for linux, darwin and windows on amd64 and arm64, publishes them as one archive per binary (`gobuildd_<version>_<os>_<arch>` and `gobuildd-server_<version>_<os>_<arch>`) with `checksums.txt` and `install.sh` as a GitHub release, and pushes a multi-arch image holding only the server to `ghcr.io/yanang007/gobuildd-server`.
+Pushing a `v*` tag runs goreleaser in GitHub Actions. It builds `CGO_ENABLED=0`, `-trimpath` binaries of `gobuildd` and `gobuildd-server` for linux, darwin and windows on amd64 and arm64, publishes them as one archive per binary (`gobuildd_<version>_<os>_<arch>` and `gobuildd-server_<version>_<os>_<arch>`) with `checksums.txt`, `install.sh` and `install.ps1` as a GitHub release, and pushes a multi-arch image holding only the server to `ghcr.io/yanang007/gobuildd-server`.
 
 To try the release build locally:
 
