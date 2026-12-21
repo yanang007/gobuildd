@@ -149,6 +149,8 @@ Durations are a Go duration (`500ms`, `1m`) or plain seconds (`1.5`). Counts and
 
 ## Server
 
+Use `gobuildd-server --env-file PATH` to initialize a missing configuration file from the server defaults. Existing files are preserved.
+
 ### Install
 
 On Linux or macOS, use the same script to install the separate `gobuildd-server` binary.

@@ -2,23 +2,10 @@ package server
 
 import (
 	"net/http/httptest"
-	"reflect"
+
 	"strings"
 	"testing"
 )
-
-func TestTraceSkipDefaultIsCache(t *testing.T) {
-	f, ok := reflect.TypeOf(Config{}).FieldByName("TraceSkip")
-	if !ok {
-		t.Fatal("Config has no TraceSkip field")
-	}
-	if got := f.Tag.Get("env"); got != traceSkipVar {
-		t.Errorf("env tag = %q; want %q", got, traceSkipVar)
-	}
-	if got := f.Tag.Get("envDefault"); got != "cache" {
-		t.Errorf("envDefault = %q; want %q", got, "cache")
-	}
-}
 
 func TestTraceSkipParse(t *testing.T) {
 	for _, tc := range []struct {

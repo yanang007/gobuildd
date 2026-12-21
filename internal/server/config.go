@@ -17,39 +17,39 @@ import (
 // Config is the environment of `gobuildd-server`.
 type Config struct {
 	conf.CacheDirEnv
-	Addr         string        `env:"GOBUILDD_ADDR" envDefault:":8080"`
-	Token        string        `env:"GOBUILDD_TOKEN"` // empty means no authentication
-	MetricsPull  envx.Flag     `env:"GOBUILDD_METRICS_PULL"`
-	Pushgateway  string        `env:"GOBUILDD_PUSHGATEWAY"`
-	PushInterval envx.Duration `env:"GOBUILDD_PUSH_INTERVAL"`
+	Addr         string        `env:"GOBUILDD_ADDR" envDescription:"HTTP listen address."`
+	Token        string        `env:"GOBUILDD_TOKEN" envDescription:"Bearer token. Empty allows anonymous access."` // empty means no authentication
+	MetricsPull  envx.Flag     `env:"GOBUILDD_METRICS_PULL" envDescription:"Serve Prometheus metrics."`
+	Pushgateway  string        `env:"GOBUILDD_PUSHGATEWAY" envDescription:"Prometheus Pushgateway URL."`
+	PushInterval envx.Duration `env:"GOBUILDD_PUSH_INTERVAL" envDescription:"Metrics push interval."`
 	// SkipKinds lists the kinds refused on put.
 	conf.SkipKindsEnv
 	conf.BatchLimits
 	// TraceSkip lists the request groups that get no server span.
-	TraceSkip TraceSkip `env:"GOBUILDD_SERVER_TRACE_SKIP" envDefault:"cache"`
+	TraceSkip TraceSkip `env:"GOBUILDD_SERVER_TRACE_SKIP" envDescription:"Request groups omitted from tracing."`
 
 	// Exec turns on the executor for remote compile dispatch (ADR 0010).
-	Exec envx.Flag `env:"GOBUILDD_EXEC"`
+	Exec envx.Flag `env:"GOBUILDD_EXEC" envDescription:"Enable remote compilation."`
 	// ExecDir holds the scratch CAS and the action directories; empty means
 	// "exec" under the cache dir's parent.
-	ExecDir string `env:"GOBUILDD_EXEC_DIR"`
+	ExecDir string `env:"GOBUILDD_EXEC_DIR" envDescription:"Executor scratch directory. Defaults to a sibling of the cache."`
 	// ExecGoroots lists GOROOT globs searched for toolchains, after the
 	// default ones unless ExecDefaultGoroots is off.
-	ExecGoroots []string `env:"GOBUILDD_EXEC_GOROOTS" envSeparator:","`
+	ExecGoroots []string `env:"GOBUILDD_EXEC_GOROOTS" envDescription:"Additional comma-separated toolchain globs." envSeparator:","`
 	// ExecDefaultGoroots searches the default GOROOT globs (mise, ~/sdk,
 	// GOMODCACHE toolchains, /usr/local/go). Any value but "1" turns it off.
-	ExecDefaultGoroots envx.Flag `env:"GOBUILDD_EXEC_DEFAULT_GOROOTS" envDefault:"1"`
+	ExecDefaultGoroots envx.Flag `env:"GOBUILDD_EXEC_DEFAULT_GOROOTS" envDescription:"Search default toolchain locations."`
 	// ExecCASBytes caps the scratch CAS; least recently used blobs are
 	// evicted beyond it.
-	ExecCASBytes envx.Count `env:"GOBUILDD_EXEC_CAS_BYTES"`
+	ExecCASBytes envx.Count `env:"GOBUILDD_EXEC_CAS_BYTES" envDescription:"Scratch content store size limit in bytes."`
 	// ExecResources is the capacity in abstract units, e.g. cpu=32,mem=64;
 	// unset means cpu=<number of CPUs>.
-	ExecResources execCapacity `env:"GOBUILDD_EXEC_RESOURCES"`
+	ExecResources execCapacity `env:"GOBUILDD_EXEC_RESOURCES" envDescription:"Resource capacity. Defaults to the host CPU count."`
 	// ExecDemand maps import paths to demand: regex=>name=n,…;regex=>….
-	ExecDemand envx.Rules[execserver.Resources] `env:"GOBUILDD_EXEC_DEMAND"`
+	ExecDemand envx.Rules[execserver.Resources] `env:"GOBUILDD_EXEC_DEMAND" envDescription:"Per-package resource demand rules."`
 	// ExecDefaultDemand is the demand of a package no rule matches; unset
 	// means one unit of every capacity dimension.
-	ExecDefaultDemand execserver.Resources `env:"GOBUILDD_EXEC_DEFAULT_DEMAND"`
+	ExecDefaultDemand execserver.Resources `env:"GOBUILDD_EXEC_DEFAULT_DEMAND" envDescription:"Fallback demand. Defaults to one of each resource."`
 	// HostEnv locates the default toolchain install places.
 	HostEnv
 
@@ -101,15 +101,25 @@ type execSetup struct {
 // DefaultExecCASBytes is the default scratch CAS cap, 10 GiB.
 const DefaultExecCASBytes = 10 << 30
 
-// ConfigFromEnv reads Config from the environment, resolves the cache dir
-// and, when Exec is on, the executor setup. Any invalid value is an error
-// naming the variable, so the server refuses to start.
-func ConfigFromEnv() (Config, error) {
-	cfg := Config{
+// DefaultConfig supplies static defaults before reading the host environment.
+func DefaultConfig() Config {
+	return Config{
+		Addr:               ":8080",
+		SkipKindsEnv:       conf.DefaultSkipKinds(),
+		TraceSkip:          TraceSkip{cache: true},
+		ExecDefaultGoroots: true,
+
 		PushInterval: envx.Duration(DefaultPushInterval),
 		BatchLimits:  conf.BatchLimits{BatchItems: DefaultMaxBatchItems, BatchBytes: DefaultMaxBatchBytes},
 		ExecCASBytes: DefaultExecCASBytes,
 	}
+}
+
+// ConfigFromEnv reads Config from the environment, resolves the cache dir
+// and, when Exec is on, the executor setup. Any invalid value is an error
+// naming the variable, so the server refuses to start.
+func ConfigFromEnv() (Config, error) {
+	cfg := DefaultConfig()
 	if err := envx.Parse(&cfg); err != nil {
 		return cfg, err
 	}
