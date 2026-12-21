@@ -27,6 +27,14 @@ import (
 // Main reads Config from the environment and serves the cache until
 // SIGINT or SIGTERM.
 func Main() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return Run(ctx, nil)
+}
+
+// Run calls ready after successful initialization and drains HTTP, metrics
+// and tracing on cancellation. A nil callback is valid for foreground use.
+func Run(ctx context.Context, ready func(net.Addr)) error {
 	cfg, err := ConfigFromEnv()
 	if err != nil {
 		return err
@@ -51,6 +59,7 @@ func Main() error {
 	if err != nil {
 		return err
 	}
+	defer ln.Close()
 	if cfg.Token == "" {
 		log.Printf("gobuildd-server: WARNING: GOBUILDD_TOKEN is not set; /cache/* accepts unauthenticated reads and writes")
 	}
@@ -73,7 +82,10 @@ func Main() error {
 	// added outside by StartMetrics and are never traced.
 	h = instrument(tp, cfg.TraceSkip.Skip(), h)
 	log.Printf("gobuildd-server: serving %s, refusing kinds %s, listening on http://%s", cache.Dir(), gocache.Set(cfg.SkipKinds), ln.Addr())
-	return serveWithMetrics(ln, m, h, extra...)
+	if ready != nil {
+		ready(ln.Addr())
+	}
+	return serveWithMetrics(ctx, ln, m, h, extra...)
 }
 
 // newExecutor builds the executor handler: blobs from the host GOCACHE and a
@@ -139,15 +151,14 @@ func newExecutor(cfg Config, host *disk.Cache, tp trace.TracerProvider) (http.Ha
 }
 
 // serveWithMetrics serves cache on ln wrapped with /healthz and metrics per
-// cfg. On SIGINT/SIGTERM it shuts the server down and performs the final
+// cfg. On cancellation it shuts the server down and performs the final
 // metrics push before returning.
-func serveWithMetrics(ln net.Listener, cfg MetricsConfig, cache http.Handler, extra ...prometheus.Collector) error {
+func serveWithMetrics(ctx context.Context, ln net.Listener, cfg MetricsConfig, cache http.Handler, extra ...prometheus.Collector) error {
 	h, stopMetrics := StartMetrics(cfg, cache, extra...)
 	defer stopMetrics()
 
 	srv := &http.Server{Handler: h}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	select {
