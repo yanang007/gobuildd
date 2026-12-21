@@ -153,6 +153,19 @@ Run `gobuildd-server --env-file PATH` or set `GOBUILDD_ENV_FILE`. The flag takes
 
 Process environment variables override dotenv values, which override built-in defaults. Only use trusted files. They may also set Go and OpenTelemetry variables. Single-quote literal dollar signs, Windows paths and regular expressions, for example `GOBUILDD_TOKEN='a$b'`. Never put secrets into a shared template. Restart to apply changes. The client ignores this file.
 
+### Windows services
+
+In an elevated PowerShell session, set `$env:SERVER = '1'` and `$env:INSTALL_DIR = Join-Path $env:ProgramFiles 'gobuildd'` before running the installation script. Keep the directory writable only by administrators. Use the installed path directly, as a custom directory is not added to PATH.
+
+```powershell
+$server = Join-Path $env:INSTALL_DIR 'gobuildd-server.exe'
+& $server service install --start
+& $server service status
+Get-WinEvent -ProviderName gobuildd-server -MaxEvents 10
+```
+
+The default account is LocalService. For an existing service account, pass `--user DOMAIN\name` and supply `GOBUILDD_SERVICE_PASSWORD` only to the installer process if required. Never store it in server.env. Configuration, cache and scratch data live under `%ProgramData%\gobuildd`. Ensure pre-existing settings are readable by the service account alone and administrators. To upgrade, stop the service before replacing the executable, then start it again.
+
 ### macOS services
 
 As the logged-in user, run `gobuildd-server service install --user-service --start` for a LaunchAgent with logs in `~/Library/Logs/gobuildd-server.{out,err}.log`. Use `sudo gobuildd-server service install --user builder --start` for a boot-time LaunchDaemon with logs in `/var/log`, configuration under `/Library/Application Support/gobuildd` and cache under `/Library/Caches/gobuildd`. Use an existing account and the same scope for subsequent commands.
