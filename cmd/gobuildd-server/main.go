@@ -50,17 +50,15 @@ func main() {
 	app := &cli.App{
 		Name:    "gobuildd-server",
 		Version: version,
-		Summary: "gobuildd-server serves a self-hosted Go build cache over HTTP. With no command it runs the server.",
+		Summary: "gobuildd-server serves a self-hosted Go build cache over HTTP. With no command it runs the server. Use --env-file PATH to select a dotenv file.",
 		Stdout:  os.Stdout,
 		Stderr:  os.Stderr,
 	}
 	var path string
 	app.Flags = func(fs *flag.FlagSet) { fs.StringVar(&path, "env-file", "", "dotenv file") }
 	app.Default = func() int {
-		if path != "" {
-			if err := server.InitEnvFile(path, false, ""); err != nil {
-				return app.Fail(err)
-			}
+		if err := server.LoadEnvFile(path, false); err != nil {
+			return app.Fail(err)
 		}
 		return app.Fail(server.Main())
 	}

@@ -38,3 +38,30 @@ func TestInitializeEnvFile(t *testing.T) {
 		t.Fatal("overwrote existing settings")
 	}
 }
+
+func TestLoadEnvFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "my.env")
+	t.Setenv("GOBUILDD_ENV_FILE", path)
+	t.Setenv("GOBUILDD_ADDR", "localhost:9999")
+	if err := server.LoadEnvFile("", false); err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv("GOBUILDD_ADDR") != "localhost:9999" {
+		t.Fatal("overrode process address")
+	}
+	const key = "GOBUILDD_ENV_TEST_LITERAL"
+	t.Setenv(key, "")
+	os.Unsetenv(key)
+	if err := os.WriteFile(path, []byte(key+"='C:\\tool\\x$1\\.go$'\r\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.LoadEnvFile("", false); err != nil || os.Getenv(key) != "C:\\tool\\x$1\\.go$" {
+		t.Fatalf("got %q, %v", os.Getenv(key), err)
+	}
+	if err := os.WriteFile(path, []byte("GOBUILDD_TOKEN='sensitive"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.LoadEnvFile("", false); err == nil || strings.Contains(err.Error(), "sensitive") {
+		t.Fatalf("invalid file: %v", err)
+	}
+}
