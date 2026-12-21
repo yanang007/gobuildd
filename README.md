@@ -153,6 +153,10 @@ Run `gobuildd-server --env-file PATH` or set `GOBUILDD_ENV_FILE`. The flag takes
 
 Process environment variables override dotenv values, which override built-in defaults. Only use trusted files. They may also set Go and OpenTelemetry variables. Single-quote literal dollar signs, Windows paths and regular expressions, for example `GOBUILDD_TOKEN='a$b'`. Never put secrets into a shared template. Restart to apply changes. The client ignores this file.
 
+### macOS services
+
+As the logged-in user, run `gobuildd-server service install --user-service --start` for a LaunchAgent with logs in `~/Library/Logs/gobuildd-server.{out,err}.log`. Use `sudo gobuildd-server service install --user builder --start` for a boot-time LaunchDaemon with logs in `/var/log`, configuration under `/Library/Application Support/gobuildd` and cache under `/Library/Caches/gobuildd`. Use an existing account and the same scope for subsequent commands.
+
 ### Service management
 
 Install the binary in a stable, administrator-controlled directory first. On Linux with systemd, choose one of these commands. Replace `builder` with an existing account.

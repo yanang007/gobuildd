@@ -153,6 +153,10 @@ GOCACHE=/path/to/cache go build std
 
 进程环境变量优先于 dotenv 文件，文件优先于内置默认值。只使用可信文件，文件也能设置 Go 和 OpenTelemetry 变量。包含美元符号的字面量、Windows 路径和正则表达式请用单引号，例如 `GOBUILDD_TOKEN='a$b'`。共享模板中不要写入密钥。修改后重启生效。客户端不读取这个文件。
 
+### macOS 服务
+
+以登录用户身份执行 `gobuildd-server service install --user-service --start` 注册 LaunchAgent，日志位于 `~/Library/Logs/gobuildd-server.{out,err}.log`。用 `sudo gobuildd-server service install --user builder --start` 注册开机启动的 LaunchDaemon，日志写入 `/var/log`，配置和缓存分别位于 `/Library/Application Support/gobuildd` 和 `/Library/Caches/gobuildd`。指定已有账号，后续命令保持相同作用域。
+
 ### 服务管理
 
 先把二进制安装到管理员控制的固定目录。在使用 systemd 的 Linux 上，以下命令二选一。把 `builder` 换成已有账号。

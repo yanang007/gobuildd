@@ -76,6 +76,9 @@ type options struct {
 func control(action string, o options, out io.Writer) error {
 	account, personal := o.account, o.personal
 	cfg := &service.Config{Name: name, DisplayName: name, Description: "GoBuild.d cache server", UserName: account, Option: service.KeyValue{"UserService": personal}}
+	if action == "install" && runtime.GOOS != "windows" && !personal && account == "" {
+		return errors.New("system installation requires --user NAME")
+	}
 	if err := platform(cfg, personal); err != nil {
 		return err
 	}
