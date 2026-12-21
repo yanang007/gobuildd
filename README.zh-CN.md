@@ -27,19 +27,26 @@ GoBuild.d（`gobuildd`）用于加速 CI 中的 Go 构建。名字里的 `d` 代
 
 ### 安装
 
-在构建 runner 镜像时执行：
+在 Linux 或 macOS 上执行
 
 ```sh
 curl -fsSL https://github.com/yanang007/gobuildd/releases/latest/download/install.sh | sh
 ```
 
-脚本根据当前操作系统和架构（`uname`，linux/darwin，amd64/arm64）选择对应的压缩包，用 release 中的 `checksums.txt` 校验，然后把 `gobuildd` 安装到 `/usr/local/bin`。可用选项：
+在 Windows 上使用 Windows PowerShell 5.1 或 PowerShell 7 执行
+
+```powershell
+Invoke-RestMethod https://github.com/yanang007/gobuildd/releases/latest/download/install.ps1 | Invoke-Expression
+```
+
+两个脚本都会为当前系统和架构（amd64 或 arm64）选择压缩包，按同一 release 的 `checksums.txt` 校验 SHA-256，再安装 `gobuildd`。安装后会显示版本、文件的绝对路径和可在当前终端执行的 `GOCACHEPROG` 与 `GOFLAGS` 配置命令。脚本不会修改 Go 配置。如果已有 `GOFLAGS`，请先合并所需的参数。
 
 | 变量          | 默认值                                  | 含义                                   |
 | ------------- | --------------------------------------- | -------------------------------------- |
 | `SERVER`      | 未设置                                  | 设为 `1` 时改为安装 `gobuildd-server`  |
 | `VERSION`     | latest                                  | 要安装的版本，例如 `v1.2.3`            |
-| `INSTALL_DIR` | `/usr/local/bin`                        | 安装目录（需要时使用 `sudo`）          |
+| `INSTALL_DIR` | Linux/macOS 为 `/usr/local/bin`，Windows 为 `%LOCALAPPDATA%\Programs\gobuildd\bin` | 安装目录（Linux/macOS 需要时使用 `sudo`） |
+| `NO_MODIFY_PATH` | 未设置 | Windows 上设为 `1` 可跳过 PATH 更新。 |
 | `GITHUB_URL`  | `https://github.com/yanang007/gobuildd` | 下载基础地址，例如内网镜像             |
 
 ```sh
@@ -47,7 +54,7 @@ curl -fsSL https://github.com/yanang007/gobuildd/releases/latest/download/instal
   | VERSION=v1.2.3 INSTALL_DIR="$HOME/.local/bin" sh
 ```
 
-Windows 上请直接从 [releases 页面](https://github.com/yanang007/gobuildd/releases) 下载 `.zip` 压缩包。
+Windows 默认安装无需管理员权限。脚本会把安装目录加入当前用户和当前 PowerShell 会话的 `PATH`，重复安装不会重复添加。指定 `INSTALL_DIR` 或设置 `NO_MODIFY_PATH=1` 时，脚本保留原有 `PATH`。客户端的配置命令使用绝对路径，安装目录不在 `PATH` 中也能用。
 
 ### 使用
 
@@ -144,7 +151,7 @@ GOCACHE=/path/to/cache go build std
 
 ### 安装
 
-服务端是单独的二进制 `gobuildd-server`，用同一个脚本安装：
+在 Linux 或 macOS 上，用同一脚本安装独立的 `gobuildd-server` 二进制。
 
 ```sh
 curl -fsSL https://github.com/yanang007/gobuildd/releases/latest/download/install.sh | SERVER=1 sh
@@ -269,6 +276,8 @@ export GOFLAGS="'-toolexec=\"C:/Program Files/gobuildd/gobuildd.exe\" toolexec'"
 go 会在空格处把 `GOFLAGS` 拆成多个 flag，除非 flag 被引号括起，所以整个 `-toolexec=...` 在变量值里需要再加一层引号。
 
 `gobuildd toolexec` 收到 `@file` 参数时，会根据调用它的 Go 命令提供的 `GOVERSION` 解码响应文件。手动传入响应文件时，请将 `GOVERSION` 设为写入该文件的 Go 版本。版本缺失或无效时，包装器会在启动工具前以退出码 2 结束。直接传递参数时无需设置版本。
+
+**Windows 包装器。** 从 v0.12.0 起，客户端可通过名为 `compile.exe` 的副本直接运行 `toolexec`。PowerShell 安装脚本会在安装或升级客户端时，将 `gobuildd.exe` 复制到安装目录下的 `gobuildd-mock\compile.exe`，并让 `-toolexec` 直接指向该副本。无需追加 `toolexec` 子命令，请勿将 `gobuildd-mock` 加入 `PATH`。Linux 和 macOS 直接使用 `gobuildd toolexec`。
 
 **Windows 限制。** 设置 `-toolexec` 包装器后，只有当包装器程序名为 `compile`、`link`、`cgo`、`asm` 或 `cover` 时，go 才会用 `@` 响应文件传递过长的工具参数（[golang/go#70046](https://github.com/golang/go/issues/70046)）。因此自行在 `GOFLAGS` 中设置 `gobuildd toolexec` 时，编译命令行超过 Windows 32 KiB 上限的包会以 `The filename or extension is too long` 失败。这需要一个文件很多、路径又很长的包，例如位于超过 100 个字符的模块缓存路径下的大型生成 SDK 包（约 130 个文件）。请让 `GOMODCACHE` 和检出路径保持简短。`gobuildd trace exec --go` 不受此限制：由它自己添加 `-toolexec` 时（在所有操作系统上），它运行 gobuildd 可执行文件的一个名为 `compile`（Windows 上为 `compile.exe`）的别名，位于 `<用户缓存目录>/gobuildd/toolexec/<key>/` 下，`<key>` 随 gobuildd 可执行文件变化，因此 go 会使用响应文件。该别名直接运行 `toolexec`，第一个参数就是工具路径。`GOFLAGS` 中已有的 `-toolexec` 保持不变。无法创建该别名时，它打印一行提示并改为运行 gobuildd 本身。每次工具运行还会多花约 55 ms。见 `docs/research/toolexec-windows.md`。
 
@@ -588,7 +597,7 @@ gobuildd 从不删除缓存条目。
 
 ## 发布
 
-推送 `v*` tag 会在 GitHub Actions 中运行 goreleaser。它以 `CGO_ENABLED=0`、`-trimpath` 构建 `gobuildd` 和 `gobuildd-server` 在 linux、darwin、windows 及 amd64、arm64 上的二进制，每个二进制一个压缩包（`gobuildd_<version>_<os>_<arch>` 和 `gobuildd-server_<version>_<os>_<arch>`），连同 `checksums.txt` 和 `install.sh` 发布为 GitHub release，并把只含服务端的多架构镜像推送到 `ghcr.io/yanang007/gobuildd-server`。
+推送 `v*` tag 会在 GitHub Actions 中运行 goreleaser。它以 `CGO_ENABLED=0`、`-trimpath` 构建 `gobuildd` 和 `gobuildd-server` 在 linux、darwin、windows 及 amd64、arm64 上的二进制，每个二进制一个压缩包（`gobuildd_<version>_<os>_<arch>` 和 `gobuildd-server_<version>_<os>_<arch>`），连同 `checksums.txt`、`install.sh` 和 `install.ps1` 发布为 GitHub release，并把只含服务端的多架构镜像推送到 `ghcr.io/yanang007/gobuildd-server`。
 
 在本地试运行发布构建：
 
