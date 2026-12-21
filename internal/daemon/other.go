@@ -1,9 +1,10 @@
-//go:build !linux && !darwin
+//go:build !linux && !darwin && !windows
 
 package daemon
 
 import (
 	"errors"
+
 	"github.com/kardianos/service"
 )
 

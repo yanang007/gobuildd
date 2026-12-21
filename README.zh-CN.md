@@ -153,6 +153,19 @@ GOCACHE=/path/to/cache go build std
 
 进程环境变量优先于 dotenv 文件，文件优先于内置默认值。只使用可信文件，文件也能设置 Go 和 OpenTelemetry 变量。包含美元符号的字面量、Windows 路径和正则表达式请用单引号，例如 `GOBUILDD_TOKEN='a$b'`。共享模板中不要写入密钥。修改后重启生效。客户端不读取这个文件。
 
+### Windows 服务
+
+在管理员 PowerShell 中设置 `$env:SERVER = '1'` 和 `$env:INSTALL_DIR = Join-Path $env:ProgramFiles 'gobuildd'` 后运行安装脚本。确保只有管理员能写入安装目录。自定义目录不会自动加入 PATH，请使用完整路径。
+
+```powershell
+$server = Join-Path $env:INSTALL_DIR 'gobuildd-server.exe'
+& $server service install --start
+& $server service status
+Get-WinEvent -ProviderName gobuildd-server -MaxEvents 10
+```
+
+默认账号为 LocalService。已有服务账号可通过 `--user DOMAIN\name` 指定，如需密码，仅向安装进程传入 `GOBUILDD_SERVICE_PASSWORD`，不要写入 server.env。配置、缓存和临时目录位于 `%ProgramData%\gobuildd`。已有配置请确保只有服务账号和管理员可读。升级时先停止服务，替换可执行文件后重新启动。
+
 ### macOS 服务
 
 以登录用户身份执行 `gobuildd-server service install --user-service --start` 注册 LaunchAgent，日志位于 `~/Library/Logs/gobuildd-server.{out,err}.log`。用 `sudo gobuildd-server service install --user builder --start` 注册开机启动的 LaunchDaemon，日志写入 `/var/log`，配置和缓存分别位于 `/Library/Application Support/gobuildd` 和 `/Library/Caches/gobuildd`。指定已有账号，后续命令保持相同作用域。
