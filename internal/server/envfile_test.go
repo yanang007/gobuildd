@@ -1,12 +1,15 @@
 package server_test
 
 import (
-	"github.com/joho/godotenv"
-	"github.com/yanang007/gobuildd/internal/server"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/joho/godotenv"
+
+	"github.com/yanang007/gobuildd/internal/server"
 )
 
 func TestInitializeEnvFile(t *testing.T) {
@@ -63,5 +66,32 @@ func TestLoadEnvFile(t *testing.T) {
 	}
 	if err := server.LoadEnvFile("", false); err == nil || strings.Contains(err.Error(), "sensitive") {
 		t.Fatalf("invalid file: %v", err)
+	}
+}
+
+func TestNoUserConfigDirectory(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("isolate machine settings using ProgramData")
+	}
+	t.Setenv("APPDATA", "")
+	t.Setenv("ProgramData", t.TempDir())
+	t.Setenv("GOBUILDD_ENV_FILE", "")
+	if err := server.LoadEnvFile("", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(server.SystemDir()); !os.IsNotExist(err) {
+		t.Fatal("created a system directory from the foreground")
+	}
+}
+
+func TestValidateServiceSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.env")
+	for _, contents := range []string{"OTEL_TRACES_EXPORTER='invalid\nsecret'", "GOBUILDD_ADDR=invalid", "GOBUILDD_SHARE=1\nGOBUILDD_DIR='" + t.TempDir() + "'", "GOBUILDD_PUSH_INTERVAL='invalid\nsecret'"} {
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := server.ValidateEnvFile(path); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("validation error = %v", err)
+		}
 	}
 }

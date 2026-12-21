@@ -3,14 +3,16 @@ package server
 import (
 	"errors"
 	"fmt"
-	"github.com/joho/godotenv"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/joho/godotenv"
 
 	"github.com/yanang007/gobuildd/envx"
 	"github.com/yanang007/gobuildd/internal/conf"
@@ -20,6 +22,15 @@ import (
 // InitEnvFile creates a private file from static defaults, leaving existing
 // files untouched. A system service may need an explicit private cache.
 func InitEnvFile(path string, service bool, cache string) error {
+	return initFile(path, service, cache, -1)
+}
+
+// InitServiceFile grants a Unix service account access only to a newly created file.
+func InitServiceFile(path, cache string, uid int) error {
+	return initFile(path, true, cache, uid)
+}
+
+func initFile(path string, service bool, cache string, uid int) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
@@ -50,6 +61,9 @@ func InitEnvFile(path string, service bool, cache string) error {
 		return err
 	}
 	_, err = file.WriteString(out.String())
+	if err == nil && uid >= 0 {
+		err = file.Chown(uid, -1)
+	}
 	if err = errors.Join(err, file.Close()); err != nil {
 		os.Remove(path)
 		return err
@@ -121,7 +135,11 @@ func EnvPath(path string, system, foreground bool) (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		if foreground {
-			return machine, nil
+			if _, statErr := os.Stat(machine); !errors.Is(statErr, os.ErrNotExist) {
+				return machine, nil
+			}
+			log.Printf("gobuildd-server: WARNING: no user configuration directory: %v; using environment defaults", err)
+			return "", nil
 		}
 		return "", err
 	}
@@ -133,7 +151,7 @@ func EnvPath(path string, system, foreground bool) (string, error) {
 			}
 		}
 	}
-	return path, nil
+	return filepath.Abs(path)
 }
 
 // ReadEnvFile omits parse details because godotenv includes raw input in errors.
@@ -146,6 +164,17 @@ func ReadEnvFile(path string) (map[string]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid dotenv syntax in %s", path)
 	}
+	if runtime.GOOS == "windows" {
+		folded := make(map[string]string, len(values))
+		for key, val := range values {
+			key = strings.ToUpper(key)
+			if _, exists := folded[key]; exists {
+				return nil, fmt.Errorf("duplicate case-insensitive key in %s", path)
+			}
+			folded[key] = val
+		}
+		return folded, nil
+	}
 	return values, nil
 }
 
@@ -155,6 +184,9 @@ func LoadEnvFile(path string, service bool) error {
 	path, err := EnvPath(path, false, !service)
 	if err != nil {
 		return err
+	}
+	if path == "" {
+		return nil
 	}
 	if _, err := os.Stat(path); !service && errors.Is(err, os.ErrNotExist) {
 		if err := InitEnvFile(path, false, ""); err != nil {
@@ -166,13 +198,62 @@ func LoadEnvFile(path string, service bool) error {
 	if err != nil {
 		return err
 	}
+	for k := range values {
+		if _, set := os.LookupEnv(k); set {
+			delete(values, k)
+		}
+	}
+	// Validate file inputs before handing them to components that echo bad values.
+	if _, err := parseSettings(path, values); err != nil {
+		return err
+	}
 	for k, v := range values {
-		if _, set := os.LookupEnv(k); !set {
-			if err := os.Setenv(k, v); err != nil {
-				return fmt.Errorf("invalid environment entry in %s", path)
-			}
+		if err := os.Setenv(k, v); err != nil {
+			return fmt.Errorf("invalid environment entry in %s", path)
 		}
 	}
 	log.Printf("gobuildd-server: using configuration at %s", path)
 	return nil
+}
+
+// ValidateEnvFile checks the persisted settings without adopting them into
+// the installer's environment or touching the service account's GOCACHE.
+func ValidateEnvFile(path string) error {
+	values, err := ReadEnvFile(path)
+	if err != nil {
+		return err
+	}
+	cfg, err := parseSettings(path, values)
+	if err != nil {
+		return err
+	}
+	if _, err := net.ResolveTCPAddr("tcp", cfg.Addr); err != nil {
+		return fmt.Errorf("invalid GOBUILDD_ADDR in %s", path)
+	}
+	if cfg.Shared && cfg.Dir != "" {
+		if err := gocache.CheckREADME(cfg.Dir); err != nil {
+			return fmt.Errorf("GOBUILDD_DIR in %s must be an initialized GOCACHE", path)
+		}
+	}
+	if cfg.Exec {
+		if err := cfg.resolveExec(runtime.NumCPU(), ""); err != nil {
+			return fmt.Errorf("inconsistent executor settings in %s", path)
+		}
+	}
+	return nil
+}
+
+func parseSettings(path string, values map[string]string) (Config, error) {
+	cfg := DefaultConfig()
+	if _, err := tracingEnabled(values["OTEL_TRACES_EXPORTER"]); err != nil {
+		return cfg, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := envx.ParseMap(&cfg, values); err != nil {
+		key, _, _ := strings.Cut(err.Error(), " ")
+		if _, ok := values[key]; !ok {
+			key = "setting"
+		}
+		return cfg, fmt.Errorf("invalid %s in %s", key, path)
+	}
+	return cfg, nil
 }

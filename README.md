@@ -153,6 +153,21 @@ Run `gobuildd-server --env-file PATH` or set `GOBUILDD_ENV_FILE`. The flag takes
 
 Process environment variables override dotenv values, which override built-in defaults. Only use trusted files. They may also set Go and OpenTelemetry variables. Single-quote literal dollar signs, Windows paths and regular expressions, for example `GOBUILDD_TOKEN='a$b'`. Never put secrets into a shared template. Restart to apply changes. The client ignores this file.
 
+### Service management
+
+Install the binary in a stable, administrator-controlled directory first. On Linux with systemd, choose one of these commands. Replace `builder` with an existing account.
+
+```sh
+sudo gobuildd-server service install --user builder --start
+gobuildd-server service install --user-service --start
+```
+
+System services start at boot. A user unit starts with the user's systemd manager. Add `--user-service` to every command for that scope. Omit `--start` to register only. The system file is `/etc/gobuildd/server.env` and the private cache is `/var/cache/gobuildd/cache`. User services use the user's configuration and cache directories. Read logs with `journalctl -u gobuildd-server` (add `--user` for a user unit).
+
+Installation records the current executable and an absolute configuration path. Select a trusted file with `service install --env-file PATH` or `GOBUILDD_ENV_FILE`. New service files listen on `127.0.0.1:8080` with private caching and execution disabled by default. Existing files keep their settings, including any wildcard listener. Check permissions and configure authentication before enabling remote access. The account must be able to read the file and write the cache. To share an initialized GOCACHE, run as its owner and remove the private directory setting or point it at that GOCACHE.
+
+Use `gobuildd-server service status` (exit 0 when running), `start`, `stop`, `restart` or `uninstall`. Check HTTP readiness separately at `/healthz`. Stop, replace the executable in place and start to upgrade. Installing again keeps the registered paths and account. On Linux this also enables startup again if it was disabled. Uninstall before changing accounts or paths. Uninstall retains the executable, configuration and data.
+
 ### Install
 
 On Linux or macOS, use the same script to install the separate `gobuildd-server` binary.
