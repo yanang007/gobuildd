@@ -3,9 +3,12 @@ package server
 import (
 	"errors"
 	"fmt"
+	"github.com/joho/godotenv"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"time"
 
@@ -51,6 +54,7 @@ func InitEnvFile(path string, service bool, cache string) error {
 		os.Remove(path)
 		return err
 	}
+	log.Printf("gobuildd-server: initialized configuration at %s", path)
 	return nil
 }
 
@@ -83,4 +87,92 @@ func settingText(v reflect.Value) string {
 		return ""
 	}
 	return fmt.Sprint(v.Interface())
+}
+
+// SystemDir is the machine-wide configuration directory.
+func SystemDir() string {
+	switch runtime.GOOS {
+	case "windows":
+		root := os.Getenv("ProgramData")
+		if root == "" {
+			root = `C:\ProgramData`
+		}
+		return filepath.Join(root, "gobuildd")
+	case "darwin":
+		return "/Library/Application Support/gobuildd"
+	default:
+		return "/etc/gobuildd"
+	}
+}
+
+// EnvPath pins explicit paths before considering defaults. Foreground
+// processes can fall back to an existing system configuration.
+func EnvPath(path string, system, foreground bool) (string, error) {
+	if path == "" {
+		path = os.Getenv("GOBUILDD_ENV_FILE")
+	}
+	if path != "" {
+		return filepath.Abs(path)
+	}
+	machine := filepath.Join(SystemDir(), "server.env")
+	if system {
+		return machine, nil
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		if foreground {
+			return machine, nil
+		}
+		return "", err
+	}
+	path = filepath.Join(dir, "gobuildd", "server.env")
+	if foreground {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(machine); !errors.Is(err, os.ErrNotExist) {
+				return machine, nil
+			}
+		}
+	}
+	return path, nil
+}
+
+// ReadEnvFile omits parse details because godotenv includes raw input in errors.
+func ReadEnvFile(path string) (map[string]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	values, err := godotenv.UnmarshalBytes(data)
+	if err != nil {
+		return nil, fmt.Errorf("invalid dotenv syntax in %s", path)
+	}
+	return values, nil
+}
+
+// LoadEnvFile runs once at process startup, before the SDK and server read
+// the environment. A registered service must use its installed file.
+func LoadEnvFile(path string, service bool) error {
+	path, err := EnvPath(path, false, !service)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(path); !service && errors.Is(err, os.ErrNotExist) {
+		if err := InitEnvFile(path, false, ""); err != nil {
+			log.Printf("gobuildd-server: WARNING: cannot initialize %s: %v; continuing with environment defaults", path, err)
+			return nil
+		}
+	}
+	values, err := ReadEnvFile(path)
+	if err != nil {
+		return err
+	}
+	for k, v := range values {
+		if _, set := os.LookupEnv(k); !set {
+			if err := os.Setenv(k, v); err != nil {
+				return fmt.Errorf("invalid environment entry in %s", path)
+			}
+		}
+	}
+	log.Printf("gobuildd-server: using configuration at %s", path)
+	return nil
 }

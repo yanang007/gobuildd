@@ -149,7 +149,9 @@ GOCACHE=/path/to/cache go build std
 
 ## 服务端
 
-使用 `gobuildd-server --env-file PATH` 按服务端默认值初始化缺失的配置文件。已有文件会保留。
+用 `gobuildd-server --env-file PATH` 或 `GOBUILDD_ENV_FILE` 指定配置文件，命令行优先。两者均未设置时，前台进程先在用户配置目录（Linux 的 `$XDG_CONFIG_HOME` 或 `~/.config`、macOS 的 `~/Library/Application Support`、Windows 的 `%AppData%`）查找 `gobuildd/server.env`，再查找系统配置目录（`/etc`、`/Library/Application Support`、`%ProgramData%`）。日志会输出绝对路径。指定文件缺失或默认位置都没有文件时，在指定位置或用户目录按前台默认值（`:8080`）初始化。创建失败时警告并继续运行。已有文件不可读或格式错误时停止启动。
+
+进程环境变量优先于 dotenv 文件，文件优先于内置默认值。只使用可信文件，文件也能设置 Go 和 OpenTelemetry 变量。包含美元符号的字面量、Windows 路径和正则表达式请用单引号，例如 `GOBUILDD_TOKEN='a$b'`。共享模板中不要写入密钥。修改后重启生效。客户端不读取这个文件。
 
 ### 安装
 

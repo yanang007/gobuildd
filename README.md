@@ -149,7 +149,9 @@ Durations are a Go duration (`500ms`, `1m`) or plain seconds (`1.5`). Counts and
 
 ## Server
 
-Use `gobuildd-server --env-file PATH` to initialize a missing configuration file from the server defaults. Existing files are preserved.
+Run `gobuildd-server --env-file PATH` or set `GOBUILDD_ENV_FILE`. The flag takes precedence. With neither set, the foreground server looks for `gobuildd/server.env` under the user configuration directory (Linux `$XDG_CONFIG_HOME` or `~/.config`, macOS `~/Library/Application Support`, Windows `%AppData%`), then under the system configuration directory (`/etc`, `/Library/Application Support`, `%ProgramData%`). It logs the absolute path and initializes a missing explicit file or the user file with foreground defaults (`:8080`). If creation fails it warns and continues. An unreadable or malformed existing file stops startup.
+
+Process environment variables override dotenv values, which override built-in defaults. Only use trusted files. They may also set Go and OpenTelemetry variables. Single-quote literal dollar signs, Windows paths and regular expressions, for example `GOBUILDD_TOKEN='a$b'`. Never put secrets into a shared template. Restart to apply changes. The client ignores this file.
 
 ### Install
 

@@ -68,6 +68,10 @@ func TestMain(m *testing.M) {
 	if recordDir == "" {
 		recordDir = filepath.Join(dir, "record")
 	}
+	// Keep server tests independent of the developer's configuration.
+	if err := os.Setenv("GOBUILDD_ENV_FILE", filepath.Join(dir, "server.env")); err != nil {
+		panic(err)
+	}
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -575,5 +579,17 @@ func TestInvalidDurationsFailFast(t *testing.T) {
 		if out := runFailing(t, tc.args, tc.env...); !strings.Contains(out, tc.name) {
 			t.Errorf("gobuildd %v with a bad %s: output does not name it:\n%s", tc.args, tc.name, out)
 		}
+	}
+}
+
+func TestServerEnvFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.env")
+	if err := os.WriteFile(path, []byte("GOBUILDD_PUSH_INTERVAL=invalid\nOTEL_TRACES_EXPORTER=unknown\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), serverBin, "--env-file", path)
+	cmd.Env = append(os.Environ(), "GOBUILDD_PUSH_INTERVAL=1m", "GOBUILDD_ADDR=invalid", "GOBUILDD_DIR="+t.TempDir())
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "OTEL_TRACES_EXPORTER") || !strings.Contains(string(out), path) {
+		t.Fatalf("expected exporter error from file with process interval override: %s, %v", out, err)
 	}
 }
