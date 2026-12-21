@@ -108,10 +108,9 @@ func DefaultConfig() Config {
 		SkipKindsEnv:       conf.DefaultSkipKinds(),
 		TraceSkip:          TraceSkip{cache: true},
 		ExecDefaultGoroots: true,
-
-		PushInterval: envx.Duration(DefaultPushInterval),
-		BatchLimits:  conf.BatchLimits{BatchItems: DefaultMaxBatchItems, BatchBytes: DefaultMaxBatchBytes},
-		ExecCASBytes: DefaultExecCASBytes,
+		PushInterval:       envx.Duration(DefaultPushInterval),
+		BatchLimits:        conf.BatchLimits{BatchItems: DefaultMaxBatchItems, BatchBytes: DefaultMaxBatchBytes},
+		ExecCASBytes:       DefaultExecCASBytes,
 	}
 }
 
@@ -120,7 +119,7 @@ func DefaultConfig() Config {
 // naming the variable, so the server refuses to start.
 func ConfigFromEnv() (Config, error) {
 	cfg := DefaultConfig()
-	if err := envx.Parse(&cfg); err != nil {
+	if err := envx.ParseEnviron(&cfg, os.Environ()); err != nil {
 		return cfg, err
 	}
 	if err := cfg.Resolve(); err != nil {

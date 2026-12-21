@@ -153,6 +153,21 @@ GOCACHE=/path/to/cache go build std
 
 进程环境变量优先于 dotenv 文件，文件优先于内置默认值。只使用可信文件，文件也能设置 Go 和 OpenTelemetry 变量。包含美元符号的字面量、Windows 路径和正则表达式请用单引号，例如 `GOBUILDD_TOKEN='a$b'`。共享模板中不要写入密钥。修改后重启生效。客户端不读取这个文件。
 
+### 服务管理
+
+先把二进制安装到管理员控制的固定目录。在使用 systemd 的 Linux 上，以下命令二选一。把 `builder` 换成已有账号。
+
+```sh
+sudo gobuildd-server service install --user builder --start
+gobuildd-server service install --user-service --start
+```
+
+系统服务开机启动，用户服务随该用户的 systemd 管理器启动。管理用户服务时每条命令都加 `--user-service`。省略 `--start` 时只注册。系统配置文件为 `/etc/gobuildd/server.env`，私有缓存为 `/var/cache/gobuildd/cache`。用户服务使用用户的配置和缓存目录。用 `journalctl -u gobuildd-server` 查看日志，用户服务再加 `--user`。
+
+安装时记录当前可执行文件和配置文件的绝对路径。可用 `service install --env-file PATH` 或 `GOBUILDD_ENV_FILE` 选择可信配置。新建服务配置默认监听 `127.0.0.1:8080`，使用私有缓存，关闭远程执行。已有配置保留原设置，包括监听所有网卡的地址。开放远程访问前请检查权限并配置认证。服务账号必须能读配置、写缓存。共享已初始化的 GOCACHE 时请以缓存所有者身份运行，删除私有缓存路径设置或将它指向该 GOCACHE。
+
+使用 `gobuildd-server service status`（运行时退出码为 0）、`start`、`stop`、`restart` 或 `uninstall` 管理服务。用 `/healthz` 单独检查 HTTP 是否就绪。升级时先停止，原地替换程序再启动。重复安装保留原路径和账号。Linux 上如果禁用了自动启动，重复安装会重新启用。更改账号或路径前先卸载。卸载保留程序、配置和数据。
+
 ### 安装
 
 在 Linux 或 macOS 上，用同一脚本安装独立的 `gobuildd-server` 二进制。

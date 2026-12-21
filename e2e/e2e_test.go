@@ -593,3 +593,21 @@ func TestServerEnvFile(t *testing.T) {
 		t.Fatalf("expected exporter error from file with process interval override: %s, %v", out, err)
 	}
 }
+
+func TestServiceCLI(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"service", "--help"}, 0, "--user-service"},
+		{[]string{"service", "install", "--user", "example", "--user-service"}, 2, "--user"},
+		{[]string{"service", "unknown"}, 2, "status"},
+	} {
+		cmd := exec.Command(serverBin, tc.args...)
+		out, _ := cmd.CombinedOutput()
+		if cmd.ProcessState.ExitCode() != tc.code || !strings.Contains(string(out), tc.want) {
+			t.Errorf("%v: %v %s", tc.args, cmd.ProcessState, out)
+		}
+	}
+}

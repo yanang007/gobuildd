@@ -40,6 +40,7 @@ import (
 	"os"
 
 	"github.com/yanang007/gobuildd/internal/cli"
+	"github.com/yanang007/gobuildd/internal/daemon"
 	"github.com/yanang007/gobuildd/internal/server"
 )
 
@@ -55,8 +56,20 @@ func main() {
 		Stderr:  os.Stderr,
 	}
 	var path string
-	app.Flags = func(fs *flag.FlagSet) { fs.StringVar(&path, "env-file", "", "dotenv file") }
+	var managed bool
+	app.Commands = []cli.Command{{
+		Name: "service", Args: "<command> [options]",
+		Summary: "Manage the server as an OS service (service --help)",
+		Run:     func(args []string) int { return daemon.Command(args, path, app.Stdout, app.Stderr) },
+	}}
+	app.Flags = func(fs *flag.FlagSet) {
+		fs.BoolVar(&managed, "service-mode", false, "run under the service manager")
+		fs.StringVar(&path, "env-file", "", "dotenv file")
+	}
 	app.Default = func() int {
+		if managed {
+			return app.Fail(daemon.Run(path))
+		}
 		if err := server.LoadEnvFile(path, false); err != nil {
 			return app.Fail(err)
 		}

@@ -34,14 +34,11 @@ const tracerScope = "github.com/yanang007/gobuildd/internal/server"
 //
 // Only the server links the SDK; the client must not (ADR 0007).
 func newTracerProvider(ctx context.Context) (trace.TracerProvider, func(context.Context) error, error) {
-	switch v := strings.TrimSpace(os.Getenv("OTEL_TRACES_EXPORTER")); v {
-	case "", "otlp":
-	case "none":
-		return noop.NewTracerProvider(), noShutdown, nil
-	default:
-		return nil, nil, fmt.Errorf("OTEL_TRACES_EXPORTER=%q is not supported; use otlp or none", v)
+	enabled, err := tracingEnabled(os.Getenv("OTEL_TRACES_EXPORTER"))
+	if err != nil {
+		return nil, nil, err
 	}
-	if strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")) == "" &&
+	if !enabled || strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")) == "" &&
 		strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")) == "" {
 		return noop.NewTracerProvider(), noShutdown, nil
 	}
@@ -55,6 +52,17 @@ func newTracerProvider(ctx context.Context) (trace.TracerProvider, func(context.
 	}
 	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exp), sdktrace.WithResource(res))
 	return tp, tp.Shutdown, nil
+}
+
+func tracingEnabled(value string) (bool, error) {
+	switch strings.TrimSpace(value) {
+	case "", "otlp":
+		return true, nil
+	case "none":
+		return false, nil
+	default:
+		return false, fmt.Errorf("invalid OTEL_TRACES_EXPORTER: use otlp or none")
+	}
 }
 
 func noShutdown(context.Context) error { return nil }
