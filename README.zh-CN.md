@@ -149,6 +149,8 @@ GOCACHE=/path/to/cache go build std
 
 ## 服务端
 
+使用 `gobuildd-server --env-file PATH` 按服务端默认值初始化缺失的配置文件。已有文件会保留。
+
 ### 安装
 
 在 Linux 或 macOS 上，用同一脚本安装独立的 `gobuildd-server` 二进制。

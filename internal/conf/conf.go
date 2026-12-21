@@ -16,8 +16,8 @@ import (
 // CacheDirEnv is the environment shared by the client and the server that
 // selects the cache dir. Both resolve it with gocache.Resolve (ADR 0003).
 type CacheDirEnv struct {
-	Dir    string    `env:"GOBUILDD_DIR"`
-	Shared envx.Flag `env:"GOBUILDD_SHARE"`
+	Dir    string    `env:"GOBUILDD_DIR" envDescription:"Cache directory. Defaults to the user cache or the shared GOCACHE."`
+	Shared envx.Flag `env:"GOBUILDD_SHARE" envDescription:"Use an initialized host GOCACHE."`
 	// GOCACHE is go's own variable, the shared-mode fallback when `go env
 	// GOCACHE` fails.
 	GOCACHE string `env:"GOCACHE"`
@@ -39,15 +39,20 @@ func (e *CacheDirEnv) Resolve() error {
 // bounds one upload batch: the client's batching limits and the server's
 // hard limits (ADR 0005).
 type BatchLimits struct {
-	BatchItems envx.Count `env:"GOBUILDD_UPLOAD_BATCH_ITEMS"`
-	BatchBytes envx.Count `env:"GOBUILDD_UPLOAD_BATCH_BYTES"`
+	BatchItems envx.Count `env:"GOBUILDD_UPLOAD_BATCH_ITEMS" envDescription:"Maximum objects per upload batch."`
+	BatchBytes envx.Count `env:"GOBUILDD_UPLOAD_BATCH_BYTES" envDescription:"Maximum bytes per multi-object batch."`
 }
 
 // SkipKindsEnv is the environment shared by the client and the server that
 // names the entry kinds a role skips; it defaults to index. Each role's
 // Config documents what skipping means for it.
 type SkipKindsEnv struct {
-	SkipKinds KindSet `env:"GOBUILDD_SKIP_KINDS" envDefault:"index"`
+	SkipKinds KindSet `env:"GOBUILDD_SKIP_KINDS" envDescription:"Cache entry kinds to skip, comma separated."`
+}
+
+// DefaultSkipKinds is shared by both roles.
+func DefaultSkipKinds() SkipKindsEnv {
+	return SkipKindsEnv{SkipKinds: KindSet(gocache.SetOf(gocache.Index))}
 }
 
 // SessionEnv locates a session for warnings even when tracing is off.

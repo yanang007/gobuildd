@@ -55,6 +55,7 @@ func (c Config) upload() bundler.Options {
 func DefaultConfig() Config {
 	d := DefaultUpload
 	return Config{
+		SkipKindsEnv:  conf.DefaultSkipKinds(),
 		DrainTimeout:  envx.Duration(DefaultDrainTimeout),
 		BatchLimits:   conf.BatchLimits{BatchItems: envx.Count(d.MaxItems), BatchBytes: envx.Count(d.MaxBytes)},
 		SmallMax:      envx.Count(d.Oversize),

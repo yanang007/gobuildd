@@ -13,7 +13,7 @@ import (
 func skipKinds(t *testing.T, value string) (gocache.Set, error) {
 	t.Helper()
 	t.Setenv("GOBUILDD_SKIP_KINDS", value)
-	var cfg struct{ conf.SkipKindsEnv }
+	cfg := conf.DefaultSkipKinds()
 	err := envx.Parse(&cfg)
 	return gocache.Set(cfg.SkipKinds), err
 }

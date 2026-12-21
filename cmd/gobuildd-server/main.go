@@ -36,6 +36,7 @@
 package main
 
 import (
+	"flag"
 	"os"
 
 	"github.com/yanang007/gobuildd/internal/cli"
@@ -53,6 +54,15 @@ func main() {
 		Stdout:  os.Stdout,
 		Stderr:  os.Stderr,
 	}
-	app.Default = func() int { return app.Fail(server.Main()) }
+	var path string
+	app.Flags = func(fs *flag.FlagSet) { fs.StringVar(&path, "env-file", "", "dotenv file") }
+	app.Default = func() int {
+		if path != "" {
+			if err := server.InitEnvFile(path, false, ""); err != nil {
+				return app.Fail(err)
+			}
+		}
+		return app.Fail(server.Main())
+	}
 	os.Exit(app.Run(os.Args[1:]))
 }
