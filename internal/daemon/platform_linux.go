@@ -10,10 +10,10 @@ import (
 const cacheRoot = "/var/cache/gobuildd"
 
 // systemd creates the cache directory for User= before starting the daemon.
-func prepareCache(int) error { return nil }
+func prepareSystem(*service.Config, int) error { return nil }
 
 // systemd expands specifiers and environment variables even in quoted arguments.
-func escapeUnit(cfg *service.Config) error {
+func configurePaths(cfg *service.Config, personal bool) error {
 	escape := strings.NewReplacer("%", "%%", "$", "$$", "\\", "\\\\")
 	if strings.ContainsAny(cfg.Executable+cfg.Arguments[2]+cfg.UserName, "\r\n") {
 		return fmt.Errorf("service settings must fit on one line")

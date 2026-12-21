@@ -1,15 +1,17 @@
-//go:build linux
+//go:build linux || darwin
 
 package daemon
 
 import (
-	"fmt"
-	"github.com/kardianos/service"
-	"github.com/yanang007/gobuildd/internal/server"
 	"os"
 	"os/user"
 	"path/filepath"
+
 	"strconv"
+
+	"github.com/kardianos/service"
+
+	"github.com/yanang007/gobuildd/internal/server"
 )
 
 // Run executes the registered command under the Unix manager's signal policy.
@@ -21,15 +23,14 @@ func Run(path string) error {
 }
 
 func prepare(cfg *service.Config, path string, personal bool) error {
-	if err := escapeUnit(cfg); err != nil {
+	if err := configurePaths(cfg, personal); err != nil {
 		return err
 	}
+
 	if personal {
 		return server.InitEnvFile(path, true, "")
 	}
-	if cfg.UserName == "" {
-		return fmt.Errorf("system installation requires --user NAME")
-	}
+
 	u, err := user.Lookup(cfg.UserName)
 	if err != nil {
 		return err
@@ -38,7 +39,7 @@ func prepare(cfg *service.Config, path string, personal bool) error {
 	if err != nil {
 		return err
 	}
-	if err := prepareCache(uid); err != nil {
+	if err := prepareSystem(cfg, uid); err != nil {
 		return err
 	}
 	// The account can traverse the system directory. Only the owner can read the file.
@@ -47,8 +48,25 @@ func prepare(cfg *service.Config, path string, personal bool) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0711); err != nil {
+	if err := makeParents(filepath.Dir(path)); err != nil {
 		return err
 	}
 	return server.InitServiceFile(path, filepath.Join(cacheRoot, "cache"), uid)
+}
+
+// Restore traverse permission even under a restrictive installer umask.
+// Never change an existing directory's permissions.
+func makeParents(dir string) error {
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		return err
+	}
+	if parent := filepath.Dir(dir); parent != dir {
+		if err := makeParents(parent); err != nil {
+			return err
+		}
+	}
+	if err := os.Mkdir(dir, 0711); err != nil {
+		return err
+	}
+	return os.Chmod(dir, 0711)
 }
