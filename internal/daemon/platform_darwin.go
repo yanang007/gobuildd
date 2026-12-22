@@ -37,6 +37,22 @@ func configurePaths(cfg *service.Config, personal bool) error {
 }
 
 func prepareSystem(cfg *service.Config, uid int) error {
+	// launchd opens both streams as UserName before it execs the daemon.
+	// The account cannot create files under /var/log. Preserve existing logs.
+	cfg.Option["LogDirectory"] = "/var/log"
+	for _, suffix := range []string{".out.log", ".err.log"} {
+		path := filepath.Join("/var/log", cfg.Name+suffix)
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if os.IsExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(f.Chown(uid, -1), f.Close()); err != nil {
+			return err
+		}
+	}
 	if err := os.Mkdir(cacheRoot, 0700); err != nil {
 		if os.IsExist(err) {
 			return nil
