@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-23
+
+### Added
+
+- Use `gobuildd-server service` to install and manage systemd, launchd and Windows services. Linux and macOS also support per-user services. Installation registers the current executable in place. New service configurations listen on `127.0.0.1:8080` by default. Uninstalling preserves the configuration and cache.
+- The new Windows installer, `install.ps1`, supports amd64 and arm64 and installs for the current user by default. Both PowerShell and shell installers print Go setup commands and leave existing Go settings unchanged.
+
+### Changed
+
+- Foreground runs of `gobuildd-server` now look for `server.env` in the user configuration directory and then the system directory. Select a different file with `--env-file` or `GOBUILDD_ENV_FILE`. Process environment variables override file values. The server initializes a missing file with the foreground default address `:8080`. An unreadable or invalid existing file prevents startup.
+
 ## [0.13.1] - 2026-12-20
 
 ### Changed
@@ -250,6 +261,7 @@ Configuration changes break compatibility with v0.1.0.
 
 - Initial release: `gocached prog` GOCACHEPROG client and `gocached serve` HTTP cache server.
 
+[0.14.0]: https://github.com/yanang007/gobuildd/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/yanang007/gobuildd/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/yanang007/gobuildd/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/yanang007/gobuildd/compare/v0.11.0...v0.12.0
