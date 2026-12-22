@@ -22,6 +22,17 @@ func serialWork(t *testing.T) string {
 	return work
 }
 
+func checkCompileStart(t *testing.T, span tracing.Span, waitMS int64) {
+	t.Helper()
+	if len(span.Events) != 1 || span.Events[0].Name != "compile started" {
+		t.Errorf("want a compile started event, got %+v", span.Events)
+		return
+	}
+	if start := span.Events[0].Time; start.Sub(span.Start).Milliseconds() < waitMS || start.After(span.End) {
+		t.Errorf("compile started at %v, want after %d ms of waiting within %v to %v", start, waitMS, span.Start, span.End)
+	}
+}
+
 func TestSerialPackageSelection(t *testing.T) {
 	tool := fakeTool(t, "compile")
 	args := []string{"-o", filepath.Join(serialWork(t), "b1001", "_pkg_.a"), "a.go"}
@@ -39,11 +50,27 @@ func TestSerialPackageSelection(t *testing.T) {
 		if want := (toolexecRun{3, "from stdin", fmt.Sprintf("args=%q", args)}); got != want {
 			t.Fatalf("tool result %+v, want %+v", got, want)
 		}
-		attrs := spanAttrs(spooled(t, dir)[0])
-		wait, ok := attrs["gobuildd.serial.wait_ms"]
+		span := spooled(t, dir)[0]
+		wait, ok := spanAttrs(span)["gobuildd.serial.wait_ms"]
 		if ok != tc.selected || ok && (wait.Type != tracing.IntType || wait.AsInt() < 0) {
 			t.Errorf("%s, %s: wait %v, present %v, want selected %v", tc.rules, tc.pkg, wait, ok, tc.selected)
 		}
+		if tc.selected {
+			checkCompileStart(t, span, wait.AsInt())
+		} else if len(span.Events) != 0 {
+			t.Errorf("unexpected events for excluded package %s: %+v", tc.pkg, span.Events)
+		}
+	}
+}
+
+func TestSerialCompileFailsToStart(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(t.TempDir(), exeName("compile"))
+	args := []string{"-o", filepath.Join(serialWork(t), "b001", "_pkg_.a"), "a.go"}
+	got := toolexec(t, missing, args, 0, tracedEnv(dir, "GOBUILDD_SERIAL_PACKAGES=.*")...)
+	span := spooled(t, dir)[0]
+	if _, waited := spanAttrs(span)["gobuildd.serial.wait_ms"]; got.code == 0 || !waited || len(span.Events) != 0 {
+		t.Errorf("want failed start with wait and no events, got exit %d, waited %v, events %+v", got.code, waited, span.Events)
 	}
 }
 
@@ -59,10 +86,12 @@ func TestSerialTimeoutOnFirstMatchingGroup(t *testing.T) {
 		args := []string{"-o", filepath.Join(work, "b002", "_pkg_.a"), "a.go"}
 		env := []string{"GOBUILDD_SERIAL_PACKAGES=^example/(holder|p)$,^example/", "GOBUILDD_SERIAL_TIMEOUT=30ms", "TOOLEXEC_IMPORTPATH=example/p [example/p.test]"}
 		got := toolexec(t, tool, args, 0, tracedEnv(dir, env...)...)
-		wait := spanAttrs(spooled(t, dir)[0])["gobuildd.serial.wait_ms"]
+		span := spooled(t, dir)[0]
+		wait := spanAttrs(span)["gobuildd.serial.wait_ms"]
 		if got.code != 0 || wait.AsInt() < 30 {
 			t.Errorf("unlocked compile result %+v, wait %v", got, wait)
 		}
+		checkCompileStart(t, span, wait.AsInt())
 		// Serialization also works without either tracing or dispatch.
 		dir = t.TempDir()
 		toolexec(t, tool, args, 0, append(env, "GOBUILDD_TRACE_SESSION_DIR="+dir, "GOBUILDD_TRACE_EXPORT_BATCH=0")...)
