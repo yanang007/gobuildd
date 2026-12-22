@@ -31,6 +31,7 @@ jobs:
       - run: go test -count=1 -timeout=30m ./...
         env:
           GOBUILDD_E2E_RECORD: ${{ runner.temp }}/exec-record
+          GOBUILDD_E2E_SERVICE: ${{ matrix.go == 'stable' && '1' || '0' }}
       - name: vet procx fallback (freebsd)
         shell: bash
         run: GOOS=freebsd go vet ./internal/procx/...
