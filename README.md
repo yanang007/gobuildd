@@ -330,7 +330,7 @@ export GOBUILDD_SERIAL_TIMEOUT=10m
 
 Each positive comma-separated RE2 rule defines a group. The first matching rule wins. Here `a/foo` and `b/bar` under `example.com` share a lock. Packages under `c` and `d` share a separate lock and may run alongside them. The leading `!` excludes `example.com/a/small`. Matching uses the same import paths as remote dispatch, including removal of the ` [p.test]` suffix. Unset, empty, `none` or only spaces and commas disables grouping.
 
-Only local `compile` runs participate, including fallbacks from remote dispatch. Each Go command has its own locks under its temporary work directory. Waiting wrappers occupy Go parallelism slots. With tracing on, the tool span records the total wait in `gobuildd.serial.wait_ms`.
+Only local `compile` runs participate, including fallbacks from remote dispatch. Each Go command has its own locks under its temporary work directory. Waiting wrappers occupy Go parallelism slots. With tracing on, the tool span records the total wait in `gobuildd.serial.wait_ms`. The `compile started` event marks when the compiler process starts, even if the wait timed out.
 
 `GOBUILDD_SERIAL_TIMEOUT` is a positive duration (default `10m`). Each lock handoff restarts the waiters' timers. There is no FIFO ordering or total wait limit. After a full interval without progress a waiter compiles unlocked, so several packages may start together. Invalid serial settings, an unrecognized work directory or lock errors also allow compilation to proceed. Warnings go to the trace session's `warnings.log` when available.
 

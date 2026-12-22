@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -60,7 +61,10 @@ func Interceptor(cfg Config) toolexec.Interceptor {
 		}
 		start := time.Now()
 		lock, err := acquire(ctx, ev.WorkDir, group, timeout)
-		trace.SpanFromContext(ctx).SetAttributes(attribute.Int64("gobuildd.serial.wait_ms", time.Since(start).Milliseconds()))
+		if span := trace.SpanFromContext(ctx); span.IsRecording() {
+			span.SetAttributes(attribute.Int64("gobuildd.serial.wait_ms", time.Since(start).Milliseconds()))
+			inv.AddProcessHook(compileStartHook{span})
+		}
 		if err != nil {
 			slog.Warn("serial: lock failed", "package", pkg, "group", group, "err", err)
 		} else {
@@ -73,6 +77,12 @@ func Interceptor(cfg Config) toolexec.Interceptor {
 		return next(ctx, inv)
 	}
 }
+
+type compileStartHook struct{ span trace.Span }
+
+func (compileStartHook) BeforeStart(*exec.Cmd) error       { return nil }
+func (h compileStartHook) AfterStart(*os.Process)          { h.span.AddEvent("compile started") }
+func (compileStartHook) AfterWait(*os.ProcessState, error) {}
 
 func acquire(ctx context.Context, work string, group int, timeout time.Duration) (*flock.Flock, error) {
 	path := filepath.Join(work, fmt.Sprintf("gobuildd-serial-%d.lock", group))
