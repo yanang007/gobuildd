@@ -17,6 +17,7 @@ import (
 	"time"
 
 	backend "github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/breaker"
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/cache/remote"
@@ -156,7 +157,7 @@ func pattern(n int) []byte {
 	return b
 }
 
-func TestMixedBatchRoundTripsInOneRequestEach(t *testing.T) {
+func TestMixedBatchRoundTrips(t *testing.T) {
 	cache, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -223,8 +224,8 @@ func TestMixedBatchRoundTripsInOneRequestEach(t *testing.T) {
 	if !errors.Is(res[last].Err, backend.ErrMiss) {
 		t.Fatalf("unsent item should miss, got %v", res[last].Err)
 	}
-	if n := requests.Load(); n != 2 {
-		t.Fatalf("want one request per batch, got %d", n)
+	if n := requests.Load(); n != 3 {
+		t.Fatalf("want reference, upload and get requests, got %d", n)
 	}
 }
 
@@ -268,5 +269,116 @@ func TestServerLimitsBatchSize(t *testing.T) {
 	}
 	if err := backendtest.Put(ctx, r, actionID("big"), object("a single big item"), "a single big item"); err != nil {
 		t.Fatalf("a single item may exceed the byte limit, got %v", err)
+	}
+}
+
+func TestCommitReferencesOnlyOpensMissingBodies(t *testing.T) {
+	r, c := newPair(t)
+	ctx := context.Background()
+	const body = "!<arch>\nreused"
+	if err := backendtest.Put(ctx, c, actionID("prior"), object(body), body); err != nil {
+		t.Fatal(err)
+	}
+	hit := backend.PutItem{ActionID: actionID("new"), Object: object(body), Open: func() (io.ReadCloser, error) {
+		t.Error("opened existing object")
+		return nil, errors.New("unexpected open")
+	}}
+	miss := backendtest.Item(actionID("missing"), object("other"), "other")
+	errs, err := r.Put(ctx, []backend.PutItem{hit, miss})
+	if err != nil || errs[0] != nil || errs[1] != nil {
+		t.Fatalf("mixed commit: %v %v", errs, err)
+	}
+	if _, got, e := backendtest.GetString(ctx, c, hit.ActionID); e != nil || got != body {
+		t.Fatalf("new action: %q %v", got, e)
+	}
+	if _, got, e := backendtest.GetString(ctx, c, miss.ActionID); e != nil || got != "other" {
+		t.Fatalf("missing body: %q %v", got, e)
+	}
+}
+
+func TestRefFallbackOnLegacyServer(t *testing.T) {
+	cache, err := disk.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := server.New(chain.New(cache))
+	var refs atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/cache/batch-ref" {
+			refs.Add(1)
+			http.NotFound(w, r)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	id := actionID("legacy")
+	if err := backendtest.Put(ctx, remote.New(srv.URL, nil), id, object("old"), "old"); err != nil {
+		t.Fatal(err)
+	}
+	if _, got, err := backendtest.GetString(ctx, cache, id); err != nil || got != "old" || refs.Load() != 1 {
+		t.Fatalf("legacy put: %q %v, refs=%d", got, err, refs.Load())
+	}
+}
+
+func TestRefHitChecksStoredKind(t *testing.T) {
+	_, cache := newPair(t)
+	ctx := context.Background()
+	const body = "!<arch>\nexisting"
+	if err := backendtest.Put(ctx, cache, actionID("seed"), object(body), body); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(server.New(chain.New(cache), server.WithSkipKinds(gocache.SetOf(gocache.Archive))))
+	defer srv.Close()
+	obj := object(body)
+	obj.Kind = gocache.Other
+	id := actionID("refused")
+	err := backendtest.Put(ctx, remote.New(srv.URL, nil), id, obj, body)
+	if !errors.Is(err, backend.ErrRejected) {
+		t.Fatalf("want refusal, got %v", err)
+	}
+	if _, _, err := cache.GetFile(ctx, id); !errors.Is(err, backend.ErrMiss) {
+		t.Errorf("refused action was committed: %v", err)
+	}
+}
+
+func TestPartialUploadFailurePreservesCompletedReferences(t *testing.T) {
+	ctx := context.Background()
+	_, c := newPair(t)
+	if err := backendtest.Put(ctx, c, actionID("seed"), object("known"), "known"); err != nil {
+		t.Fatal(err)
+	}
+	h := server.New(chain.New(c), server.WithSkipKinds(gocache.SetOf(gocache.Index)))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/cache/batch" {
+			http.Error(w, "failed", http.StatusInternalServerError)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	local, _ := disk.New(t.TempDir())
+	b := breaker.New(remote.New(srv.URL, nil), 1, time.Second)
+	ch := chain.New(local, b)
+	var items []chain.Stored
+	for _, s := range []string{"known", "go index v2\n", "missing"} {
+		obj := object(s)
+		if s == "go index v2\n" {
+			obj.Kind = gocache.Index
+		}
+		key := actionID(s)
+		path, err := ch.PutLocal(ctx, key, obj, strings.NewReader(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		items = append(items, chain.Stored{ActionID: key, Object: obj, Path: path})
+	}
+	got := ch.Upload(ctx, items)
+	if got[0] != nil || !errors.Is(got[1], backend.ErrRejected) || got[2] == nil {
+		t.Errorf("partial results: %v", got)
+	}
+	if _, err := b.Get(ctx, [][]byte{actionID("known")}); !errors.Is(err, breaker.ErrOpen) {
+		t.Errorf("breaker error: %v", err)
 	}
 }

@@ -120,9 +120,9 @@ var wantSeries = []string{
 	`gobuildd_bytes_total{direction="sent",node_tag=""} 12`,
 	`gobuildd_bytes_total{direction="received",node_tag=""} 12`,
 	`gobuildd_request_duration_seconds_count{node_tag="",op="get"} 1`,
-	`gobuildd_request_duration_seconds_count{node_tag="",op="put"} 1`,
+	`gobuildd_request_duration_seconds_count{node_tag="",op="put"} 2`,
 	`gobuildd_batch_size_sum{node_tag="",op="get"} 2`,
-	`gobuildd_batch_size_sum{node_tag="",op="put"} 2`,
+	`gobuildd_batch_size_sum{node_tag="",op="put"} 4`,
 }
 
 func assertContains(t *testing.T, text string, want []string) {
@@ -410,7 +410,7 @@ func TestNodeTagLabelsEverySeries(t *testing.T) {
 			`gobuildd_requests_total{kind="other",node_tag="` + tag + `",op="put",result="stored"} 1`,
 			`gobuildd_requests_total{kind="",node_tag="` + tag + `",op="get",result="hit"} 1`,
 			`gobuildd_bytes_total{direction="received",node_tag="` + tag + `"}`,
-			`gobuildd_request_duration_seconds_count{node_tag="` + tag + `",op="put"} 1`,
+			`gobuildd_request_duration_seconds_count{node_tag="` + tag + `",op="put"} 2`,
 			`gobuildd_batch_size_sum{node_tag="` + tag + `",op="get"} 1`,
 		})
 	}

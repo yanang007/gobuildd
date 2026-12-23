@@ -2,6 +2,7 @@
 // server (internal/server) and the client (cache/remote). Every request
 // carries a batch of objects (ADR 0005).
 //
+//	PUT  /cache/batch-ref  JSON references, answered with per-item results
 //	PUT  /cache/batch      multipart/mixed body, one part per object;
 //	                       200 with a JSON array of per-item results
 //	POST /cache/batch-get  JSON array of hex action IDs;
@@ -125,6 +126,18 @@ func multipartBoundary(contentType string) (string, error) {
 
 // ---- put, client side ----
 
+func putStatus(resp *http.Response) error {
+	if resp.StatusCode == http.StatusOK {
+		return nil
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+	err := fmt.Errorf("wire: PUT status %s", resp.Status)
+	if resp.StatusCode == http.StatusRequestEntityTooLarge {
+		return fmt.Errorf("%w (server limit; check GOBUILDD_UPLOAD_BATCH_ITEMS and GOBUILDD_UPLOAD_BATCH_BYTES on both sides): %v", backend.ErrTooLarge, err)
+	}
+	return err
+}
+
 // NewPutRequest builds a batch PUT of items. The body is written as the
 // request is sent, opening each item's content in turn. An item whose Open
 // fails is left out of the request and reported by ReadPutResponse.
@@ -210,12 +223,7 @@ func (r PutResult) Err() error {
 // resp.Body.
 func ReadPutResponse(resp *http.Response, pb *PutBody) ([]error, error) {
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		err := fmt.Errorf("wire: PUT status %s", resp.Status)
-		if resp.StatusCode == http.StatusRequestEntityTooLarge {
-			err = fmt.Errorf("%w (server limit; check GOBUILDD_UPLOAD_BATCH_ITEMS and GOBUILDD_UPLOAD_BATCH_BYTES on both sides): %v", backend.ErrTooLarge, err)
-		}
+	if err := putStatus(resp); err != nil {
 		pb.abort(err)
 		return nil, err
 	}
