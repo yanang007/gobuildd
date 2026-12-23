@@ -15,6 +15,7 @@ import (
 
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/cache/disk"
+	"github.com/yanang007/gobuildd/internal/conf"
 	"github.com/yanang007/gobuildd/internal/wire"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 	"github.com/yanang007/gobuildd/reqtrace"
@@ -22,8 +23,8 @@ import (
 
 // Default batch limits, matching the client's defaults.
 const (
-	DefaultMaxBatchItems = 256
-	DefaultMaxBatchBytes = 4 << 20
+	DefaultMaxBatchItems = conf.DefaultBatchItems
+	DefaultMaxBatchBytes = conf.DefaultBatchBytes
 )
 
 // New returns the HTTP handler serving the batch routes of internal/wire

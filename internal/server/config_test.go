@@ -10,6 +10,9 @@ import (
 )
 
 func TestConfigDefaults(t *testing.T) {
+	if got := server.DefaultConfig().BatchBytes; got != 16<<20 {
+		t.Errorf("batch limit = %d, want 16 MiB", got)
+	}
 	t.Setenv("GOBUILDD_DIR", t.TempDir())
 	t.Setenv("GOBUILDD_SHARE", "")
 	t.Setenv("GOBUILDD_SKIP_KINDS", "")

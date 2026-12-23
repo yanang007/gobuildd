@@ -101,8 +101,8 @@ gobuildd: get=812 hit_local=3 hit_remote=790 miss=19 put=19 upload_ok=12 upload_
 | `GOBUILDD_SKIP_KINDS`    | `index`                     | 只保存在本地、不上传的条目类型（见[缓存条目类型](#缓存条目类型)）。 |
 | `GOBUILDD_SKIP_COMMANDS` | 见下文                      | 逗号分隔的 RE2 正则，与父进程命令行匹配。命中时绕过远端后端（本地磁盘照常工作）。`!` 前缀为负向规则；第一条命中的规则决定结果。`none` 关闭。默认值 `!^go list .*-(export\|compiled)(=true)?( \|$),^go list( \|$)`：跳过普通 `go list`，但放行 `go list -export` 和 `-compiled`。详见 [ADR 0009](docs/adr/0009-skip-remote-by-parent-command.md)。 |
 | `GOBUILDD_UPLOAD_BATCH_ITEMS`  | `256`      | 一次上传请求最多包含的对象数。 |
-| `GOBUILDD_UPLOAD_BATCH_BYTES`  | `4194304`  | 一次上传请求最多包含的内容字节数（4 MiB）。 |
-| `GOBUILDD_UPLOAD_SMALL_MAX`    | `1048576`  | 不小于此字节数（1 MiB）的对象单独上传，不参与批量。 |
+| `GOBUILDD_UPLOAD_BATCH_BYTES`  | `16777216`  | 一次上传请求最多包含的内容字节数（16 MiB）。 |
+| `GOBUILDD_UPLOAD_SMALL_MAX`    | `8388608`  | 不小于此字节数（8 MiB）的对象单独上传，不参与批量。 |
 | `GOBUILDD_UPLOAD_BATCH_DELAY`  | `10ms`     | 对象等待所在批次凑满的最长时间，超时后该批次直接发送。 |
 | `GOBUILDD_UPLOAD_CONCURRENCY`  | `4`        | 同时进行的上传请求数。 |
 | `GOBUILDD_UPLOAD_BUFFER_BYTES` | `67108864` | 等待上传的字节数（64 MiB）超过此值时，go 的 put 会阻塞，直到上传跟上。 |
@@ -136,6 +136,8 @@ GOCACHE=/path/to/cache go build std
 | `GOBUILDD_DIR`   | `go env GOCACHE` 的结果 | 覆盖确定出的主机 GOCACHE。 |
 
 其他客户端变量（`GOBUILDD_URL`、`GOBUILDD_TOKEN` 等）在两种模式下都适用。
+
+请先升级服务端。仍使用旧版 4 MiB 批次上限的服务端可能对更大的多对象批次返回 HTTP 413。
 
 对于每个正在处理的 put，prog 保留 Base64 文本（约为对象大小的 4/3），在写入本地文件时逐步解码。上传缓冲区限制的是落盘后排队的文件大小，无法限制这部分内存。
 
@@ -266,7 +268,7 @@ go build std
 | `GOBUILDD_PUSH_INTERVAL` | `15s`                                     | 推送间隔。 |
 | `GOBUILDD_SKIP_KINDS`    | `index`                                   | 上传时拒绝的条目类型（见[缓存条目类型](#缓存条目类型)）。不影响 get。 |
 | `GOBUILDD_UPLOAD_BATCH_ITEMS` | `256`                                | 一次上传请求最多接受的对象数，超过时返回 `413`。变量名和默认值与客户端相同。 |
-| `GOBUILDD_UPLOAD_BATCH_BYTES` | `4194304`                            | 一次上传请求最多接受的内容字节数，超过时返回 `413`。只含一个对象的请求可以超过此值。 |
+| `GOBUILDD_UPLOAD_BATCH_BYTES` | `16777216`                            | 一次上传请求最多接受的内容字节数，超过时返回 `413`。只含一个对象的请求可以超过此值。 |
 | `GOBUILDD_EXEC` 和 `GOBUILDD_EXEC_*` | 未设置                       | 远程编译分发使用的远程执行器；见[远程执行器](#远程执行器)。 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` 及其他 `OTEL_*` | 未设置            | 通过 OTLP/HTTP 导出请求 span；见[服务端 span](#服务端-span)。 |
 | `GOBUILDD_SERVER_TRACE_SKIP` | `cache`                               | 逗号分隔的不产生 span 的请求组：`cache`、`exec`，或 `none` 表示两者都追踪；见[服务端 span](#服务端-span)。 |
