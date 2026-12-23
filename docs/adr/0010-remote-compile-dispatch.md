@@ -21,13 +21,17 @@ v1 dispatches only `compile`; the interfaces leave room for other tools. cgo and
 
 The executor runs each action in its own directory, the **input root**. The client rewrites every path in the command line to a relative path under the input root with `/` separators, and writes rewritten copies of importcfg and embedcfg as new blobs. `-trimpath` prefixes are the one place an absolute path is needed: compile honours only absolute `-trimpath` prefixes (verified), so the client writes `${INPUT_ROOT}` there and only the server fills it in, and only inside `-trimpath`. The placeholder is not expanded anywhere else, so a source file or flag value cannot smuggle in a server path. With the rewritten prefix trimmed to the same replacement as on the client, the output contains the same paths as a local `-trimpath` build.
 
-The outputs (`-o`, `-asmhdr`) are streamed back and digest-checked; stdout and stderr come inline. The buildid rewrite and the cache put stay with the local `go` command. A known v1 cost is that `gobuildd prog` uploads the resulting archive again.
+The outputs (`-o`, `-asmhdr`) are streamed back and digest-checked; stdout and stderr come inline. Go performs the final build ID rewrite and cache put locally.
+
+For a complete packed Go archive with the standard placeholder, a client that accepts references can download the original bytes from a finalized cache file. The server hashes the archive with every placeholder zeroed, rewrites every occurrence with Go's content ID, and publishes the resulting data file under its SHA-256. The execute response retains the original digest and includes an opaque `cache:<outputID>` reference. The client echoes it as the `ref` query parameter of the blob GET. The server reverses the rewrite while streaming the file and the client verifies the original digest. Other outputs retain the scratch CAS path.
+
+Only the subsequent cache put has the full action ID. The reference commit in ADR 0005 creates its entry when the destination holds the data file, regardless of endpoint URLs. If the file has been trimmed, the archive changed or the destination has separate storage, the ordinary upload supplies the bytes. Unclaimed data files follow normal cache cleanup.
 
 ## Inputs in a content-addressed store
 
 The model follows REAPI and addresses content by sha256 digest: the client computes the digest of every input, the server answers which blobs it is missing (like REAPI `FindMissingBlobs`), the client uploads those from local disk, the server executes, and the client downloads the outputs. The server decides whether the inputs are complete. Correctness therefore does not depend on whether `gobuildd prog` has finished uploading dependency archives: at toolexec time every input is on local disk, so anything missing is uploaded directly.
 
-A lookup first checks the **host GOCACHE** output files, which are named by their sha256 and read only, and then a separate **scratch CAS** with an LRU policy and a size cap. New uploads go only to the scratch CAS, so the executor never writes into the host GOCACHE, and dependency archives that `gobuildd prog` already uploaded are not uploaded again. Inputs are linked or copied into the action directory when staging, so neither eviction nor a GOCACHE trim affects a running action.
+A lookup first checks the **host GOCACHE** output files, which are named by their sha256 and read only, and then a separate **scratch CAS** with an LRU policy and a size cap. Uploaded inputs go only to the scratch CAS. Dependency archives that `gobuildd prog` already uploaded are not uploaded again. Inputs are linked or copied into the action directory when staging, so neither eviction nor a GOCACHE trim affects a running action.
 
 ## Wire: REAPI-shaped HTTP + JSON
 

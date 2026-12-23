@@ -17,9 +17,9 @@ import (
 
 // Blobs resolves input blobs by digest. A lookup first checks the host
 // GOCACHE output files, which are named by their sha256 and read only, and
-// then the scratch CAS that holds every upload (ADR 0010). New uploads go
-// only to the scratch CAS, so the executor never writes into the host
-// GOCACHE.
+// then the scratch CAS that holds every upload (ADR 0010). Uploaded inputs go
+// only to the scratch CAS. The handler may publish finalized outputs in
+// the cache independently.
 type Blobs struct {
 	host *disk.Cache // may be nil when no host GOCACHE is configured
 	cas  *executor.CAS

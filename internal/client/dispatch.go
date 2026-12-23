@@ -12,6 +12,7 @@ import (
 	"github.com/yanang007/gobuildd/internal/dispatch"
 	"github.com/yanang007/gobuildd/internal/execrecord"
 	"github.com/yanang007/gobuildd/internal/wire"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 // goDispatchSpool uses the shared parent of prog and every toolexec.
@@ -45,7 +46,9 @@ func newDispatcher(cfg dispatch.Config, spoolPath func() string) *rdispatch.Disp
 	}
 	if url := cfg.ExecutorURL(); url != "" {
 		hc := &http.Client{Transport: wire.TraceContextTransport(wire.NodeTagTransport(string(cfg.NodeTag), nil))}
-		o.Executor = remote.New(url, cfg.Token, hc)
+		client := remote.New(url, cfg.Token, hc)
+		client.DisableCacheRefs = gocache.Set(cfg.SkipKinds).Has(gocache.Archive)
+		o.Executor = client
 	}
 	if cfg.RecordDir != "" {
 		o.Record = func(action executor.Action, blobs []rdispatch.Blob, res executor.Result) error {
