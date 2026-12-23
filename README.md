@@ -137,6 +137,8 @@ When `gobuildd prog` runs as go's `GOCACHEPROG`, a fresh directory needs no such
 
 All other client variables (`GOBUILDD_URL`, `GOBUILDD_TOKEN`, etc.) apply in both modes.
 
+For each in-flight put, prog keeps the Base64 text (about 4/3 of the object size) and decodes it while writing the local file. The upload buffer controls queued file sizes after storage, so it does not bound this memory.
+
 Durations are a Go duration (`500ms`, `1m`) or plain seconds (`1.5`). Counts and byte sizes are plain positive integers (`4194304`, not `4MiB`). An invalid or non-positive value makes `gobuildd` exit with an error at startup instead of falling back to the default.
 
 ### Behavior when the server is slow or down
