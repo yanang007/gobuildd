@@ -37,6 +37,7 @@ func New(c *chain.Chain, opts ...Option) http.Handler {
 	mux := http.NewServeMux()
 	// Only /cache/* is guarded; other routes (e.g. /healthz, /metrics) are
 	// deliberately left unauthenticated.
+	reqtrace.Handle(mux, wire.RouteRef, wire.RequireToken(s.token, http.HandlerFunc(s.refs)))
 	reqtrace.Handle(mux, wire.RouteGet, wire.RequireToken(s.token, http.HandlerFunc(s.get)))
 	reqtrace.Handle(mux, wire.RoutePut, wire.RequireToken(s.token, http.HandlerFunc(s.put)))
 	return mux
@@ -157,8 +158,7 @@ func (s *server) put(w http.ResponseWriter, r *http.Request) {
 		wire.WriteError(w, err)
 		return
 	}
-	var results []wire.PutResult
-	var stored []chain.Stored
+	var batch putBatch
 	for {
 		part, err := pr.Next()
 		if err == io.EOF {
@@ -173,23 +173,77 @@ func (s *server) put(w http.ResponseWriter, r *http.Request) {
 			wire.WriteError(w, reqErr)
 			return
 		}
-		report(ctx, Item{Op: "put", Result: res.Result, Kind: res.Kind, Bytes: storedBytes(res, part)})
-		if res.Result != wire.ResultSkipped {
-			res.Kind = "" // the response names a kind only when refusing it
-		}
-		results = append(results, res)
-		if path != "" {
-			stored = append(stored, chain.Stored{ActionID: part.ActionID, Object: part.Object, Path: path})
-		}
+		batch.add(ctx, part, res, path, storedBytes(res, part))
 	}
+	s.finishPut(w, r, batch)
+}
+
+type putBatch struct {
+	results []wire.PutResult
+	stored  []chain.Stored
+}
+
+func (b *putBatch) add(ctx context.Context, part wire.PutPart, res wire.PutResult, path string, n int64) {
+	report(ctx, Item{Op: "put", Result: res.Result, Kind: res.Kind, Bytes: n})
+	if path != "" {
+		part.Object.Kind = res.Kind
+		b.stored = append(b.stored, chain.Stored{ActionID: part.ActionID, Object: part.Object, Path: path})
+	}
+	if res.Result != wire.ResultSkipped {
+		res.Kind = ""
+	}
+	b.results = append(b.results, res)
+}
+
+func (s *server) finishPut(w http.ResponseWriter, r *http.Request, batch putBatch) {
+	ctx := r.Context()
 	// Stored locally; a later backend in the chain failing is not the
 	// client's problem.
-	for i, err := range s.chain.Upload(ctx, stored) {
+	for i, err := range s.chain.Upload(ctx, batch.stored) {
 		if err != nil {
-			logf(r, "put %x: %v", stored[i].ActionID, err)
+			logf(r, "put %x: %v", batch.stored[i].ActionID, err)
 		}
 	}
-	wire.WritePutResults(w, results)
+	wire.WritePutResults(w, batch.results)
+}
+
+func (s *server) refs(w http.ResponseWriter, r *http.Request) {
+	parts, err := wire.ParseRefs(r, s.maxItems, s.maxBytes)
+	if err != nil {
+		wire.WriteError(w, err)
+		return
+	}
+	var batch putBatch
+	for _, part := range parts {
+		res, path := s.commitRef(r, part)
+		batch.add(r.Context(), part, res, path, 0)
+	}
+	s.finishPut(w, r, batch)
+}
+
+// commitRef uses the same content check and kind policy as a normal put.
+// Keep the file open as the source in case a concurrent trim removes it
+// between checking the output and writing its action entry.
+func (s *server) commitRef(r *http.Request, part wire.PutPart) (wire.PutResult, string) {
+	if part.Err != nil {
+		return wire.PutResult{Result: wire.ResultRejected, Msg: part.Err.Error()}, ""
+	}
+	if s.skip.Has(part.Object.Kind) {
+		return wire.PutResult{Result: wire.ResultSkipped, Kind: part.Object.Kind}, ""
+	}
+	miss := wire.PutResult{Result: wire.ResultNeedBody}
+	f, err := os.Open(s.chain.Local().OutputFile(part.Object.OutputID))
+	if err != nil {
+		return miss, ""
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() != part.Object.Size {
+		return miss, ""
+	}
+	part.Body = f
+	res, path, _ := s.putItem(r, nil, part)
+	return res, path
 }
 
 func storedBytes(res wire.PutResult, part wire.PutPart) int64 {
@@ -215,6 +269,9 @@ func (s *server) putItem(r *http.Request, pr *wire.PutReader, part wire.PutPart)
 	}
 	head := gocache.NewHead(obj.Size)
 	if err := head.Fill(part.Body); err != nil {
+		if pr == nil {
+			return wire.PutResult{Result: wire.ResultNeedBody}, "", nil
+		}
 		if re, ok := pr.BodyErr(err); ok {
 			return res, "", re
 		}
@@ -230,8 +287,10 @@ func (s *server) putItem(r *http.Request, pr *wire.PutReader, part wire.PutPart)
 		return wire.PutResult{Result: wire.ResultStored, Kind: obj.Kind}, path, nil
 	}
 	// The local write leaves nothing behind on failure.
-	if re, ok := pr.BodyErr(err); ok {
-		return res, "", re
+	if pr != nil {
+		if re, ok := pr.BodyErr(err); ok {
+			return res, "", re
+		}
 	}
 	switch {
 	case errors.Is(err, disk.ErrVerify):

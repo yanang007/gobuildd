@@ -94,7 +94,9 @@ type Backend interface {
 
 	// Put stores every item and returns one error per item, in order: nil
 	// when stored, a *RejectedError when the backend refuses its kind, any
-	// other error when storing it failed. A non-nil second result is a
-	// failure of the whole call; there are no per-item errors then.
+	// other error when storing it failed. A request failure also returns a
+	// non-nil second result for the breaker. When some items already have
+	// results, the slice still reports every outcome, including failures.
+	// A nil slice means the request failure applies to all items.
 	Put(ctx context.Context, items []PutItem) ([]error, error)
 }

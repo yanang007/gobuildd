@@ -46,8 +46,55 @@ func (r *Remote) Get(ctx context.Context, actionIDs [][]byte) ([]backend.GetResu
 	return wire.ReadGetResponse(resp, actionIDs)
 }
 
-// Put implements backend.Backend with one batch PUT request.
+// Put first commits references and opens only the remaining items, in order.
 func (r *Remote) Put(ctx context.Context, items []backend.PutItem) ([]error, error) {
+	req, err := wire.NewRefRequest(ctx, r.base, items)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	refs, err := wire.ReadRefResponse(resp, len(items))
+	if err != nil {
+		return nil, err
+	}
+	if refs == nil {
+		return r.upload(ctx, items)
+	}
+	errs := make([]error, len(items))
+	var missing []backend.PutItem
+	var indices []int
+	for i, ref := range refs {
+		if ref.Result == wire.ResultNeedBody {
+			missing = append(missing, items[i])
+			indices = append(indices, i)
+		} else {
+			errs[i] = ref.Err()
+		}
+	}
+	if len(missing) > 0 {
+		results, err := r.upload(ctx, missing)
+		if err != nil {
+			if len(missing) == len(items) {
+				return nil, err
+			}
+			// Preserve committed references and refusals while the breaker
+			// still sees one failure for the failed multipart request.
+			for _, i := range indices {
+				errs[i] = err
+			}
+			return errs, err
+		}
+		for j, i := range indices {
+			errs[i] = results[j]
+		}
+	}
+	return errs, nil
+}
+
+func (r *Remote) upload(ctx context.Context, items []backend.PutItem) ([]error, error) {
 	req, pb, err := wire.NewPutRequest(ctx, r.base, items)
 	if err != nil {
 		return nil, err

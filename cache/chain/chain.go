@@ -223,7 +223,7 @@ func putStored(ctx context.Context, b backend.Backend, items []Stored) []error {
 		}
 	}
 	errs, err := b.Put(ctx, put)
-	if err != nil {
+	if err != nil && errs == nil {
 		errs = make([]error, len(items))
 		for i := range errs {
 			errs[i] = err

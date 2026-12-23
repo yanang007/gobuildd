@@ -106,7 +106,7 @@ By default, `gobuildd prog` uses a private local cache directory, `<user cache d
 | `GOBUILDD_UPLOAD_BATCH_DELAY`  | `10ms`     | Longest an object waits for its batch to fill before the batch is sent anyway. |
 | `GOBUILDD_UPLOAD_CONCURRENCY`  | `4`        | Upload requests in flight at once. |
 | `GOBUILDD_UPLOAD_BUFFER_BYTES` | `67108864` | Bytes waiting for upload (64 MiB) before go's puts block until uploads catch up. |
-| `GOBUILDD_UPLOAD_TIMEOUT`      | `30s`      | Timeout of each upload request. |
+| `GOBUILDD_UPLOAD_TIMEOUT`      | `30s`      | Timeout for one batch, including the reference check and any body upload. |
 
 ### Shared setup
 
@@ -147,7 +147,7 @@ Durations are a Go duration (`500ms`, `1m`) or plain seconds (`1.5`). Counts and
 
 - **Lookups:** a remote get that fails, or whose response does not start within `GOBUILDD_TIMEOUT`, counts as a miss, and go compiles the object itself. After 3 consecutive remote failures, the client skips the server for the rest of that go command. The next go command starts a new client and tries again.
 - **Verification:** downloads are checked against their sha256 output ID. A corrupted object counts as a miss.
-- **Uploads:** objects go compiles are written to the local directory first and go continues at once. Uploads run in the background, batched so that a build's many small objects take few requests: a batch is sent once it holds `GOBUILDD_UPLOAD_BATCH_ITEMS` objects or `GOBUILDD_UPLOAD_BATCH_BYTES` bytes, or `GOBUILDD_UPLOAD_BATCH_DELAY` after its first object, and objects of at least `GOBUILDD_UPLOAD_SMALL_MAX` bytes go alone. At most `GOBUILDD_UPLOAD_CONCURRENCY` (4) requests run at a time, each limited to `GOBUILDD_UPLOAD_TIMEOUT` (30s). When more than `GOBUILDD_UPLOAD_BUFFER_BYTES` wait, go's next put waits for room. A failed upload is counted in `upload_fail` and never fails the build.
+- **Uploads:** objects go compiles are written to the local directory first and go continues at once. Uploads run in the background, batched so that a build's many small objects take few requests: a batch is sent once it holds `GOBUILDD_UPLOAD_BATCH_ITEMS` objects or `GOBUILDD_UPLOAD_BATCH_BYTES` bytes, or `GOBUILDD_UPLOAD_BATCH_DELAY` after its first object, and objects of at least `GOBUILDD_UPLOAD_SMALL_MAX` bytes go alone. At most `GOBUILDD_UPLOAD_CONCURRENCY` (4) batches run at a time, each limited to `GOBUILDD_UPLOAD_TIMEOUT` (30s). When more than `GOBUILDD_UPLOAD_BUFFER_BYTES` wait, go's next put waits for room. A failed upload is counted in `upload_fail` and never fails the build.
 - **Refused kinds:** a server that does not accept a kind answers `skipped` for that object. The client counts it in `skip` and `rejected`, not in `upload_fail`, never trips the breaker on it, and stops uploading that kind for the rest of the go command.
 - **End of the go command:** the client waits up to `GOBUILDD_DRAIN_TIMEOUT` (60s) for pending uploads (`drain=` in the stats line), then drops whatever is left.
 
@@ -277,7 +277,8 @@ The server does not terminate TLS. Put it behind a reverse proxy if traffic need
 
 ### Endpoints
 
-- `PUT /cache/batch` and `POST /cache/batch-get`: the cache API (token-protected when `GOBUILDD_TOKEN` is set). Every request carries a batch of objects; see `internal/wire` for the format and `docs/adr/0005-batched-wire-and-client-upload-queue.md`.
+- `PUT /cache/batch-ref`, `PUT /cache/batch` and `POST /cache/batch-get`: the cache API (token-protected when `GOBUILDD_TOKEN` is set). Every request carries a batch of objects; see `internal/wire` for the format and `docs/adr/0005-batched-wire-and-client-upload-queue.md`.
+  - `PUT /cache/batch-ref` receives a JSON array of action IDs, output IDs, sizes and kinds for every batch. The server commits the action entry immediately for available content and can refuse skipped kinds. Only `need_body` items go to the multipart upload. A server without this route gets the full batch. Reference hits count as successful uploads with zero content bytes transferred.
   - `PUT /cache/batch` takes a `multipart/mixed` body, one part per object with its metadata in `Gobuildd-Action-Id`, `Gobuildd-Output-Id`, `Gobuildd-Size` and optionally `Gobuildd-Kind` part headers. It answers `200` with a JSON array holding one result per object, in order: `stored`, `skipped` (kind refused, named in `kind`), `corrupt` (content does not match its size or output ID), `rejected` (malformed IDs) or `error` (a server-side write failure such as a full disk).
   - `POST /cache/batch-get` takes a JSON array of hex action IDs (at most 1024) and answers `200` with a `multipart/mixed` body: a JSON manifest of the hits, then one part per hit. IDs not in the manifest are misses.
   - A malformed request as a whole is `400`, one over the batch limits `413`. The server handles parts in order, so objects before the offending part may already be stored. The client counts a `413` as an upload failure but does not trip its breaker on it, since the server is healthy; a `413` means the client's batch limits are larger than the server's.

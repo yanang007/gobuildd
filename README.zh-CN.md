@@ -106,7 +106,7 @@ gobuildd: get=812 hit_local=3 hit_remote=790 miss=19 put=19 upload_ok=12 upload_
 | `GOBUILDD_UPLOAD_BATCH_DELAY`  | `10ms`     | 对象等待所在批次凑满的最长时间，超时后该批次直接发送。 |
 | `GOBUILDD_UPLOAD_CONCURRENCY`  | `4`        | 同时进行的上传请求数。 |
 | `GOBUILDD_UPLOAD_BUFFER_BYTES` | `67108864` | 等待上传的字节数（64 MiB）超过此值时，go 的 put 会阻塞，直到上传跟上。 |
-| `GOBUILDD_UPLOAD_TIMEOUT`      | `30s`      | 每个上传请求的超时。 |
+| `GOBUILDD_UPLOAD_TIMEOUT`      | `30s`      | 每批上传的总超时，包含引用检查和正文上传。 |
 
 ### 共享模式
 
@@ -147,7 +147,7 @@ GOCACHE=/path/to/cache go build std
 
 - **查询：** 远端 get 失败，或在 `GOBUILDD_TIMEOUT` 内没有开始响应，按 miss 处理，由 go 自己编译。连续 3 次远端失败后，本次 go 命令的剩余时间里客户端不再访问服务端。下一个 go 命令会启动新的客户端，重新尝试。
 - **校验：** 下载内容按 sha256 output ID 校验，损坏的对象按 miss 处理。
-- **上传：** go 编译出的对象先写入本地目录，go 立即继续。上传在后台批量进行，让一次构建的大量小对象只占用少量请求：批次中的对象达到 `GOBUILDD_UPLOAD_BATCH_ITEMS` 个或 `GOBUILDD_UPLOAD_BATCH_BYTES` 字节，或第一个对象入队已过 `GOBUILDD_UPLOAD_BATCH_DELAY` 时发送；不小于 `GOBUILDD_UPLOAD_SMALL_MAX` 字节的对象单独发送。最多同时 `GOBUILDD_UPLOAD_CONCURRENCY`（4）个请求，每个限时 `GOBUILDD_UPLOAD_TIMEOUT`（30s）。等待上传的数据超过 `GOBUILDD_UPLOAD_BUFFER_BYTES` 时，go 的下一个 put 等待腾出空间。上传失败计入 `upload_fail`，不会导致构建失败。
+- **上传：** go 编译出的对象先写入本地目录，go 立即继续。上传在后台批量进行，让一次构建的大量小对象只占用少量请求：批次中的对象达到 `GOBUILDD_UPLOAD_BATCH_ITEMS` 个或 `GOBUILDD_UPLOAD_BATCH_BYTES` 字节，或第一个对象入队已过 `GOBUILDD_UPLOAD_BATCH_DELAY` 时发送；不小于 `GOBUILDD_UPLOAD_SMALL_MAX` 字节的对象单独发送。最多同时 `GOBUILDD_UPLOAD_CONCURRENCY`（4）个批次，每批限时 `GOBUILDD_UPLOAD_TIMEOUT`（30s）。等待上传的数据超过 `GOBUILDD_UPLOAD_BUFFER_BYTES` 时，go 的下一个 put 等待腾出空间。上传失败计入 `upload_fail`，不会导致构建失败。
 - **被拒绝的类型：** 服务端不接受某个类型时，对该对象返回 `skipped`。客户端将其计入 `skip` 和 `rejected`，不计入 `upload_fail`，也不会因此熔断，并在本次 go 命令的剩余时间里不再上传该类型。
 - **go 命令结束：** 客户端最多等待 `GOBUILDD_DRAIN_TIMEOUT`（60s）让未完成的上传结束（统计行中的 `drain=`），超时后丢弃剩余上传。
 
@@ -277,7 +277,8 @@ go build std
 
 ### 接口
 
-- `PUT /cache/batch` 和 `POST /cache/batch-get`：缓存接口（设置了 `GOBUILDD_TOKEN` 时需要 token）。每个请求都携带一批对象；格式见 `internal/wire` 和 `docs/adr/0005-batched-wire-and-client-upload-queue.md`。
+- `PUT /cache/batch-ref`、`PUT /cache/batch` 和 `POST /cache/batch-get`：缓存接口（设置了 `GOBUILDD_TOKEN` 时需要 token）。每个请求都携带一批对象；格式见 `internal/wire` 和 `docs/adr/0005-batched-wire-and-client-upload-queue.md`。
+  - `PUT /cache/batch-ref` 接收每批对象的 action ID、output ID、大小和类型组成的 JSON 数组。已有内容会直接建立 action 索引，服务端也可以拒收跳过的类型。只有 `need_body` 项才会上传正文。服务端没有此接口时，客户端按原流程上传整批。引用命中计为上传成功，传输的内容字节数为零。
   - `PUT /cache/batch` 的请求体是 `multipart/mixed`，每个对象一个 part，元数据放在 part 头 `Gobuildd-Action-Id`、`Gobuildd-Output-Id`、`Gobuildd-Size` 和可选的 `Gobuildd-Kind` 中。返回 `200` 和一个 JSON 数组，按顺序给出每个对象的结果：`stored`、`skipped`（类型被拒绝，类型名在 `kind` 中）、`corrupt`（内容与大小或 output ID 不符）、`rejected`（ID 格式错误）或 `error`（服务端写入失败，如磁盘满）。
   - `POST /cache/batch-get` 的请求体是十六进制 action ID 的 JSON 数组（最多 1024 个），返回 `200` 和 `multipart/mixed` 响应体：先是命中项的 JSON 清单，然后每个命中项一个 part。不在清单里的 ID 即为 miss。
   - 整个请求格式错误时返回 `400`，超过批次上限时返回 `413`。服务端按顺序处理各个 part，出错 part 之前的对象可能已经存储。客户端把 `413` 计为上传失败，但不会因此熔断，因为服务端本身正常；出现 `413` 说明客户端的批次上限大于服务端。

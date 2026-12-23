@@ -156,7 +156,7 @@ func (m *collectors) instrument(next http.Handler) http.Handler {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/cache/batch-get":
 			op = "get"
-		case r.Method == http.MethodPut && r.URL.Path == "/cache/batch":
+		case r.Method == http.MethodPut && (r.URL.Path == "/cache/batch" || r.URL.Path == "/cache/batch-ref"):
 			op = "put"
 		}
 		if op == "" {
@@ -168,6 +168,10 @@ func (m *collectors) instrument(next http.Handler) http.Handler {
 		var items atomic.Int64
 		r = r.WithContext(OnItem(r.Context(), func(it Item) {
 			items.Add(1)
+			// The subsequent multipart upload reports this object's final outcome.
+			if it.Result == wire.ResultNeedBody {
+				return
+			}
 			m.requests.WithLabelValues(it.Op, it.Result, string(it.Kind), tag).Inc()
 			if it.Bytes > 0 {
 				dir := "received"
