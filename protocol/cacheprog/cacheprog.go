@@ -11,10 +11,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sync"
 	"time"
 )
@@ -76,23 +78,30 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, h Handler) error {
 		return err
 	}
 
-	dec := json.NewDecoder(bufio.NewReader(in))
+	br := bufio.NewReader(in)
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	for {
 		var req request
-		if err := dec.Decode(&req); err != nil {
+		if err := readHeader(br, &req); err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
 			return fmt.Errorf("gobuildd: reading request: %w", err)
 		}
-		var body []byte
-		if req.Command == "put" && req.BodySize > 0 {
-			// The body follows as a JSON string holding standard base64.
-			if err := dec.Decode(&body); err != nil {
+		var body io.Reader = bytes.NewReader(nil)
+		if req.Command == "put" && req.BodySize != 0 {
+			r, n, err := readBody(br, req.BodySize)
+			if err != nil {
 				return fmt.Errorf("gobuildd: reading put body: %w", err)
 			}
+			if n != req.BodySize {
+				if err := w.send(response{ID: req.ID, Err: fmt.Sprintf("put body is %d bytes, want %d", n, req.BodySize)}); err != nil {
+					return err
+				}
+				continue
+			}
+			body = r
 		}
 		if req.Command == "close" {
 			wg.Wait() // finish in-flight requests before acknowledging
@@ -110,13 +119,10 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, h Handler) error {
 	}
 }
 
-func handle(ctx context.Context, h Handler, req request, body []byte) response {
+func handle(ctx context.Context, h Handler, req request, body io.Reader) response {
 	switch req.Command {
 	case "put":
-		if int64(len(body)) != req.BodySize {
-			return response{ID: req.ID, Err: fmt.Sprintf("put body is %d bytes, want %d", len(body), req.BodySize)}
-		}
-		path, err := h.Put(ctx, req.ActionID, req.OutputID, req.BodySize, bytes.NewReader(body))
+		path, err := h.Put(ctx, req.ActionID, req.OutputID, req.BodySize, body)
 		if err != nil {
 			return response{ID: req.ID, Err: err.Error()}
 		}
@@ -133,6 +139,99 @@ func handle(ctx context.Context, h Handler, req request, body []byte) response {
 	default:
 		return response{ID: req.ID, Err: fmt.Sprintf("unknown command %q", req.Command)}
 	}
+}
+
+// Go writes one JSON value per line and may insert blank lines after headers.
+// Keep the JSON decoder away from bodies so it cannot retain a large token.
+func readHeader(br *bufio.Reader, req *request) error {
+	for {
+		line, err := br.ReadBytes('\n')
+		if len(bytes.TrimSpace(line)) > 0 {
+			return json.Unmarshal(line, req)
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// Go writes a quoted standard Base64 string without JSON escapes. Keep each
+// encoded byte once until the handler finishes. Allocate in bounded chunks so
+// even a truncated request with a huge advertised size cannot exhaust memory.
+func readBody(br *bufio.Reader, size int64) (io.Reader, int64, error) {
+	if size < 0 {
+		return nil, 0, nil
+	}
+	if size > int64((math.MaxInt-4)/4*3) {
+		return nil, 0, errors.New("put body too large")
+	}
+	for {
+		c, err := br.ReadByte()
+		if err != nil {
+			return nil, 0, io.ErrUnexpectedEOF
+		}
+		if c == '"' {
+			break
+		}
+		if c != ' ' && c != '\r' && c != '\n' && c != '\t' {
+			return nil, 0, errors.New("expected quoted base64")
+		}
+	}
+
+	const chunkSize = 8 << 20
+	expected := base64.StdEncoding.EncodedLen(int(size))
+	var chunks []io.Reader
+	var buf []byte
+	total, pad := 0, 0
+	for {
+		part, err := br.ReadSlice('"')
+		if err == nil {
+			part = part[:len(part)-1]
+		} else if err != bufio.ErrBufferFull {
+			return nil, 0, io.ErrUnexpectedEOF
+		}
+		// Check the alphabet and padding before dispatch. An existing output
+		// may let the handler succeed without ever reading the body.
+		for i, c := range part {
+			if c == '=' {
+				pad++
+				if pad <= 2 {
+					continue
+				}
+			}
+			if pad != 0 || !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '/') {
+				return nil, 0, base64.CorruptInputError(total + i)
+			}
+		}
+		for len(part) > 0 {
+			if len(buf) == cap(buf) {
+				if len(buf) > 0 {
+					chunks = append(chunks, bytes.NewReader(buf))
+				}
+				buf = make([]byte, 0, min(chunkSize, max(expected-total, len(part))))
+			}
+			n := min(cap(buf)-len(buf), len(part))
+			buf = append(buf, part[:n]...)
+			total += n
+			part = part[n:]
+		}
+		if err == nil {
+			break
+		}
+	}
+	tail, err := br.ReadBytes('\n')
+	if err != nil && err != io.EOF {
+		return nil, 0, err
+	}
+	if len(bytes.TrimSpace(tail)) != 0 || total%4 != 0 {
+		return nil, 0, errors.New("invalid base64 string")
+	}
+	var encoded io.Reader = bytes.NewReader(buf)
+	if len(chunks) > 0 {
+		encoded = io.MultiReader(append(chunks, encoded)...)
+	}
+	n := base64.StdEncoding.DecodedLen(total) - pad
+	return base64.NewDecoder(base64.StdEncoding, encoded), int64(n), nil
 }
 
 // writer serialises responses; each is one flushed line.
