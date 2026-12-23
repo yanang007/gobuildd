@@ -127,6 +127,25 @@ func TestToolexecPassesToolIOAndExitCodeThroughTracedOrNot(t *testing.T) {
 	}
 }
 
+func TestToolexecLocalDispatchSkipsSpoolLookup(t *testing.T) {
+	opts := client.ToolexecOptions{
+		Env: append(baseEnv(), fakeToolEnv+"=1", "FAKE_TOOL_EXIT=3",
+			"TOOLEXEC_IMPORTPATH=example.com/p", "GOBUILDD_DISPATCH_PACKAGES=^remote/"),
+		Stdout: io.Discard, Stderr: io.Discard,
+		DispatchSpool: func() string {
+			t.Error("looked up the dispatch spool for a local invocation")
+			return ""
+		},
+	}
+	if code := client.Toolexec(nil, opts); code != 2 {
+		t.Errorf("missing tool: exit %d, want 2", code)
+	}
+	args := append([]string{fakeTool(t, "compile")}, compileArgs...)
+	if code := client.Toolexec(args, opts); code != 3 {
+		t.Errorf("excluded package: exit %d, want the local compiler's 3", code)
+	}
+}
+
 func TestToolexecKilledWithoutTracing(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows reports Kill as a normal exit")

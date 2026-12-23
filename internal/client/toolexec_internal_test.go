@@ -107,7 +107,7 @@ func TestDispatchRecordsTheDecisionOnTheSpanAndInTheSpool(t *testing.T) {
 	}
 	var warn bytes.Buffer
 	defer diagnostics.Install(&warn, "")()
-	ic := newDispatcher(cfg, spool).Interceptor()
+	ic := newDispatcher(cfg, func() string { return spool }).Interceptor()
 	for _, c := range []struct{ pkg, want string }{
 		{"example/p", "fallback:no_url"}, // selected, but no GOBUILDD_EXEC_URL
 		{"other/q", "local"},
