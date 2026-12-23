@@ -3,6 +3,7 @@ package client
 import (
 	"log/slog"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/yanang007/gobuildd/executor"
@@ -13,12 +14,18 @@ import (
 	"github.com/yanang007/gobuildd/internal/wire"
 )
 
+// goDispatchSpool uses the shared parent of prog and every toolexec.
+// On Windows, looking up that PID takes a system process snapshot.
+func goDispatchSpool() string {
+	return dispatch.SpoolPath(os.Getppid())
+}
+
 // newDispatcher returns the dispatcher (ADR 0010) for cfg, a config that
 // loadDispatch has already validated. Toolexec builds it once, when it
 // assembles the chain. It appends each non-local decision to the dispatch
 // spool for the stats line of `gobuildd prog`. With GOBUILDD_EXEC_DEBUG_RECORD
 // set, every action that ran remotely is recorded there by execrecord.
-func newDispatcher(cfg dispatch.Config, spool string) *rdispatch.Dispatcher {
+func newDispatcher(cfg dispatch.Config, spoolPath func() string) *rdispatch.Dispatcher {
 	o := rdispatch.Options{
 		Select: func(pkg string) bool {
 			_, ok := cfg.Packages.Select(pkg)
@@ -28,10 +35,11 @@ func newDispatcher(cfg dispatch.Config, spool string) *rdispatch.Dispatcher {
 		QueueTimeout: time.Duration(cfg.QueueTimeout),
 		Report: func(out rdispatch.Outcome) {
 			decision := out.Decision()
-			if decision != "local" {
-				if err := dispatch.AppendRecord(spool, decision); err != nil {
-					slog.Warn("dispatch spool", "err", err)
-				}
+			if decision == "local" {
+				return
+			}
+			if err := dispatch.AppendRecord(spoolPath(), decision); err != nil {
+				slog.Warn("dispatch spool", "err", err)
 			}
 		},
 	}

@@ -27,6 +27,10 @@ type ToolexecOptions struct {
 	Stdout, Stderr io.Writer
 	Env            []string // tool environment; nil means os.Environ()
 
+	// DispatchSpool resolves the statistics spool for a non-local decision.
+	// Nil uses the parent go command's PID.
+	DispatchSpool func() string
+
 	// TracerProvider returns the provider of tool spans for the trace
 	// configuration, and a function that Toolexec calls after the tool has
 	// run (nil for none). Nil means the in-house provider,
@@ -102,8 +106,10 @@ func Toolexec(args []string, o ToolexecOptions) int {
 			ics = append(ics, toolTracing(cfg, parent, tp, parentErr))
 		}
 		if dispOn {
-			// go is the parent of prog and of every toolexec it runs.
-			ics = append(ics, newDispatcher(dcfg, dispatch.SpoolPath(os.Getppid())).Interceptor())
+			if o.DispatchSpool == nil {
+				o.DispatchSpool = goDispatchSpool
+			}
+			ics = append(ics, newDispatcher(dcfg, o.DispatchSpool).Interceptor())
 		}
 		if serialOn {
 			ics = append(ics, serial.Interceptor(scfg))

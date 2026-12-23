@@ -15,7 +15,6 @@ import (
 	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/cache/remote"
 	"github.com/yanang007/gobuildd/internal/diagnostics"
-	"github.com/yanang007/gobuildd/internal/dispatch"
 	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/tracing"
 	"github.com/yanang007/gobuildd/internal/wire"
@@ -78,8 +77,7 @@ func progDispatchSpool(env []string) (string, error) {
 	if !ok {
 		return "", nil
 	}
-	// go is the parent of prog and of every toolexec it runs.
-	return dispatch.SpoolPath(os.Getppid()), nil
+	return goDispatchSpool(), nil
 }
 
 // progTrace reads the tracing environment env for prog spans. Prog starts
