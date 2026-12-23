@@ -13,14 +13,22 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // A package without imports makes the output of a single dispatched compile
 // observable without having to identify which tool built the standard library.
 func TestDispatchArchiveReuse(t *testing.T) {
 	dir := t.TempDir()
+	// Keep both builds past Go's two-second module index cutoff. Otherwise
+	// the cold client can miss an index the first build never requested.
+	old := time.Now().Add(-time.Hour)
 	for name, content := range map[string]string{"go.mod": "module example.com/reuse\n\ngo 1.25\n", "p.go": "package reuse\nfunc Add(x int) int { return x+1 }\n"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, old, old); err != nil {
 			t.Fatal(err)
 		}
 	}
