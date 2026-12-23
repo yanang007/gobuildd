@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/yanang007/gobuildd/envx"
+	"github.com/yanang007/gobuildd/internal/conf"
 	"github.com/yanang007/gobuildd/internal/wire"
 )
 
@@ -23,6 +24,7 @@ const DefaultTimeout = 10 * time.Minute
 
 // Config is the client's dispatch environment.
 type Config struct {
+	conf.SkipKindsEnv
 	// Packages selects the import paths to dispatch; no rules means
 	// dispatch is off.
 	Packages envx.Rules[struct{}] `env:"GOBUILDD_DISPATCH_PACKAGES"`
@@ -42,7 +44,7 @@ type Config struct {
 
 // DefaultConfig is Config before the environment is parsed into it.
 func DefaultConfig() Config {
-	return Config{Timeout: envx.Duration(DefaultTimeout)}
+	return Config{SkipKindsEnv: conf.DefaultSkipKinds(), Timeout: envx.Duration(DefaultTimeout)}
 }
 
 // On reports whether any package is selected for dispatch.

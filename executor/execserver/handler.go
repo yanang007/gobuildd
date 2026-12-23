@@ -12,6 +12,7 @@ import (
 
 	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/internal/wire"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 	"github.com/yanang007/gobuildd/reqtrace"
 )
 
@@ -26,6 +27,7 @@ type Handler struct {
 	log    *log.Logger
 	warned sync.Map // -V=full -> struct{}: no_toolchain already logged
 	obs    Observer
+	skip   gocache.Set
 }
 
 // ActionEvent describes one finished execute request, for metrics.
@@ -45,6 +47,9 @@ type Observer interface {
 	Action(r *http.Request, ev ActionEvent)
 	InputBytes(r *http.Request, source string, n int64)
 }
+
+// WithSkipKinds prevents excluded kinds from entering the cache via dispatch.
+func WithSkipKinds(skip gocache.Set) HandlerOption { return func(h *Handler) { h.skip = skip } }
 
 // WithObserver sends the handler's events to o.
 func WithObserver(o Observer) HandlerOption { return func(h *Handler) { h.obs = o } }
@@ -113,6 +118,10 @@ func (h *Handler) getBlob(w http.ResponseWriter, r *http.Request) {
 	dg, err := executor.DecodeDigest(r.PathValue("digest"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if ref := r.URL.Query().Get("ref"); ref != "" {
+		h.serveArchive(w, ref)
 		return
 	}
 	f, err := h.blobs.Open(dg)
@@ -196,11 +205,17 @@ func (h *Handler) execute(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		dg := executor.ComputeDigest(data)
-		if err := h.blobs.Put(dg, bytes.NewReader(data)); err != nil {
-			resp = executor.ExecuteResponse{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}
-			break
+		out := executor.WireFile{Path: rel, Digest: executor.EncodeDigest(dg), Size: int64(len(data))}
+		if req.AcceptCacheRef && h.blobs.host != nil && !h.skip.Has(gocache.Archive) {
+			out.Ref = h.cacheArchive(action, rel, data)
 		}
-		resp.Outputs = append(resp.Outputs, executor.WireFile{Path: rel, Digest: executor.EncodeDigest(dg), Size: int64(len(data))})
+		if out.Ref == "" {
+			if err := h.blobs.Put(dg, bytes.NewReader(data)); err != nil {
+				resp = executor.ExecuteResponse{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}
+				break
+			}
+		}
+		resp.Outputs = append(resp.Outputs, out)
 	}
 	writeJSON(w, resp)
 }

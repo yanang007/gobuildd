@@ -147,7 +147,7 @@ func newExecutor(cfg Config, host *disk.Cache, tp trace.TracerProvider) (http.Ha
 	})
 	log.Printf("gobuildd-server: executor on, scratch %s (cap %d bytes)", dir, int64(cfg.ExecCASBytes))
 	em := newExecMetrics(adm)
-	return execserver.NewHandler(runner, blobs, cfg.Token, execserver.WithObserver(em)), em, nil
+	return execserver.NewHandler(runner, blobs, cfg.Token, execserver.WithObserver(em), execserver.WithSkipKinds(gocache.Set(cfg.SkipKinds))), em, nil
 }
 
 // serveWithMetrics serves cache on ln wrapped with /healthz and metrics per

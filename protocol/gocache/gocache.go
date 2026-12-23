@@ -145,18 +145,23 @@ func (d *Dir) Put(actionID, outputID []byte, size int64, body io.Reader) error {
 	if len(actionID) != hashSize || len(outputID) != hashSize {
 		return ErrInvalidID
 	}
-	if err := d.putOutput(outputID, size, body); err != nil {
+	if err := d.PutOutput(outputID, size, body); err != nil {
 		return err
 	}
 	return d.putEntry(actionID, outputID, size)
 }
 
-func (d *Dir) putOutput(outputID []byte, size int64, body io.Reader) error {
+// PutOutput stores verified content without creating an action entry.
+// A later Put may associate the file with the full action ID supplied by Go.
+func (d *Dir) PutOutput(outputID []byte, size int64, body io.Reader) error {
+	if len(outputID) != hashSize {
+		return ErrInvalidID
+	}
 	target := d.OutputFile(outputID)
 	if fi, err := os.Stat(target); err == nil && fi.Mode().IsRegular() && fi.Size() == size {
 		return nil // already present; content is named by its hash
 	}
-	return fsx.WriteNew(target, func(w io.Writer) error {
+	err := fsx.WriteNew(target, func(w io.Writer) error {
 		h := sha256.New()
 		n, err := io.Copy(io.MultiWriter(w, h), body)
 		if err != nil {
@@ -170,6 +175,19 @@ func (d *Dir) putOutput(outputID []byte, size int64, body io.Reader) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	// WriteNew keeps a concurrent winner. It may also have found a stale
+	// or incomplete target, which must never back an action or download.
+	fi, err := os.Stat(target)
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() != size {
+		return fmt.Errorf("%w: unusable existing output %x", ErrVerify, outputID)
+	}
+	return nil
 }
 
 func (d *Dir) putEntry(actionID, outputID []byte, size int64) error {

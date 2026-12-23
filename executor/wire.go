@@ -62,6 +62,7 @@ type WireFile struct {
 	Path   string `json:"path"`
 	Digest string `json:"digest"` // lowercase hex sha256
 	Size   int64  `json:"size"`
+	Ref    string `json:"ref,omitempty"` // opaque output locator, echoed on download
 }
 
 // MissingRequest asks which of digests the executor does not have.
@@ -78,12 +79,13 @@ type MissingResponse struct {
 // ExecuteRequest is a compile action to run. Its fields mirror REAPI Command,
 // input files and Platform.
 type ExecuteRequest struct {
-	Command   []string          `json:"command"`
-	Env       []string          `json:"env"`
-	Inputs    []WireFile        `json:"inputs"`
-	Outputs   []string          `json:"outputs"`
-	Toolchain string            `json:"toolchain"`
-	Platform  map[string]string `json:"platform,omitempty"`
+	AcceptCacheRef bool              `json:"acceptCacheRef,omitempty"` // client can download through a cache reference
+	Command        []string          `json:"command"`
+	Env            []string          `json:"env"`
+	Inputs         []WireFile        `json:"inputs"`
+	Outputs        []string          `json:"outputs"`
+	Toolchain      string            `json:"toolchain"`
+	Platform       map[string]string `json:"platform,omitempty"`
 	// TimeoutMillis is how long the client waits for queueing and
 	// execution together; the server answers queue_timeout before then.
 	TimeoutMillis int64 `json:"timeoutMillis,omitempty"`

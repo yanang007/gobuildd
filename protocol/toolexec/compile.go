@@ -137,6 +137,9 @@ type Compile struct {
 	// BuildID is the value of -buildid.
 	BuildID string
 
+	// Complete and Pack report whether compile received -complete and -pack.
+	Complete, Pack bool
+
 	// Output is the file named by -o.
 	Output string
 	// Asmhdr is the file named by -asmhdr, empty when absent.
@@ -275,6 +278,10 @@ func ParseCompile(args []string) (Compile, error) {
 			c.GoVersion = value
 		case "-buildid":
 			c.BuildID = value
+		case "-complete":
+			c.Complete = true
+		case "-pack":
+			c.Pack = true
 		case "-o":
 			c.Output = value
 		case "-asmhdr":

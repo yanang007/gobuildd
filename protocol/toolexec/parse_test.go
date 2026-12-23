@@ -39,6 +39,7 @@ func TestParseCompile(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := &toolexec.Compile{
+		Pack:      true,
 		Package:   "example.com/fixture/greet",
 		Lang:      "go1.25",
 		GoVersion: "go1.25.12",

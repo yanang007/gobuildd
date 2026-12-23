@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/yanang007/gobuildd/executor"
@@ -20,9 +21,11 @@ import (
 
 // Client is an executor.Executor that talks to a gobuildd-server executor.
 type Client struct {
-	base  string // base URL, no trailing slash
-	token string
-	http  *http.Client
+	// DisableCacheRefs keeps compiled archives in scratch storage only.
+	DisableCacheRefs bool
+	base             string // base URL, no trailing slash
+	token            string
+	http             *http.Client
 }
 
 var _ executor.Executor = (*Client)(nil)
@@ -85,6 +88,7 @@ func (c *Client) Upload(ctx context.Context, digest executor.Digest, r io.Reader
 // Execute runs an action and returns its result.
 func (c *Client) Execute(ctx context.Context, action executor.Action) (executor.Result, error) {
 	req := executor.ExecuteRequest{
+		AcceptCacheRef:    !c.DisableCacheRefs,
 		Command:           action.Command,
 		Env:               action.Env,
 		Outputs:           action.Outputs,
@@ -119,7 +123,7 @@ func (c *Client) Execute(ctx context.Context, action executor.Action) (executor.
 			if err != nil {
 				return executor.Result{}, err
 			}
-			body, err := c.download(ctx, dg)
+			body, err := c.download(ctx, dg, f.Ref)
 			if err != nil {
 				return executor.Result{}, err
 			}
@@ -130,9 +134,12 @@ func (c *Client) Execute(ctx context.Context, action executor.Action) (executor.
 }
 
 // download fetches one output blob and checks its digest.
-func (c *Client) download(ctx context.Context, dg executor.Digest) ([]byte, error) {
-	url := c.base + "/exec/blob/" + executor.EncodeDigest(dg)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func (c *Client) download(ctx context.Context, dg executor.Digest, ref string) ([]byte, error) {
+	endpoint := c.base + "/exec/blob/" + executor.EncodeDigest(dg)
+	if ref != "" {
+		endpoint += "?ref=" + url.QueryEscape(ref)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
