@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-23
+
+### Added
+
+- When tracing local compiles selected by `GOBUILDD_SERIAL_PACKAGES`, `gobuildd toolexec` now records a `compile started` event on the tool span as soon as the compiler process starts. The `gobuildd.serial.wait_ms` attribute still reports the time spent waiting for the lock.
+
 ## [0.14.0] - 2026-12-23
 
 ### Added
@@ -261,6 +267,7 @@ Configuration changes break compatibility with v0.1.0.
 
 - Initial release: `gocached prog` GOCACHEPROG client and `gocached serve` HTTP cache server.
 
+[0.14.1]: https://github.com/yanang007/gobuildd/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/yanang007/gobuildd/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/yanang007/gobuildd/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/yanang007/gobuildd/compare/v0.12.0...v0.13.0
