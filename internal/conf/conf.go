@@ -35,6 +35,12 @@ func (e *CacheDirEnv) Resolve() error {
 	return err
 }
 
+// Default limits shared by both sides of the upload protocol.
+const (
+	DefaultBatchBytes = 16 << 20
+	DefaultBatchItems = 256
+)
+
 // BatchLimits is the environment shared by the client and the server that
 // bounds one upload batch: the client's batching limits and the server's
 // hard limits (ADR 0005).

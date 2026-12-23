@@ -75,9 +75,9 @@
 //	GOBUILDD_QUIET          set to 1 to silence the stats line printed on close
 //	GOBUILDD_UPLOAD_BATCH_ITEMS  most objects per upload batch (default: 256)
 //	GOBUILDD_UPLOAD_BATCH_BYTES  most content bytes per upload batch (default:
-//	                        4194304); a batch of one object may exceed it
+//	                        16777216); a batch of one object may exceed it
 //	GOBUILDD_UPLOAD_SMALL_MAX     objects at least this many bytes are uploaded
-//	                        alone, not batched (default: 1048576)
+//	                        alone, not batched (default: 8388608)
 //	GOBUILDD_UPLOAD_BATCH_DELAY   longest a put waits for its batch to fill
 //	                        (default: 10ms)
 //	GOBUILDD_UPLOAD_CONCURRENCY   upload batches in flight (default: 4)

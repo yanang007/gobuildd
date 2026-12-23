@@ -81,3 +81,18 @@ func TestConfigNamesABadVariable(t *testing.T) {
 		t.Errorf("err = %v, want one naming GOBUILDD_UPLOAD_BATCH_BYTES", err)
 	}
 }
+
+func TestUploadLimits(t *testing.T) {
+	c := client.DefaultConfig()
+	if c.SmallMax != 8<<20 || c.BatchBytes != 16<<20 {
+		t.Fatalf("cutoff=%d, limit=%d", c.SmallMax, c.BatchBytes)
+	}
+	t.Setenv("GOBUILDD_DIR", t.TempDir())
+	t.Setenv("GOBUILDD_SHARE", "")
+	t.Setenv("GOBUILDD_UPLOAD_SMALL_MAX", "17")
+	t.Setenv("GOBUILDD_UPLOAD_BATCH_BYTES", "29")
+	cfg, err := client.ConfigFromEnv()
+	if err != nil || cfg.SmallMax != 17 || cfg.BatchBytes != 29 {
+		t.Fatalf("custom limits: %d %d %v", cfg.SmallMax, cfg.BatchBytes, err)
+	}
+}

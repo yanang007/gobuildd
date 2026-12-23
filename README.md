@@ -101,8 +101,8 @@ By default, `gobuildd prog` uses a private local cache directory, `<user cache d
 | `GOBUILDD_SKIP_KINDS`    | `index`                       | Entry kinds to keep local and never upload (see [Entry kinds](#entry-kinds)). |
 | `GOBUILDD_SKIP_COMMANDS` | see below                     | Comma-separated RE2 regexes matched against the parent process command line. A match bypasses the remote backend (local disk stays active). `!` prefix is a negative rule; first match wins. `none` disables. Default: `!^go list .*-(export\|compiled)(=true)?( \|$),^go list( \|$)` — skips plain `go list` but passes through `go list -export` / `-compiled`. See [ADR 0009](docs/adr/0009-skip-remote-by-parent-command.md). |
 | `GOBUILDD_UPLOAD_BATCH_ITEMS`  | `256`      | Most objects in one upload request. |
-| `GOBUILDD_UPLOAD_BATCH_BYTES`  | `4194304`  | Most content bytes in one upload request (4 MiB). |
-| `GOBUILDD_UPLOAD_SMALL_MAX`    | `1048576`  | Objects of at least this many bytes (1 MiB) are uploaded alone instead of batched. |
+| `GOBUILDD_UPLOAD_BATCH_BYTES`  | `16777216`  | Most content bytes in one upload request (16 MiB). |
+| `GOBUILDD_UPLOAD_SMALL_MAX`    | `8388608`  | Objects of at least this many bytes (8 MiB) are uploaded alone instead of batched. |
 | `GOBUILDD_UPLOAD_BATCH_DELAY`  | `10ms`     | Longest an object waits for its batch to fill before the batch is sent anyway. |
 | `GOBUILDD_UPLOAD_CONCURRENCY`  | `4`        | Upload requests in flight at once. |
 | `GOBUILDD_UPLOAD_BUFFER_BYTES` | `67108864` | Bytes waiting for upload (64 MiB) before go's puts block until uploads catch up. |
@@ -136,6 +136,8 @@ When `gobuildd prog` runs as go's `GOCACHEPROG`, a fresh directory needs no such
 | `GOBUILDD_DIR`   | result of `go env GOCACHE` | Override the resolved host GOCACHE. |
 
 All other client variables (`GOBUILDD_URL`, `GOBUILDD_TOKEN`, etc.) apply in both modes.
+
+Upgrade the server first. A server still using the previous 4 MiB batch limit can reject larger multi-object batches with HTTP 413.
 
 For each in-flight put, prog keeps the Base64 text (about 4/3 of the object size) and decodes it while writing the local file. The upload buffer controls queued file sizes after storage, so it does not bound this memory.
 
@@ -266,7 +268,7 @@ go build std
 | `GOBUILDD_PUSH_INTERVAL` | `15s`                                      | Push period. |
 | `GOBUILDD_SKIP_KINDS`    | `index`                                    | Entry kinds refused on upload (see [Entry kinds](#entry-kinds)). Gets are not affected. |
 | `GOBUILDD_UPLOAD_BATCH_ITEMS` | `256`                                 | Most objects the server accepts in one upload request; more is refused with `413`. Same variable and default as the client. |
-| `GOBUILDD_UPLOAD_BATCH_BYTES` | `4194304`                             | Most content bytes the server accepts in one upload request, `413` beyond. A request holding a single object may be larger. |
+| `GOBUILDD_UPLOAD_BATCH_BYTES` | `16777216`                             | Most content bytes the server accepts in one upload request, `413` beyond. A request holding a single object may be larger. |
 | `GOBUILDD_EXEC` and `GOBUILDD_EXEC_*` | unset                         | The remote executor used by remote compile dispatch; see [Remote executor](#remote-executor). |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` and other `OTEL_*` | unset              | Request spans exported over OTLP/HTTP; see [Server spans](#server-spans). |
 | `GOBUILDD_SERVER_TRACE_SKIP` | `cache`                                | Comma-separated request groups that get no span: `cache`, `exec`, or `none` to trace both; see [Server spans](#server-spans). |

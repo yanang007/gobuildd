@@ -117,7 +117,7 @@ func TestFlushesAfterMaxDelay(t *testing.T) {
 
 func TestOversizeItemGoesAloneAtOnce(t *testing.T) {
 	o := opts()
-	o.Oversize = 100
+	o.Oversize = 500
 	r := newRecorder()
 	b := bundler.New(o, size, r.handle)
 	add(t, b, 1, 500, 2)

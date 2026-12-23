@@ -20,7 +20,7 @@
 //	GOBUILDD_UPLOAD_BATCH_ITEMS  most objects per upload batch (default: 256);
 //	                        larger batches are refused with 413
 //	GOBUILDD_UPLOAD_BATCH_BYTES  most content bytes per upload batch (default:
-//	                        4194304); a batch of one object may exceed it
+//	                        16777216); a batch of one object may exceed it
 //	GOBUILDD_ADDR           listen address (default: :8080)
 //	GOBUILDD_TOKEN          if set, /cache/* requires "Authorization: Bearer <token>"
 //	GOBUILDD_METRICS_PULL   set to 1 to serve Prometheus metrics on /metrics

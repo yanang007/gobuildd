@@ -21,6 +21,7 @@ import (
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/envx"
 	"github.com/yanang007/gobuildd/internal/bundler"
+	"github.com/yanang007/gobuildd/internal/conf"
 	"github.com/yanang007/gobuildd/internal/dispatch"
 	"github.com/yanang007/gobuildd/internal/procx"
 	"github.com/yanang007/gobuildd/internal/tracing"
@@ -79,9 +80,9 @@ const (
 
 // DefaultUpload are the default batching limits.
 var DefaultUpload = bundler.Options{
-	MaxItems:    256,
-	MaxBytes:    4 << 20,
-	Oversize:    1 << 20,
+	MaxItems:    conf.DefaultBatchItems,
+	MaxBytes:    conf.DefaultBatchBytes,
+	Oversize:    8 << 20,
 	MaxDelay:    10 * time.Millisecond,
 	Concurrency: 4,
 	BufferBytes: 64 << 20,
