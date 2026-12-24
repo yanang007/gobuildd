@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-24
+
+### Added
+
+- The remote executor can store complete pure Go archives directly in its GOCACHE. It restores the compiler's original build ID during download so Go can finish its normal cache write. Setting `GOBUILDD_SKIP_KINDS` to `archive` or `all` on either side keeps these outputs out of the executor's persistent cache.
+- `gobuildd prog` sends upload metadata to `PUT /cache/batch-ref` first. If the destination already has an output, it records the action without receiving the bytes again. This also works when the executor and cache server share storage through different URLs. Missing outputs are uploaded normally.
+
+### Changed
+
+- `gobuildd prog` keeps one Base64 copy of each incoming cache put in memory and decodes it as the handler reads it. Large puts no longer require a second full buffer for decoded content.
+- By default, objects of 8 MiB or more upload individually (`GOBUILDD_UPLOAD_SMALL_MAX`). The default multi-object batch limit is now 16 MiB on both client and server (`GOBUILDD_UPLOAD_BATCH_BYTES`). Upgrade servers first. Older servers receive full uploads and may reject larger batches.
+
 ## [0.14.2] - 2026-12-24
 
 ### Changed
@@ -273,6 +285,7 @@ Configuration changes break compatibility with v0.1.0.
 
 - Initial release: `gocached prog` GOCACHEPROG client and `gocached serve` HTTP cache server.
 
+[0.15.0]: https://github.com/yanang007/gobuildd/compare/v0.14.2...v0.15.0
 [0.14.2]: https://github.com/yanang007/gobuildd/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/yanang007/gobuildd/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/yanang007/gobuildd/compare/v0.13.1...v0.14.0
