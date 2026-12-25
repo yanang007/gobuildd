@@ -8,9 +8,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 
+	"github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
@@ -42,7 +42,7 @@ func placeholder(id string) string { return id[:20] + "/" + id[:20] }
 // cacheArchive mirrors cmd/go's updateBuildID for complete Go packages.
 // Packages with additional object files may be repacked before the cache put.
 // Keep the raw bytes available for the ordinary CAS path if publication fails.
-func (h *Handler) cacheArchive(action executor.Action, rel string, data []byte) string {
+func (h *Handler) cacheArchive(req *http.Request, action executor.Action, rel string, data []byte) string {
 	c, err := toolexec.ParseCompile(action.Command)
 	if err != nil || c.Output != rel || !c.Complete || !c.Pack || c.Asmhdr != "" || c.Symabis != "" {
 		return ""
@@ -72,7 +72,10 @@ func (h *Handler) cacheArchive(action executor.Action, rel string, data []byte) 
 		copy(data[i:], final)
 	}
 	output := executor.ComputeDigest(data)
-	if err := h.blobs.host.PutOutput(output, int64(len(data)), bytes.NewReader(data)); err != nil {
+	if err := h.blobs.archives.put(req.Context(), output, data); err != nil {
+		if !errors.Is(err, cache.ErrRejected) && !errors.Is(err, cache.ErrTooLarge) {
+			h.log.Printf("gobuildd-server: executor: store archive %x: %v%s", output, err, logSuffix(req))
+		}
 		for _, i := range positions {
 			copy(data[i:], id)
 		}
@@ -83,19 +86,18 @@ func (h *Handler) cacheArchive(action executor.Action, rel string, data []byte) 
 
 // serveArchive restores the compiler output expected by cmd/go. The requested
 // digest still names the original bytes and the client verifies it as usual.
-func (h *Handler) serveArchive(w http.ResponseWriter, ref string) {
+func (h *Handler) serveArchive(w http.ResponseWriter, req *http.Request, ref string) {
 	key, ok := strings.CutPrefix(ref, cacheRef)
 	dg, err := executor.DecodeDigest(key)
 	if !ok || err != nil {
 		http.Error(w, "bad archive reference", http.StatusBadRequest)
 		return
 	}
-	if h.blobs.host == nil {
-		http.Error(w, "no cache", http.StatusNotFound)
-		return
-	}
-	f, err := os.Open(h.blobs.host.OutputFile(dg))
+	f, err := h.blobs.archives.open(req.Context(), dg)
 	if err != nil {
+		if !errors.Is(err, cache.ErrMiss) {
+			h.log.Printf("gobuildd-server: executor: open archive %x: %v%s", dg, err, logSuffix(req))
+		}
 		http.Error(w, "archive unavailable", http.StatusNotFound)
 		return
 	}

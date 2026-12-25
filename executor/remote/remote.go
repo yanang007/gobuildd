@@ -123,7 +123,7 @@ func (c *Client) Execute(ctx context.Context, action executor.Action) (executor.
 			if err != nil {
 				return executor.Result{}, err
 			}
-			body, err := c.download(ctx, dg, f.Ref)
+			body, err := c.download(ctx, dg, f.Queries)
 			if err != nil {
 				return executor.Result{}, err
 			}
@@ -134,10 +134,15 @@ func (c *Client) Execute(ctx context.Context, action executor.Action) (executor.
 }
 
 // download fetches one output blob and checks its digest.
-func (c *Client) download(ctx context.Context, dg executor.Digest, ref string) ([]byte, error) {
+func (c *Client) download(ctx context.Context, dg executor.Digest, queries []executor.Query) ([]byte, error) {
 	endpoint := c.base + "/exec/blob/" + executor.EncodeDigest(dg)
-	if ref != "" {
-		endpoint += "?ref=" + url.QueryEscape(ref)
+	if len(queries) > 0 {
+		// url.Values.Encode sorts keys. Preserve the order supplied by the executor.
+		pairs := make([]string, len(queries))
+		for i, q := range queries {
+			pairs[i] = url.QueryEscape(q.Key) + "=" + url.QueryEscape(q.Value)
+		}
+		endpoint += "?" + strings.Join(pairs, "&")
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {

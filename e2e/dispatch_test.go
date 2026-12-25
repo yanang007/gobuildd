@@ -202,6 +202,17 @@ func TestDispatchedCompileErrorFailsLikeLocal(t *testing.T) {
 	}
 }
 
+func standaloneBlobs(t *testing.T, cas *executor.CAS) *execserver.Blobs {
+	t.Helper()
+	t.Setenv("GOBUILDD_DIR", t.TempDir())
+	t.Setenv("GOBUILDD_SHARE", "")
+	blobs, err := execserver.NewBlobs(nil, cas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return blobs
+}
+
 func TestDispatchFallsBackWhenQueueTimesOut(t *testing.T) {
 	tools := execserver.NewToolchains()
 	toolDir, err := exec.Command("go", "env", "GOTOOLDIR").Output()
@@ -219,7 +230,7 @@ func TestDispatchFallsBackWhenQueueTimesOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blobs := execserver.NewBlobs(nil, cas)
+	blobs := standaloneBlobs(t, cas)
 	cpu := execserver.Resources{"cpu": 1}
 	adm := execserver.NewAdmission(cpu)
 	hold, err := adm.Acquire(t.Context(), cpu)

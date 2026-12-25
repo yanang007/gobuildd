@@ -71,7 +71,10 @@ func realHandler(t *testing.T) http.Handler {
 		t.Fatal(err)
 	}
 	capacity := execserver.Resources{"cpu": 1}
-	blobs := execserver.NewBlobs(cache, cas)
+	blobs, err := execserver.NewBlobs(cache, cas)
+	if err != nil {
+		t.Fatal(err)
+	}
 	runner := execserver.NewRunner(blobs, execserver.NewToolchains(), execserver.RunnerOptions{
 		Root: actions, MaxOutputInline: 1 << 20,
 		Admission: execserver.NewAdmission(capacity), Demand: execserver.NewDemand(nil, capacity),

@@ -396,7 +396,11 @@ GOBUILDD_EXEC_DEMAND='^example\.com/big$=>cpu=8,mem=32;^example\.com/=>cpu=2,mem
 gobuildd-server
 ```
 
-Inputs are looked up in the host GOCACHE first, by the sha256 that names its output files, and then in a scratch store. Dependency archives the cache already holds, for example the ones `gobuildd prog` uploaded, are not sent again. Uploaded inputs go only to the scratch store. For complete pure Go package archives the executor stores the finalized content directly in its cache directory. The server restores the compiler's original build ID during download. Go then finishes its normal cache put. When the destination has that content, even through a different URL, the upload sends only metadata. Missing files are uploaded normally. Cancelled builds can leave unreferenced content until normal cache cleanup.
+Inputs are looked up in the host GOCACHE first, by the sha256 that names its output files, and then in a scratch store. Dependency archives the cache already holds, for example the ones `gobuildd prog` uploaded, are not sent again. Uploaded inputs go only to the scratch store.
+
+For eligible pure Go packages, the executor stores the finalized archive in the cache server's local backend under a private action ID. This adds one local index entry per distinct archive, subject to normal cache cleanup. The client appends each output's `queries` to its download URL. For a referenced archive, the server restores the compiler's original build ID only in the download stream.
+
+Go then finishes its normal cache put. The separate `/cache/batch-ref` request associates Go's real action ID with the same finalized bytes by output ID. Even through a different URL, a destination that already holds the archive needs only metadata. Missing files are uploaded normally.
 
 Each compile runs in its own directory with copies of its inputs and an environment that holds only the target settings (`GOOS`, `GOARCH`, `GOAMD64`, `GOARM`, `GOEXPERIMENT` and the like). A dispatch from another OS is a cross compile on the remote executor, so any client OS can use any server OS.
 

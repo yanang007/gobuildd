@@ -9,11 +9,24 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/executor/execserver"
 )
 
-// stageAction describes one staged action for the runner test.
+func testBlobs(t *testing.T, cas *executor.CAS) *execserver.Blobs {
+	t.Helper()
+	local, err := disk.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobs, err := execserver.NewBlobs(local, cas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return blobs
+}
+
 func newRunner(t *testing.T) (*execserver.Runner, *execserver.Toolchains, *executor.CAS) {
 	t.Helper()
 	reg := execserver.NewToolchains()
@@ -24,7 +37,7 @@ func newRunner(t *testing.T) (*execserver.Runner, *execserver.Toolchains, *execu
 	if err != nil {
 		t.Fatal(err)
 	}
-	blobs := execserver.NewBlobs(nil, cas)
+	blobs := testBlobs(t, cas)
 	runner := execserver.NewRunner(blobs, reg, execserver.RunnerOptions{Root: t.TempDir()})
 	return runner, reg, cas
 }

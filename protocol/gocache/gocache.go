@@ -145,18 +145,13 @@ func (d *Dir) Put(actionID, outputID []byte, size int64, body io.Reader) error {
 	if len(actionID) != hashSize || len(outputID) != hashSize {
 		return ErrInvalidID
 	}
-	if err := d.PutOutput(outputID, size, body); err != nil {
+	if err := d.putOutput(outputID, size, body); err != nil {
 		return err
 	}
 	return d.putEntry(actionID, outputID, size)
 }
 
-// PutOutput stores verified content without creating an action entry.
-// A later Put may associate the file with the full action ID supplied by Go.
-func (d *Dir) PutOutput(outputID []byte, size int64, body io.Reader) error {
-	if len(outputID) != hashSize {
-		return ErrInvalidID
-	}
+func (d *Dir) putOutput(outputID []byte, size int64, body io.Reader) error {
 	target := d.OutputFile(outputID)
 	if fi, err := os.Stat(target); err == nil && fi.Mode().IsRegular() && fi.Size() == size {
 		return nil // already present; content is named by its hash

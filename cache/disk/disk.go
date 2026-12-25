@@ -121,8 +121,3 @@ func (c *Cache) PutReader(ctx context.Context, actionID []byte, obj backend.Obje
 	}
 	return c.dir.Put(actionID, obj.OutputID, obj.Size, body)
 }
-
-// PutOutput stores a content file without publishing an action entry.
-func (c *Cache) PutOutput(outputID []byte, size int64, body io.Reader) error {
-	return c.dir.PutOutput(outputID, size, body)
-}

@@ -88,7 +88,7 @@ func freshExecutor(t *testing.T, tools *execserver.Toolchains) *remote.Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blobs := execserver.NewBlobs(nil, cas)
+	blobs := standaloneBlobs(t, cas)
 	runner := execserver.NewRunner(blobs, tools, execserver.RunnerOptions{Root: t.TempDir()})
 	srv := httptest.NewServer(execserver.NewHandler(runner, blobs, ""))
 	t.Cleanup(srv.Close)

@@ -12,7 +12,6 @@ import (
 
 	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/internal/wire"
-	"github.com/yanang007/gobuildd/protocol/gocache"
 	"github.com/yanang007/gobuildd/reqtrace"
 )
 
@@ -21,13 +20,13 @@ const maxRequestJSON = 16 << 20
 
 // Handler serves the executor protocol over a Runner and its Blobs.
 type Handler struct {
-	runner *Runner
-	blobs  *Blobs
-	mux    *http.ServeMux
-	log    *log.Logger
-	warned sync.Map // -V=full -> struct{}: no_toolchain already logged
-	obs    Observer
-	skip   gocache.Set
+	runner       *Runner
+	blobs        *Blobs
+	mux          *http.ServeMux
+	log          *log.Logger
+	warned       sync.Map // -V=full -> struct{}: no_toolchain already logged
+	obs          Observer
+	skipArchives bool
 }
 
 // ActionEvent describes one finished execute request, for metrics.
@@ -48,8 +47,8 @@ type Observer interface {
 	InputBytes(r *http.Request, source string, n int64)
 }
 
-// WithSkipKinds prevents excluded kinds from entering the cache via dispatch.
-func WithSkipKinds(skip gocache.Set) HandlerOption { return func(h *Handler) { h.skip = skip } }
+// WithSkipArchives keeps compiled archives in scratch storage only when skip is true.
+func WithSkipArchives(skip bool) HandlerOption { return func(h *Handler) { h.skipArchives = skip } }
 
 // WithObserver sends the handler's events to o.
 func WithObserver(o Observer) HandlerOption { return func(h *Handler) { h.obs = o } }
@@ -121,7 +120,7 @@ func (h *Handler) getBlob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ref := r.URL.Query().Get("ref"); ref != "" {
-		h.serveArchive(w, ref)
+		h.serveArchive(w, r, ref)
 		return
 	}
 	f, err := h.blobs.Open(dg)
@@ -205,11 +204,15 @@ func (h *Handler) execute(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		dg := executor.ComputeDigest(data)
-		out := executor.WireFile{Path: rel, Digest: executor.EncodeDigest(dg), Size: int64(len(data))}
-		if req.AcceptCacheRef && h.blobs.host != nil && !h.skip.Has(gocache.Archive) {
-			out.Ref = h.cacheArchive(action, rel, data)
+		out := executor.WireOutput{WireFile: executor.WireFile{
+			Path: rel, Digest: executor.EncodeDigest(dg), Size: int64(len(data)),
+		}}
+		if req.AcceptCacheRef && !h.skipArchives {
+			if ref := h.cacheArchive(r, action, rel, data); ref != "" {
+				out.Queries = []executor.Query{{Key: "ref", Value: ref}}
+			}
 		}
-		if out.Ref == "" {
+		if len(out.Queries) == 0 {
 			if err := h.blobs.Put(dg, bytes.NewReader(data)); err != nil {
 				resp = executor.ExecuteResponse{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}
 				break
