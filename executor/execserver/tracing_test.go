@@ -65,7 +65,7 @@ func executeNoToolchain(t *testing.T, sc trace.SpanContext) (string, []execserve
 	if err != nil {
 		t.Fatal(err)
 	}
-	blobs := execserver.NewBlobs(nil, cas)
+	blobs := testBlobs(t, cas)
 	runner := execserver.NewRunner(blobs, execserver.NewToolchains(), execserver.RunnerOptions{Root: t.TempDir()})
 	var logs bytes.Buffer
 	obs := &recordingObserver{}

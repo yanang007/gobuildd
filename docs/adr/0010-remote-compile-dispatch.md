@@ -23,9 +23,13 @@ The executor runs each action in its own directory, the **input root**. The clie
 
 The outputs (`-o`, `-asmhdr`) are streamed back and digest-checked; stdout and stderr come inline. Go performs the final build ID rewrite and cache put locally.
 
-For a complete packed Go archive with the standard placeholder, a client that accepts references can download the original bytes from a finalized cache file. The server hashes the archive with every placeholder zeroed, rewrites every occurrence with Go's content ID, and publishes the resulting data file under its SHA-256. The execute response retains the original digest and includes an opaque `cache:<outputID>` reference. The client echoes it as the `ref` query parameter of the blob GET. The server reverses the rewrite while streaming the file and the client verifies the original digest. Other outputs retain the scratch CAS path.
+For a complete packed Go archive with the standard placeholder, a client that accepts references can download the original bytes from a finalized cache object. When policy permits, the server hashes the archive with every placeholder zeroed and rewrites every occurrence with Go's content ID. The executor shares the server's local cache backend. A standalone executor opens a disk backend in the configured cache dir.
 
-Only the subsequent cache put has the full action ID. The reference commit in ADR 0005 creates its entry when the destination holds the data file, regardless of endpoint URLs. If the file has been trimmed, the archive changed or the destination has separate storage, the ordinary upload supplies the bytes. Unclaimed data files follow normal cache cleanup.
+Only the subsequent cache put has Go's full action ID. To use the standard backend Put and Get before then, the executor derives a private action ID by hashing the bytes of `gobuildd/exec/archive/v1:` followed by the raw final output ID with SHA-256. This costs one local action entry per distinct archive, subject to normal cache cleanup. The private entry stays local. Other outputs and failed puts use the original bytes in the scratch CAS.
+
+Each execute response output retains its original digest and size. Its optional `queries` array holds ordered pairs of unescaped `key` and `value` strings. For an archive the single pair is `ref` and `cache:<outputID>`. The client escapes each component once and appends the pairs in order to the blob GET, preserving repeated keys. A plain blob has no query. The executor retrieves the private entry, checks its output ID and reverses the rewrite only in the download stream. The client verifies the original digest.
+
+The separate reference commit in ADR 0005 associates Go's action ID with the same finalized bytes by output ID, regardless of endpoint URLs. It needs neither the private key nor the download query. If the file has been trimmed, the archive changed or the destination has separate storage, the ordinary upload supplies the bytes.
 
 ## Inputs in a content-addressed store
 

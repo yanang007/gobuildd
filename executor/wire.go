@@ -62,7 +62,18 @@ type WireFile struct {
 	Path   string `json:"path"`
 	Digest string `json:"digest"` // lowercase hex sha256
 	Size   int64  `json:"size"`
-	Ref    string `json:"ref,omitempty"` // opaque output locator, echoed on download
+}
+
+// WireOutput adds download parameters to an execute response only.
+type WireOutput struct {
+	WireFile
+	Queries []Query `json:"queries,omitempty"`
+}
+
+// Query is one unescaped query parameter for a blob download.
+type Query struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
 }
 
 // MissingRequest asks which of digests the executor does not have.
@@ -105,13 +116,13 @@ type StatusResponse struct {
 // with gobuildd's status and fallback. Outputs name the blobs the client
 // downloads; stdout and stderr come inline.
 type ExecuteResponse struct {
-	Status   string     `json:"status"`
-	Fallback bool       `json:"fallback"`
-	Message  string     `json:"message,omitempty"`
-	ExitCode int        `json:"exitCode"`
-	Stdout   []byte     `json:"stdout,omitempty"`
-	Stderr   []byte     `json:"stderr,omitempty"`
-	Outputs  []WireFile `json:"outputs,omitempty"`
+	Status   string       `json:"status"`
+	Fallback bool         `json:"fallback"`
+	Message  string       `json:"message,omitempty"`
+	ExitCode int          `json:"exitCode"`
+	Stdout   []byte       `json:"stdout,omitempty"`
+	Stderr   []byte       `json:"stderr,omitempty"`
+	Outputs  []WireOutput `json:"outputs,omitempty"`
 }
 
 // EncodeDigest returns the lowercase hex form of a digest.

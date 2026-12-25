@@ -22,7 +22,7 @@ func TestNoToolchainWarnsOncePerVersionWithNodeTag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blobs := execserver.NewBlobs(nil, cas)
+	blobs := testBlobs(t, cas)
 	runner := execserver.NewRunner(blobs, execserver.NewToolchains(), execserver.RunnerOptions{Root: t.TempDir()})
 	var logs bytes.Buffer
 	h := execserver.NewHandler(runner, blobs, "", execserver.WithLogger(log.New(&logs, "", 0)))

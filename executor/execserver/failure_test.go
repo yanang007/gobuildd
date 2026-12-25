@@ -74,7 +74,7 @@ func newFakeRigOpts(t *testing.T, compile, mode, spec string, opts func(*execser
 	if opts != nil {
 		opts(&ro)
 	}
-	return fakeRig{runner: execserver.NewRunner(execserver.NewBlobs(nil, cas), tools, ro), adm: adm, action: executor.Action{
+	return fakeRig{runner: execserver.NewRunner(testBlobs(t, cas), tools, ro), adm: adm, action: executor.Action{
 		Command:   []string{"-o", "out/_pkg_.a", "src/0/p.go"},
 		Toolchain: fakeVersion,
 		Inputs:    []executor.File{{Path: "src/0/p.go", Digest: dg, Size: int64(len(src))}},

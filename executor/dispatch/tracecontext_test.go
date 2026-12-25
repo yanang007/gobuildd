@@ -85,11 +85,11 @@ func (e *traceExecutor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body)
 		w.WriteHeader(http.StatusCreated)
 	case r.Method == http.MethodPost && r.URL.Path == "/exec/execute":
-		json.NewEncoder(w).Encode(executor.ExecuteResponse{Outputs: []executor.WireFile{{
+		json.NewEncoder(w).Encode(executor.ExecuteResponse{Outputs: []executor.WireOutput{{WireFile: executor.WireFile{
 			Path:   "out/_pkg_.a",
 			Digest: executor.EncodeDigest(executor.ComputeDigest(archive)),
 			Size:   int64(len(archive)),
-		}}})
+		}}}})
 	case r.Method == http.MethodGet && blob:
 		w.Write(archive)
 	default:

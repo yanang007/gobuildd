@@ -139,7 +139,10 @@ func newExecutor(cfg Config, host *disk.Cache, tp trace.TracerProvider) (http.Ha
 	}
 	adm, demand := execserver.NewAdmission(cfg.exec.capacity), cfg.exec.demand
 	log.Printf("gobuildd-server: executor capacity %s", adm.Capacity())
-	blobs := execserver.NewBlobs(host, cas)
+	blobs, err := execserver.NewBlobs(host, cas)
+	if err != nil {
+		return nil, nil, err
+	}
 	runner := execserver.NewRunner(blobs, tools, execserver.RunnerOptions{
 		Root: actions, MaxOutputInline: 1 << 20, Admission: adm, Demand: demand,
 		Handler:        execserver.CompileHandler(tp),
@@ -147,7 +150,8 @@ func newExecutor(cfg Config, host *disk.Cache, tp trace.TracerProvider) (http.Ha
 	})
 	log.Printf("gobuildd-server: executor on, scratch %s (cap %d bytes)", dir, int64(cfg.ExecCASBytes))
 	em := newExecMetrics(adm)
-	return execserver.NewHandler(runner, blobs, cfg.Token, execserver.WithObserver(em), execserver.WithSkipKinds(gocache.Set(cfg.SkipKinds))), em, nil
+	skipArchives := gocache.Set(cfg.SkipKinds).Has(gocache.Archive)
+	return execserver.NewHandler(runner, blobs, cfg.Token, execserver.WithObserver(em), execserver.WithSkipArchives(skipArchives)), em, nil
 }
 
 // serveWithMetrics serves cache on ln wrapped with /healthz and metrics per

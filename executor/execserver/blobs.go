@@ -11,8 +11,11 @@ import (
 	"io"
 	"os"
 
+	"github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/disk"
+	"github.com/yanang007/gobuildd/envx"
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/internal/conf"
 )
 
 // Blobs resolves input blobs by digest. A lookup first checks the host
@@ -21,14 +24,37 @@ import (
 // only to the scratch CAS. The handler may publish finalized outputs in
 // the cache independently.
 type Blobs struct {
-	host *disk.Cache // may be nil when no host GOCACHE is configured
-	cas  *executor.CAS
+	host     outputFiles
+	archives archiveStore
+	cas      *executor.CAS
 }
 
-// NewBlobs returns a Blobs over the host GOCACHE (nil for none) and the
-// scratch CAS.
-func NewBlobs(host *disk.Cache, cas *executor.CAS) *Blobs {
-	return &Blobs{host: host, cas: cas}
+// Host-built inputs have no executor action ID. A local backend may also
+// expose its content paths for read-only input lookups.
+type outputFiles interface {
+	OutputFile([]byte) string
+}
+
+// NewBlobs shares the cache server's local backend. A standalone executor
+// with no backend opens the configured cache directory once at startup.
+func NewBlobs(local cache.Backend, cas *executor.CAS) (*Blobs, error) {
+	// Callers of the former *disk.Cache API may pass an unset disk pointer.
+	if local == nil || local == (*disk.Cache)(nil) {
+		var cfg conf.CacheDirEnv
+		if err := envx.ParseEnviron(&cfg, os.Environ()); err != nil {
+			return nil, err
+		}
+		if err := cfg.Resolve(); err != nil {
+			return nil, err
+		}
+		d, err := disk.New(cfg.Dir)
+		if err != nil {
+			return nil, err
+		}
+		local = d
+	}
+	host, _ := local.(outputFiles)
+	return &Blobs{host: host, archives: archiveStore{local}, cas: cas}, nil
 }
 
 // Where a blob was found, for the input bytes metric.

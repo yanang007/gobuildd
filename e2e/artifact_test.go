@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -70,8 +71,37 @@ func TestDispatchArchiveReuse(t *testing.T) {
 					t.Fatal(err)
 				}
 				next := httputil.NewSingleHostReverseProxy(target)
+				next.ModifyResponse = func(resp *http.Response) error {
+					if resp.Request.URL.Path != "/exec/execute" {
+						return nil
+					}
+					body, err := io.ReadAll(resp.Body)
+					resp.Body.Close()
+					if err != nil {
+						return err
+					}
+					resp.Body = io.NopCloser(bytes.NewReader(body))
+					var result struct {
+						Outputs []struct {
+							Ref     json.RawMessage
+							Queries []struct{ Key, Value string }
+						}
+					}
+					if err := json.Unmarshal(body, &result); err != nil {
+						return err
+					}
+					if len(result.Outputs) != 1 || result.Outputs[0].Ref != nil {
+						t.Errorf("unexpected execute response: %s", body)
+					} else if q := result.Outputs[0].Queries; len(q) != 1 || q[0].Key != "ref" || q[0].Value != "cache:"+id {
+						t.Errorf("unexpected archive queries: %v", q)
+					}
+					return nil
+				}
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if r.Method == http.MethodGet && r.URL.Query().Get("ref") == "cache:"+id {
+						if r.URL.RawQuery != "ref=cache%3A"+id {
+							t.Errorf("archive GET query = %q", r.URL.RawQuery)
+						}
 						downloads.Add(1)
 					}
 					if r.Method == http.MethodPut && (r.URL.Path == "/cache/batch-ref" || r.URL.Path == "/cache/batch") {
