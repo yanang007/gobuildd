@@ -15,9 +15,10 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/executor/execserver"
-	"github.com/yanang007/gobuildd/internal/legacycache/disk"
+	legacydisk "github.com/yanang007/gobuildd/internal/legacycache/disk"
 	"github.com/yanang007/gobuildd/internal/wire"
 	"github.com/yanang007/gobuildd/reqtrace"
 )
@@ -71,7 +72,7 @@ func realHandler(t *testing.T) http.Handler {
 		t.Fatal(err)
 	}
 	capacity := execserver.Resources{"cpu": 1}
-	blobs, err := execserver.NewBlobs(cache, cas)
+	blobs, err := execserver.NewBlobs(&legacydisk.Cache{Backend: cache}, cas)
 	if err != nil {
 		t.Fatal(err)
 	}

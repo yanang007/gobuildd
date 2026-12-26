@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/internal/backendtest"
-	backend "github.com/yanang007/gobuildd/internal/legacycache"
-	"github.com/yanang007/gobuildd/internal/legacycache/disk"
 )
 
 // fake is an in-memory backend that records the calls it receives.
@@ -35,16 +35,21 @@ type stored struct {
 
 func newFake() *fake { return &fake{objects: map[string]stored{}} }
 
-func (f *fake) Get(_ context.Context, actionIDs [][]byte) ([]backend.GetResult, error) {
+func (f *fake) Get(_ context.Context, items []backend.GetItem) ([]backend.GetResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.gets++
 	if f.fail {
 		return nil, errors.New("backend down")
 	}
-	res := make([]backend.GetResult, len(actionIDs))
-	for i, id := range actionIDs {
-		s, ok := f.objects[string(id)]
+	res := make([]backend.GetResult, len(items))
+	for i, it := range items {
+		id, ok := it.ActionID()
+		if !ok {
+			res[i].Err = backend.ErrUnsupported
+			continue
+		}
+		s, ok := f.objects[string(id[:])]
 		if !ok {
 			res[i].Err = backend.ErrMiss
 			continue
@@ -75,9 +80,10 @@ func (f *fake) Put(_ context.Context, items []backend.PutItem) ([]error, error) 
 			continue
 		}
 		f.puts++
-		obj := it.Object
-		obj.Time = time.Now()
-		f.objects[string(it.ActionID)] = stored{obj, b}
+		id, _ := it.ActionID()
+		d := it.Digest()
+		obj := backend.Object{OutputID: d.OutputID[:], Size: d.Size, Time: time.Now()}
+		f.objects[string(id[:])] = stored{obj, b}
 	}
 	return errs, nil
 }
@@ -113,7 +119,7 @@ func seed(t *testing.T, f *fake, id []byte, body string) {
 	f.puts, f.calls = 0, 0
 }
 
-func newLocal(t *testing.T) *disk.Cache {
+func newLocal(t *testing.T) *disk.Backend {
 	t.Helper()
 	c, err := disk.New(t.TempDir())
 	if err != nil {
@@ -134,19 +140,20 @@ func readFile(t *testing.T, path string) string {
 // get1 runs Get and Fill for a single action ID.
 func get1(t *testing.T, c *chain.Chain, id []byte) (chain.Hit, chain.Filled) {
 	t.Helper()
-	ids := [][]byte{id}
+	ids := []backend.GetItem{backend.ByAction(backend.ActionID(id))}
 	hits := c.Get(context.Background(), ids)
-	return hits[0], c.Fill(context.Background(), ids, hits)[0]
+	return hits[0], c.Fill(context.Background(), hits)[0]
 }
 
 // put1 stores body locally and uploads it, as the server does.
 func put1(t *testing.T, c *chain.Chain, id []byte, body string) (string, error) {
 	t.Helper()
-	path, err := c.PutLocal(context.Background(), id, object(body), strings.NewReader(body))
+	item := backendtest.Item(id, object(body), body)
+	path, err := c.PutLocal(context.Background(), item)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return path, c.Upload(context.Background(), []chain.Stored{{ActionID: id, Object: object(body), Path: path}})[0]
+	return path, c.Upload(context.Background(), []chain.Stored{{ActionID: (*backend.ActionID)(id), Digest: item.Digest(), Path: path}})[0]
 }
 
 func TestGetMissesWhenNoBackendHas(t *testing.T) {
@@ -178,8 +185,8 @@ func TestHitAtIndexWritesBackOnlyToEarlierBackends(t *testing.T) {
 	if far.putCount() != 0 {
 		t.Fatalf("hit backend was written back %d times, want 0", far.putCount())
 	}
-	if _, lpath, err := local.GetFile(context.Background(), id); err != nil || lpath != f.Path {
-		t.Fatalf("local should now hit at %q, got %q, %v", f.Path, lpath, err)
+	if h, localFill := get1(t, c, id); h.Index != 0 || localFill.Path != f.Path {
+		t.Fatalf("local should now hit at %q, got %+v", f.Path, localFill)
 	}
 }
 
@@ -273,8 +280,12 @@ func TestBatchGetAsksEachBackendOnceForWhatIsStillMissing(t *testing.T) {
 	seed(t, far, ids[2], "on far")
 	c := chain.New(local, mid, far)
 
-	hits := c.Get(context.Background(), ids)
-	filled := c.Fill(context.Background(), ids, hits)
+	var items []backend.GetItem
+	for _, id := range ids {
+		items = append(items, backend.ByAction(backend.ActionID(id)))
+	}
+	hits := c.Get(context.Background(), items)
+	filled := c.Fill(context.Background(), hits)
 	for i, want := range []int{0, 1, 2} {
 		if hits[i].Err != nil || hits[i].Index != want {
 			t.Fatalf("hit %d = index %d, %v; want %d", i, hits[i].Index, hits[i].Err, want)
@@ -297,11 +308,12 @@ func TestUploadSendsOneBatchPerBackend(t *testing.T) {
 	var items []chain.Stored
 	for _, b := range []string{"one", "two", "three"} {
 		id := actionID(b)
-		path, err := c.PutLocal(context.Background(), id, object(b), strings.NewReader(b))
+		item := backendtest.Item(id, object(b), b)
+		path, err := c.PutLocal(context.Background(), item)
 		if err != nil {
 			t.Fatal(err)
 		}
-		items = append(items, chain.Stored{ActionID: id, Object: object(b), Path: path})
+		items = append(items, chain.Stored{ActionID: (*backend.ActionID)(id), Digest: item.Digest(), Path: path})
 	}
 	for i, err := range c.Upload(context.Background(), items) {
 		if err != nil {
@@ -310,5 +322,73 @@ func TestUploadSendsOneBatchPerBackend(t *testing.T) {
 	}
 	if mid.calls != 1 || far.calls != 1 || mid.puts != 3 || far.puts != 3 {
 		t.Fatalf("mid %d calls/%d puts, far %d/%d; want 1/3 each", mid.calls, mid.puts, far.calls, far.puts)
+	}
+}
+
+func TestMixedFillKeepsStandaloneOutputSeparateFromAction(t *testing.T) {
+	ctx := t.Context()
+	local, far := newLocal(t), newLocal(t)
+	d := backend.Digest{OutputID: sha256.Sum256([]byte("only")), Size: 4}
+	a := backend.ActionID(d.OutputID)
+	errs, err := far.Put(ctx, []backend.PutItem{
+		backend.PutOutput(d, func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("only")), nil }),
+		backendtest.Item(a[:], object("mapped"), "mapped"),
+	})
+	if err != nil || errs[0] != nil || errs[1] != nil {
+		t.Fatal(errs, err)
+	}
+	c := chain.New(local, far)
+	items := []backend.GetItem{backend.ByAction(a).MetadataOnly(), backend.ByOutput(d.OutputID)}
+	hits := c.Get(ctx, items)
+	filled := c.Fill(ctx, hits)
+	if hits[0].Err != nil || hits[0].Object.Size != 6 || filled[0].Err != nil || filled[0].Path != "" {
+		t.Fatalf("metadata-only hit = %+v, fill = %+v", hits[0], filled[0])
+	}
+	if filled[1].Err != nil || filled[1].Path != local.OutputFile(d.OutputID) || readFile(t, filled[1].Path) != "only" {
+		t.Fatalf("output fill = %+v", filled[1])
+	}
+	if _, _, err := backendtest.Get(ctx, local, a[:]); !errors.Is(err, backend.ErrMiss) {
+		t.Fatalf("unexpected local mapping: %v", err)
+	}
+}
+
+func TestStandaloneUploadAndUnsupportedLookup(t *testing.T) {
+	local, far := newLocal(t), newLocal(t)
+	ctx := t.Context()
+	d, _ := object("only").Digest()
+	c := chain.New(local, newFake(), far)
+	key := backend.ByOutput(d.OutputID)
+	if hit := c.Get(ctx, []backend.GetItem{key})[0]; !errors.Is(hit.Err, backend.ErrUnsupported) {
+		t.Fatalf("lost per-item error: %+v", hit)
+	}
+	path, err := c.PutLocal(ctx, backend.PutOutput(d, func() (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("only")), nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if errs := chain.New(local, far).Upload(ctx, []chain.Stored{{Digest: d, Path: path}}); errs[0] != nil {
+		t.Fatal(errs)
+	}
+	res, err := far.Get(ctx, []backend.GetItem{key.MetadataOnly(), backend.ByAction(backend.ActionID{}).MetadataOnly()})
+	if err != nil || res[0].Err != nil || !errors.Is(res[1].Err, backend.ErrMiss) {
+		t.Fatalf("output created unexpected action: %+v %v", res, err)
+	}
+}
+
+type wrongOutput struct{ backend.Backend }
+
+func (wrongOutput) Get(context.Context, []backend.GetItem) ([]backend.GetResult, error) {
+	return []backend.GetResult{{Object: object("other"), Body: io.NopCloser(strings.NewReader("other"))}}, nil
+}
+
+func TestFillRejectsAnotherOutputsContent(t *testing.T) {
+	ctx := t.Context()
+	local := newLocal(t)
+	c := chain.New(local, wrongOutput{})
+	d, _ := object("wanted").Digest()
+	f := c.Fill(ctx, c.Get(ctx, []backend.GetItem{backend.ByOutput(d.OutputID)}))[0]
+	if f.Err == nil || f.Path != "" {
+		t.Fatalf("returned wrong output: %+v", f)
 	}
 }

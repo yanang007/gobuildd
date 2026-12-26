@@ -7,8 +7,8 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
+	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/internal/client"
-	backend "github.com/yanang007/gobuildd/internal/legacycache"
 )
 
 // spanRemote is a remote backend that misses every get, accepts every put
@@ -20,7 +20,7 @@ type spanRemote struct {
 	puts []trace.SpanContext
 }
 
-func (r *spanRemote) Get(ctx context.Context, ids [][]byte) ([]backend.GetResult, error) {
+func (r *spanRemote) Get(ctx context.Context, ids []backend.GetItem) ([]backend.GetResult, error) {
 	r.mu.Lock()
 	r.gets = append(r.gets, trace.SpanContextFromContext(ctx))
 	r.mu.Unlock()

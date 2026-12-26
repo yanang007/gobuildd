@@ -13,9 +13,10 @@ import (
 	"net/http"
 	"os"
 
+	"github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/internal/conf"
-	"github.com/yanang007/gobuildd/internal/legacycache/disk"
 	"github.com/yanang007/gobuildd/internal/wire"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 	"github.com/yanang007/gobuildd/reqtrace"
@@ -122,8 +123,12 @@ func (s *server) get(w http.ResponseWriter, r *http.Request) {
 		wire.WriteError(w, err)
 		return
 	}
-	hits := s.chain.Get(ctx, ids)
-	filled := s.chain.Fill(ctx, ids, hits)
+	items := make([]cache.GetItem, len(ids))
+	for i, id := range ids {
+		items[i] = cache.ByAction(cache.ActionID(id))
+	}
+	hits := s.chain.Get(ctx, items)
+	filled := s.chain.Fill(ctx, hits)
 	var out []wire.GetHit
 	for i, f := range filled {
 		if f.Err != nil && f.Path != "" {
@@ -186,8 +191,8 @@ type putBatch struct {
 func (b *putBatch) add(ctx context.Context, part wire.PutPart, res wire.PutResult, path string, n int64) {
 	report(ctx, Item{Op: "put", Result: res.Result, Kind: res.Kind, Bytes: n})
 	if path != "" {
-		part.Object.Kind = res.Kind
-		b.stored = append(b.stored, chain.Stored{ActionID: part.ActionID, Object: part.Object, Path: path})
+		d, _ := part.Object.Digest() // validated by wire
+		b.stored = append(b.stored, chain.Stored{ActionID: (*cache.ActionID)(part.ActionID), Digest: d, Kind: res.Kind, Path: path})
 	}
 	if res.Result != wire.ResultSkipped {
 		res.Kind = ""
@@ -201,7 +206,7 @@ func (s *server) finishPut(w http.ResponseWriter, r *http.Request, batch putBatc
 	// client's problem.
 	for i, err := range s.chain.Upload(ctx, batch.stored) {
 		if err != nil {
-			logf(r, "put %x: %v", batch.stored[i].ActionID, err)
+			logf(r, "put %x: %v", *batch.stored[i].ActionID, err)
 		}
 	}
 	wire.WritePutResults(w, batch.results)
@@ -215,35 +220,29 @@ func (s *server) refs(w http.ResponseWriter, r *http.Request) {
 	}
 	var batch putBatch
 	for _, part := range parts {
-		res, path := s.commitRef(r, part)
+		res, path, _ := s.putItem(r, nil, part)
 		batch.add(r.Context(), part, res, path, 0)
 	}
 	s.finishPut(w, r, batch)
 }
 
-// commitRef uses the same content check and kind policy as a normal put.
-// Keep the file open as the source in case a concurrent trim removes it
-// between checking the output and writing its action entry.
-func (s *server) commitRef(r *http.Request, part wire.PutPart) (wire.PutResult, string) {
-	if part.Err != nil {
-		return wire.PutResult{Result: wire.ResultRejected, Msg: part.Err.Error()}, ""
-	}
-	if s.skip.Has(part.Object.Kind) {
-		return wire.PutResult{Result: wire.ResultSkipped, Kind: part.Object.Kind}, ""
-	}
-	miss := wire.PutResult{Result: wire.ResultNeedBody}
-	f, err := os.Open(s.chain.Local().OutputFile(part.Object.OutputID))
+// referenceHead checks the stored size and reads just enough to classify
+// an output. Close it before binding so the file is free for concurrent trim.
+func (s *server) referenceHead(ctx context.Context, obj cache.Object, head *gocache.Head) error {
+	key := cache.ByOutput(cache.OutputID(obj.OutputID))
+	results, err := s.chain.Local().Get(ctx, []cache.GetItem{key})
 	if err != nil {
-		return miss, ""
+		return err
 	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() != part.Object.Size {
-		return miss, ""
+	hit := results[0]
+	defer hit.Close()
+	if hit.Err != nil {
+		return hit.Err
 	}
-	part.Body = f
-	res, path, _ := s.putItem(r, nil, part)
-	return res, path
+	if hit.Object.Size != obj.Size {
+		return cache.ErrMiss
+	}
+	return head.Fill(hit.Body)
 }
 
 func storedBytes(res wire.PutResult, part wire.PutPart) int64 {
@@ -254,6 +253,7 @@ func storedBytes(res wire.PutResult, part wire.PutPart) int64 {
 }
 
 // putItem stores one part locally and returns its result and local path.
+// A nil pr means a reference commit with no upload body.
 // res.Kind is the item's kind once known. A non-nil error fails the whole
 // request: the upload broke off or overran its declared sizes.
 func (s *server) putItem(r *http.Request, pr *wire.PutReader, part wire.PutPart) (res wire.PutResult, path string, reqErr error) {
@@ -268,10 +268,15 @@ func (s *server) putItem(r *http.Request, pr *wire.PutReader, part wire.PutPart)
 		return wire.PutResult{Result: wire.ResultSkipped, Kind: obj.Kind}, "", nil
 	}
 	head := gocache.NewHead(obj.Size)
-	if err := head.Fill(part.Body); err != nil {
-		if pr == nil {
-			return wire.PutResult{Result: wire.ResultNeedBody}, "", nil
+	if pr == nil {
+		if err := s.referenceHead(ctx, obj, head); err != nil {
+			if errors.Is(err, cache.ErrMiss) {
+				return wire.PutResult{Result: wire.ResultNeedBody}, "", nil
+			}
+			logf(r, "checking output %x: %v", obj.OutputID, err)
+			return wire.PutResult{Result: wire.ResultError, Msg: "checking output failed"}, "", nil
 		}
+	} else if err := head.Fill(part.Body); err != nil {
 		if re, ok := pr.BodyErr(err); ok {
 			return res, "", re
 		}
@@ -282,7 +287,18 @@ func (s *server) putItem(r *http.Request, pr *wire.PutReader, part wire.PutPart)
 	if s.skip.Has(obj.Kind) {
 		return wire.PutResult{Result: wire.ResultSkipped, Kind: obj.Kind}, "", nil
 	}
-	path, err := s.chain.PutLocal(ctx, part.ActionID, obj, io.MultiReader(bytes.NewReader(head.Bytes()), part.Body))
+	action := cache.ActionID(part.ActionID)
+	d, _ := obj.Digest() // validated by wire
+	item := cache.BindAction(action, d)
+	if pr != nil {
+		item = cache.PutAction(action, d, func() (io.ReadCloser, error) {
+			return io.NopCloser(io.MultiReader(bytes.NewReader(head.Bytes()), part.Body)), nil
+		})
+	}
+	path, err := s.chain.PutLocal(ctx, item.WithKind(obj.Kind))
+	if pr == nil && errors.Is(err, cache.ErrMiss) {
+		return wire.PutResult{Result: wire.ResultNeedBody}, "", nil
+	}
 	if err == nil {
 		return wire.PutResult{Result: wire.ResultStored, Kind: obj.Kind}, path, nil
 	}

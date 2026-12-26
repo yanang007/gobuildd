@@ -260,14 +260,26 @@ func (d *Dir) Bind(actionID, outputID []byte, size int64) error {
 	if len(actionID) != hashSize {
 		return ErrInvalidID
 	}
-	e, _, err := d.LookupOutput(outputID)
-	if err != nil {
+	check := func() error {
+		e, _, err := d.LookupOutput(outputID)
+		if err != nil {
+			return err
+		}
+		if e.Size != size {
+			return ErrNotFound
+		}
+		return nil
+	}
+	if err := check(); err != nil {
 		return err
 	}
-	if e.Size != size {
-		return ErrNotFound
+	if err := d.putEntry(actionID, outputID, size); err != nil {
+		return err
 	}
-	return d.putEntry(actionID, outputID, size)
+	// Trim can remove the output during publication. Report a miss so the
+	// caller can supply the body. A concurrent writer may already have
+	// replaced the mapping, so leave the action entry alone.
+	return check()
 }
 
 func (d *Dir) putEntry(actionID, outputID []byte, size int64) error {

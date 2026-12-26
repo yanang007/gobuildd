@@ -40,7 +40,7 @@ import (
 	"strings"
 	"time"
 
-	backend "github.com/yanang007/gobuildd/internal/legacycache"
+	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
@@ -152,7 +152,7 @@ func NewPutRequest(ctx context.Context, baseURL string, items []backend.PutItem)
 	req.Header.Set("Content-Type", mime.FormatMediaType(mediaMultipart, map[string]string{"boundary": mw.Boundary()}))
 	go func() {
 		defer close(pb.done)
-		pw.CloseWithError(pb.write(mw, items))
+		pw.CloseWithError(pb.write(ctx, mw, items))
 	}()
 	return req, pb, nil
 }
@@ -165,19 +165,24 @@ type PutBody struct {
 	pr       *io.PipeReader
 }
 
-func (pb *PutBody) write(mw *multipart.Writer, items []backend.PutItem) error {
+func (pb *PutBody) write(ctx context.Context, mw *multipart.Writer, items []backend.PutItem) error {
 	for i, it := range items {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		body, err := it.Open()
 		if err != nil {
 			pb.openErrs[i] = err
 			continue
 		}
+		action, _ := it.ActionID()
+		d := it.Digest()
 		h := textproto.MIMEHeader{}
-		h.Set(HeaderActionID, hex.EncodeToString(it.ActionID))
-		h.Set(HeaderOutputID, hex.EncodeToString(it.Object.OutputID))
-		h.Set(HeaderSize, strconv.FormatInt(it.Object.Size, 10))
-		if it.Object.Kind != "" {
-			h.Set(HeaderKind, string(it.Object.Kind))
+		h.Set(HeaderActionID, hex.EncodeToString(action[:]))
+		h.Set(HeaderOutputID, hex.EncodeToString(d.OutputID[:]))
+		h.Set(HeaderSize, strconv.FormatInt(d.Size, 10))
+		if it.Kind() != "" {
+			h.Set(HeaderKind, string(it.Kind()))
 		}
 		part, err := mw.CreatePart(h)
 		if err == nil {

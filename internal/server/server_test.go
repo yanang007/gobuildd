@@ -13,14 +13,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/cache/remote"
 	"github.com/yanang007/gobuildd/internal/backendtest"
-	"github.com/yanang007/gobuildd/internal/legacycache/disk"
 	"github.com/yanang007/gobuildd/internal/server"
 	"github.com/yanang007/gobuildd/internal/wire"
 	"github.com/yanang007/gobuildd/protocol/gocache"
@@ -233,5 +235,108 @@ func TestBatchGetIsCapped(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status %d, want 413", resp.StatusCode)
+	}
+}
+
+func TestBindBeforeFirstActionHonorsSizeAndStoredKind(t *testing.T) {
+	ctx := t.Context()
+	local, err := disk.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(server.New(chain.New(local), server.WithSkipKinds(gocache.SetOf(gocache.Index))))
+	defer srv.Close()
+	r := remote.New(srv.URL, nil)
+	store := func(body string) backend.Digest {
+		d, _ := object(body, "").Digest()
+		errs, err := local.Put(ctx, []backend.PutItem{backend.PutOutput(d, func() (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(body)), nil
+		})})
+		if err != nil || errs[0] != nil {
+			t.Fatal(errs, err)
+		}
+		return d
+	}
+	d, index := store("archive"), store(indexBody)
+	wrong := d
+	wrong.Size++
+	a := backend.ActionID{1}
+	errs, err := r.Put(ctx, []backend.PutItem{
+		backend.BindAction(a, d),
+		backend.BindAction(backend.ActionID{2}, wrong),
+		backend.BindAction(backend.ActionID{3}, index).WithKind(gocache.Other),
+	})
+	if err != nil || len(errs) != 3 || errs[0] != nil || !errors.Is(errs[1], backend.ErrMiss) || !errors.Is(errs[2], backend.ErrRejected) {
+		t.Fatalf("bind results = %v, %v", errs, err)
+	}
+	if _, got, err := backendtest.GetString(ctx, r, a[:]); err != nil || got != "archive" {
+		t.Fatalf("bound action = %q, %v", got, err)
+	}
+}
+
+func TestReferenceLookupErrorDoesNotRequestAnotherUpload(t *testing.T) {
+	local, err := disk.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := server.New(chain.New(local))
+	d, _ := object("body", "").Digest()
+	bind := backend.BindAction(backend.ActionID{1}, d)
+	check := func(t *testing.T, ctx context.Context) {
+		t.Helper()
+		req, err := wire.NewRefRequest(ctx, "http://cache", []backend.PutItem{bind})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		results, err := wire.ReadRefResponse(w.Result(), 1)
+		if err != nil || len(results) != 1 || results[0].Result != wire.ResultError {
+			t.Fatalf("reference lookup failed: got %v, %v", results, err)
+		}
+	}
+	t.Run("canceled request", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		check(t, ctx)
+	})
+	t.Run("unreadable output", func(t *testing.T) {
+		// A loop makes lookup fail even when tests run as root.
+		path := local.OutputFile(d.OutputID)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, path); err != nil {
+			t.Skipf("cannot create symlink: %v", err)
+		}
+		check(t, t.Context())
+	})
+}
+
+func TestReferenceNeedsBodyIfOutputChangesDuringBind(t *testing.T) {
+	local, err := disk.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := object("previous", "").Digest()
+	a := backend.ActionID(d.OutputID)
+	// Make publication itself change the output size, simulating a trim
+	// between the existence check and publication without racing a goroutine.
+	path := local.OutputFile(d.OutputID)
+	entry := strings.TrimSuffix(path, "-d") + "-a"
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entry, []byte("previous"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(entry, path); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	srv := httptest.NewServer(server.New(chain.New(local)))
+	defer srv.Close()
+	errs, err := remote.New(srv.URL, nil).Put(t.Context(), []backend.PutItem{backend.BindAction(a, d)})
+	if err != nil || len(errs) != 1 || !errors.Is(errs[0], backend.ErrMiss) {
+		t.Fatalf("bind result = %v, %v", errs, err)
 	}
 }

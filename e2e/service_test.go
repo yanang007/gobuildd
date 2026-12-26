@@ -19,8 +19,8 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/kardianos/service"
 
+	"github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/remote"
-	"github.com/yanang007/gobuildd/internal/legacycache"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
@@ -98,8 +98,8 @@ func TestServiceLifecycle(t *testing.T) {
 	const payload = "service cache probe"
 	id := sha256.Sum256([]byte("service action"))
 	sum := sha256.Sum256([]byte(payload))
-	item := cache.PutItem{ActionID: id[:], Object: cache.Object{OutputID: sum[:], Size: int64(len(payload)), Kind: gocache.Other},
-		Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(payload)), nil }}
+	item := cache.PutAction(id, cache.Digest{OutputID: sum, Size: int64(len(payload))},
+		func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(payload)), nil }).WithKind(gocache.Other)
 	errs, err := remote.New("http://"+first, client).Put(t.Context(), []cache.PutItem{item})
 	if err != nil || len(errs) != 1 || errs[0] != nil {
 		t.Fatalf("cache write: %v %v", err, errs)
@@ -108,7 +108,7 @@ func TestServiceLifecycle(t *testing.T) {
 	must("restart")
 	waitListener(t, first, false)
 	waitListener(t, second, true)
-	results, err := remote.New("http://"+second, client).Get(t.Context(), [][]byte{id[:]})
+	results, err := remote.New("http://"+second, client).Get(t.Context(), []cache.GetItem{cache.ByAction(id)})
 	if err != nil || len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("cache read after restart: %v %v", err, results)
 	}

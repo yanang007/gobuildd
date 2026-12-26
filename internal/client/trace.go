@@ -204,7 +204,7 @@ func (t *tracer) recordUpload(id trace.SpanID, start time.Time, sent []queued, e
 				s.Status = tracing.Status{Code: tracing.StatusError, Message: err.Error()}
 			}
 			s.Events = append(s.Events, tracing.Event{Time: s.End, Name: uploadFailedEvent, Attrs: []tracing.Attr{
-				actionIDAttr(q.ActionID), kindAttr(q.Object.Kind), sizeAttr(q.Object.Size),
+				actionIDAttr(q.ActionID[:]), kindAttr(q.Kind), sizeAttr(q.Digest.Size),
 				{Key: exceptionMessageAttr, Value: tracing.String(err.Error())},
 			}})
 		}
