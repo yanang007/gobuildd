@@ -98,6 +98,7 @@ By default, `gobuildd prog` uses a private local cache directory, `<user cache d
 | `GOBUILDD_TIMEOUT`       | `2s`                          | Remote get timeout: how long to wait for the server's response headers. Reading the body is bounded separately (30s). |
 | `GOBUILDD_DRAIN_TIMEOUT` | `60s`                         | How long the client waits for pending uploads when the go command ends. |
 | `GOBUILDD_QUIET`         | unset                         | Set to `1` to silence the stats line. |
+| `GOBUILDD_WRITE_BUFFER_BYTES` | `16777216` | Maximum buffer in bytes per concurrent local output write (16 MiB). The client groups small writes before writing the file and computing SHA-256. The buffer is capped at the output size. Outputs up to 1 KiB bypass it. Set to `0` to disable buffering. |
 | `GOBUILDD_SKIP_KINDS`    | `index`                       | Entry kinds to keep local and never upload (see [Entry kinds](#entry-kinds)). |
 | `GOBUILDD_SKIP_COMMANDS` | see below                     | Comma-separated RE2 regexes matched against the parent process command line. A match bypasses the remote backend (local disk stays active). `!` prefix is a negative rule; first match wins. `none` disables. Default: `!^go list .*-(export\|compiled)(=true)?( \|$),^go list( \|$)` — skips plain `go list` but passes through `go list -export` / `-compiled`. See [ADR 0009](docs/adr/0009-skip-remote-by-parent-command.md). |
 | `GOBUILDD_UPLOAD_BATCH_ITEMS`  | `256`      | Most objects in one upload request. |

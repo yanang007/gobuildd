@@ -36,7 +36,7 @@ func RunProg() error {
 	if err != nil {
 		return err
 	}
-	cache, err := disk.New(cfg.Dir)
+	cache, err := disk.New(cfg.Dir, disk.WithWriteBuffer(cfg.WriteBufferBytes))
 	if err != nil {
 		return err
 	}

@@ -13,6 +13,7 @@
 package gocache
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -84,6 +85,9 @@ type Entry struct {
 // Dir is a GOCACHE-format directory.
 type Dir struct {
 	path string
+	// WriteBufferBytes limits the buffer per new output. Zero disables
+	// buffering. Set it before sharing the directory across goroutines.
+	WriteBufferBytes int
 }
 
 // Open returns the Dir rooted at path, creating the directory if missing.
@@ -227,18 +231,7 @@ func (d *Dir) putOutput(outputID []byte, size int64, body io.Reader) error {
 		return nil // already present; content is named by its hash
 	}
 	err := fsx.WriteNew(target, func(w io.Writer) error {
-		h := sha256.New()
-		n, err := io.Copy(io.MultiWriter(w, h), body)
-		if err != nil {
-			return err
-		}
-		if n != size {
-			return fmt.Errorf("%w: body size %d, want %d", ErrVerify, n, size)
-		}
-		if !bytes.Equal(h.Sum(nil), outputID) {
-			return fmt.Errorf("%w: body sha256 does not match output ID %x", ErrVerify, outputID)
-		}
-		return nil
+		return d.writeOutput(w, body, size, outputID)
 	})
 	if err != nil {
 		return err
@@ -251,6 +244,34 @@ func (d *Dir) putOutput(outputID []byte, size int64, body io.Reader) error {
 	}
 	if !fi.Mode().IsRegular() || fi.Size() != size {
 		return fmt.Errorf("%w: unusable existing output %x", ErrVerify, outputID)
+	}
+	return nil
+}
+
+func (d *Dir) writeOutput(w io.Writer, body io.Reader, size int64, outputID []byte) error {
+	h := sha256.New()
+	dst := io.MultiWriter(w, h)
+	// A streaming base64 decoder yields at most 768 bytes per read.
+	// Batch both file and hash writes, skipping tiny cache entries.
+	var buf *bufio.Writer
+	if d.WriteBufferBytes > 0 && size > 1024 {
+		buf = bufio.NewWriterSize(dst, int(min(size, int64(d.WriteBufferBytes))))
+		dst = buf
+	}
+	n, err := io.Copy(dst, body)
+	if err != nil {
+		return err
+	}
+	if n != size {
+		return fmt.Errorf("%w: body size %d, want %d", ErrVerify, n, size)
+	}
+	if buf != nil {
+		if err := buf.Flush(); err != nil {
+			return err
+		}
+	}
+	if !bytes.Equal(h.Sum(nil), outputID) {
+		return fmt.Errorf("%w: body sha256 does not match output ID %x", ErrVerify, outputID)
 	}
 	return nil
 }
