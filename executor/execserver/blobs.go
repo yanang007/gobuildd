@@ -11,11 +11,11 @@ import (
 	"io"
 	"os"
 
-	"github.com/yanang007/gobuildd/cache"
-	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/envx"
 	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/internal/conf"
+	"github.com/yanang007/gobuildd/internal/legacycache"
+	"github.com/yanang007/gobuildd/internal/legacycache/disk"
 )
 
 // Blobs resolves input blobs by digest. A lookup first checks the host

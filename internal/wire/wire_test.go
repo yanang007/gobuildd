@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	backend "github.com/yanang007/gobuildd/cache"
+	backend "github.com/yanang007/gobuildd/internal/legacycache"
 	"github.com/yanang007/gobuildd/internal/wire"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )

@@ -38,8 +38,7 @@ const (
 	mtimeInterval = time.Hour
 )
 
-// ErrNotFound reports that the dir holds no usable entry for an action ID:
-// the entry or its output is missing, or go itself would reject the entry.
+// ErrNotFound reports a missing or unusable action entry or output file.
 var ErrNotFound = errors.New("gocache: not found")
 
 // Errors from Put that are the caller's fault rather than local I/O
@@ -74,11 +73,11 @@ func CheckREADME(dir string) error {
 	return nil
 }
 
-// Entry is what an action entry records about one action's output.
+// Entry describes a cached output.
 type Entry struct {
 	OutputID []byte    // sha256 of the output content
 	Size     int64     // output size in bytes
-	Time     time.Time // when the entry was written
+	Time     time.Time // action entry time, or file mtime for direct output lookups
 }
 
 // Dir is a GOCACHE-format directory.
@@ -135,6 +134,25 @@ func (d *Dir) Lookup(actionID []byte) (Entry, string, error) {
 	return e, path, nil
 }
 
+// LookupOutput returns the data file for outputID. Entry.Time is the file's
+// modification time before the access refresh. A missing or non-regular
+// file yields ErrNotFound.
+func (d *Dir) LookupOutput(outputID []byte) (Entry, string, error) {
+	if len(outputID) != hashSize {
+		return Entry{}, "", ErrInvalidID
+	}
+	path := d.OutputFile(outputID)
+	fi, err := os.Stat(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return Entry{}, "", err
+	}
+	if err != nil || !fi.Mode().IsRegular() {
+		return Entry{}, "", ErrNotFound
+	}
+	touchInfo(path, fi)
+	return Entry{OutputID: outputID, Size: fi.Size(), Time: fi.ModTime()}, path, nil
+}
+
 // Put stores body as the output of actionID. The body must be size bytes long
 // and hash to outputID; otherwise Put fails with ErrVerify and stores
 // nothing. The output is written before the action entry, so go never sees an
@@ -149,6 +167,15 @@ func (d *Dir) Put(actionID, outputID []byte, size int64, body io.Reader) error {
 		return err
 	}
 	return d.putEntry(actionID, outputID, size)
+}
+
+// PutOutput stores verified content without writing an action entry.
+// As in Put, an existing regular output of the right size is reused.
+func (d *Dir) PutOutput(outputID []byte, size int64, body io.Reader) error {
+	if len(outputID) != hashSize {
+		return ErrInvalidID
+	}
+	return d.putOutput(outputID, size, body)
 }
 
 func (d *Dir) putOutput(outputID []byte, size int64, body io.Reader) error {
@@ -183,6 +210,21 @@ func (d *Dir) putOutput(outputID []byte, size int64, body io.Reader) error {
 		return fmt.Errorf("%w: unusable existing output %x", ErrVerify, outputID)
 	}
 	return nil
+}
+
+// Bind records an action for an existing regular output of exactly size bytes.
+func (d *Dir) Bind(actionID, outputID []byte, size int64) error {
+	if len(actionID) != hashSize {
+		return ErrInvalidID
+	}
+	e, _, err := d.LookupOutput(outputID)
+	if err != nil {
+		return err
+	}
+	if e.Size != size {
+		return ErrNotFound
+	}
+	return d.putEntry(actionID, outputID, size)
 }
 
 func (d *Dir) putEntry(actionID, outputID []byte, size int64) error {

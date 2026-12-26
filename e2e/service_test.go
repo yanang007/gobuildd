@@ -19,8 +19,8 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/kardianos/service"
 
-	"github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/remote"
+	"github.com/yanang007/gobuildd/internal/legacycache"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
