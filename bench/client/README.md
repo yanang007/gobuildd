@@ -38,14 +38,23 @@ architecture, including arm64 on Apple Silicon.
   layers use ten 100 ms repetitions on one logical processor, one package
   at a time. The only inherited settings are the temporary directory and,
   on Windows, `SystemRoot`.
-- **Process.** Each invocation runs the built `gobuildd toolexec` and a no-op
-  Go compiler. The timer covers starting the wrapper through waiting for
-  both processes and their output. Every scenario gets 30 warm-ups and 300
-  measured invocations in rotating order. Percentiles use nearest rank.
+- **Process.** Direct runs the no-op Go compiler alone. Off runs the same
+  compiler with the same arguments and environment through `gobuildd toolexec`
+  with all interceptors disabled. The other scenarios enable specific wrapper
+  features. Timing starts before launching the first process and ends when
+  all processes have exited and their output has been collected.
+  Each scenario gets 30 warm-ups and 300 measured invocations in rotating
+  order. Percentiles use nearest rank.
   The harness checks exit status, distinct stdout and stderr markers, and
   session contents after the timer stops. Tracing and All must spool one
   child span. Only InvalidSerial may create a warning log, containing one
   serial configuration warning.
+
+The last column subtracts the Direct p50 from each scenario's p50 in the
+same run. The Off row estimates the cost of adding the wrapper. To estimate
+the additional cost of enabling a feature, subtract the Off p50 from that
+scenario's p50. These differences between medians can fluctuate with system
+load. Direct appears only in the process measurements because it skips setup.
 
 Setup and process scenarios add 80 neutral `VAR_n=value` entries to a fixed
 environment. Serial takes an uncontended group lock. Dispatch enables the

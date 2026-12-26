@@ -38,8 +38,10 @@ type scenario struct {
 
 func processes(report io.Writer, dir string) {
 	const warmup, samples = 30, 300
-	// Keep these scenarios aligned with BenchmarkToolexecSetup in internal/client.
+	const direct = "Direct"
 	cases := []scenario{
+		{name: direct},
+		// Keep the wrapped scenarios aligned with BenchmarkToolexecSetup in internal/client.
 		{name: "Off"},
 		{name: "Serial", env: []string{serial}},
 		{name: "Dispatch", env: []string{dispatch}},
@@ -54,9 +56,10 @@ func processes(report io.Writer, dir string) {
 	check(err)
 	session := filepath.Join(dir, "session")
 	check(os.Mkdir(session, 0o700))
-	args := []string{"toolexec", executable(dir, "compile"),
-		"-o", filepath.Join(work, "b001", "_pkg_.a"), "-p", pkg,
+	compiler := executable(dir, "compile")
+	compilerArgs := []string{"-o", filepath.Join(work, "b001", "_pkg_.a"), "-p", pkg,
 		"-buildid", "benchbenchbenchbench/benchbenchbenchbench", "p.go"}
+	wrappedArgs := append([]string{"toolexec", compiler}, compilerArgs...)
 	env := append(measurementEnv(), "TOOLEXEC_IMPORTPATH="+pkg, "TRACEPARENT="+parent, "GOBUILDD_TRACE_SESSION_DIR="+session)
 	for i := range 80 {
 		env = append(env, fmt.Sprintf("VAR_%d=value", i))
@@ -66,7 +69,11 @@ func processes(report io.Writer, dir string) {
 	for i := range warmup + samples {
 		for j := range cases {
 			s := cases[(i+j)%len(cases)]
-			cmd := exec.Command(client, args...)
+			path, args := client, wrappedArgs
+			if s.name == direct {
+				path, args = compiler, compilerArgs
+			}
+			cmd := exec.Command(path, args...)
 			cmd.Env = append(env, s.env...)
 			d := s.run(cmd, session)
 			if i >= warmup {
@@ -82,14 +89,22 @@ func processes(report io.Writer, dir string) {
 
 	fmt.Fprintf(report, "## Toolexec processes\n\nClient size %d bytes. %d warm-ups and %d samples per scenario in rotating order.\n\n",
 		info.Size(), warmup, samples)
-	fmt.Fprintln(report, "| Scenario | p50 (ms) | p95 (ms) |")
-	fmt.Fprintln(report, "|---|---:|---:|")
+	fmt.Fprintln(report, "Direct runs the no-op compiler alone. Off runs it through gobuildd with all interceptors disabled.")
+	fmt.Fprintln(report)
+	fmt.Fprintln(report, "| Scenario | p50 (ms) | p95 (ms) | p50 − Direct p50 (ms) |")
+	fmt.Fprintln(report, "|---|---:|---:|---:|")
+	for _, t := range times {
+		slices.Sort(t)
+	}
+	// Nearest-rank percentiles, converting from nanoseconds.
+	ms := func(t []time.Duration, p int) float64 {
+		return float64(t[(len(t)*p-1)/100]) / float64(time.Millisecond)
+	}
+	baseline := ms(times[direct], 50)
 	for _, s := range cases {
 		t := times[s.name]
-		slices.Sort(t)
-		// Nearest-rank percentiles, converting from nanoseconds.
-		ms := func(p int) float64 { return float64(t[(len(t)*p-1)/100]) / float64(time.Millisecond) }
-		fmt.Fprintf(report, "| %s | %.3f | %.3f |\n", s.name, ms(50), ms(95))
+		p50 := ms(t, 50)
+		fmt.Fprintf(report, "| %s | %.3f | %.3f | %.3f |\n", s.name, p50, ms(t, 95), p50-baseline)
 	}
 }
 
