@@ -46,6 +46,8 @@ func RunProg() error {
 		rest = append(rest, breaker.New(remote.New(cfg.URL, client), breakerMaxFailures, time.Duration(cfg.RemoteTimeout)))
 	}
 	opts := Options{
+		WriteBufferBytes: cfg.WriteBufferBytes,
+
 		Chain:         chain.New(cache, rest...),
 		Quiet:         bool(cfg.Quiet),
 		Skip:          gocache.Set(cfg.SkipKinds),

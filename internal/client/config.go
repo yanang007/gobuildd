@@ -1,6 +1,7 @@
 package client
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/yanang007/gobuildd/envx"
@@ -16,6 +17,8 @@ const breakerMaxFailures = 3
 // Config is the environment of `gobuildd prog`.
 type Config struct {
 	conf.CacheDirEnv
+	WriteBufferBytes int `env:"GOBUILDD_WRITE_BUFFER_BYTES"`
+
 	URL           string        `env:"GOBUILDD_URL"` // empty means local only
 	Token         string        `env:"GOBUILDD_TOKEN"`
 	NodeTag       wire.NodeTag  `env:"GOBUILDD_NODE_TAG"`
@@ -55,6 +58,8 @@ func (c Config) upload() bundler.Options {
 func DefaultConfig() Config {
 	d := DefaultUpload
 	return Config{
+		WriteBufferBytes: 16 << 20,
+
 		SkipKindsEnv:  conf.DefaultSkipKinds(),
 		DrainTimeout:  envx.Duration(DefaultDrainTimeout),
 		BatchLimits:   conf.BatchLimits{BatchItems: envx.Count(d.MaxItems), BatchBytes: envx.Count(d.MaxBytes)},
@@ -73,6 +78,9 @@ func ConfigFromEnv() (Config, error) {
 	cfg := DefaultConfig()
 	if err := envx.Parse(&cfg); err != nil {
 		return cfg, err
+	}
+	if cfg.WriteBufferBytes < 0 {
+		return cfg, fmt.Errorf("GOBUILDD_WRITE_BUFFER_BYTES %d: must be nonnegative", cfg.WriteBufferBytes)
 	}
 	return cfg, cfg.Resolve()
 }

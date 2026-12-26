@@ -72,6 +72,18 @@ type response struct {
 // after every in-flight request has been answered. On EOF it returns nil
 // without calling Handler.Close.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, h Handler) error {
+	return Options{}.Serve(ctx, in, out, h)
+}
+
+// Options configures a cache program session.
+type Options struct {
+	// WriteBufferBytes bounds the buffer used when copying a decoded put
+	// body with io.Copy. A nonpositive value disables buffering.
+	WriteBufferBytes int
+}
+
+// Serve runs the same request loop as Serve with the given options.
+func (opts Options) Serve(ctx context.Context, in io.Reader, out io.Writer, h Handler) error {
 	w := &writer{bw: bufio.NewWriter(out)}
 	w.enc = json.NewEncoder(w.bw)
 	if err := w.send(response{KnownCommands: []string{"get", "put", "close"}}); err != nil {
@@ -91,7 +103,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, h Handler) error {
 		}
 		var body io.Reader = bytes.NewReader(nil)
 		if req.Command == "put" && req.BodySize != 0 {
-			r, n, err := readBody(br, req.BodySize)
+			r, n, err := readBody(br, req.BodySize, opts.WriteBufferBytes)
 			if err != nil {
 				return fmt.Errorf("gobuildd: reading put body: %w", err)
 			}
@@ -158,7 +170,7 @@ func readHeader(br *bufio.Reader, req *request) error {
 // Go writes a quoted standard Base64 string without JSON escapes. Keep each
 // encoded byte once until the handler finishes. Allocate in bounded chunks so
 // even a truncated request with a huge advertised size cannot exhaust memory.
-func readBody(br *bufio.Reader, size int64) (io.Reader, int64, error) {
+func readBody(br *bufio.Reader, size int64, writeBufferBytes int) (io.Reader, int64, error) {
 	if size < 0 {
 		return nil, 0, nil
 	}
@@ -231,7 +243,28 @@ func readBody(br *bufio.Reader, size int64) (io.Reader, int64, error) {
 		encoded = io.MultiReader(append(chunks, encoded)...)
 	}
 	n := base64.StdEncoding.DecodedLen(total) - pad
-	return base64.NewDecoder(base64.StdEncoding, encoded), int64(n), nil
+	decoder := base64.NewDecoder(base64.StdEncoding, encoded)
+	if writeBufferBytes > 0 && n > 1024 {
+		decoder = bufferedDecoder{Reader: decoder, size: min(n, writeBufferBytes)}
+	}
+	return decoder, int64(n), nil
+}
+
+// The base64 decoder returns at most 768 bytes per read. Keep prefix reads
+// lazy and batch writes only when io.Copy consumes the remaining body.
+type bufferedDecoder struct {
+	io.Reader
+	size int
+}
+
+func (d bufferedDecoder) WriteTo(w io.Writer) (int64, error) {
+	// Hide ReaderFrom so bufio cannot delegate small writes to the destination.
+	bw := bufio.NewWriterSize(struct{ io.Writer }{w}, d.size)
+	n, err := bw.ReadFrom(d.Reader)
+	if err == nil {
+		err = bw.Flush()
+	}
+	return n - int64(bw.Buffered()), err
 }
 
 // writer serialises responses; each is one flushed line.
