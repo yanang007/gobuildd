@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/yanang007/gobuildd/protocol/gocache/fsx"
@@ -151,6 +152,48 @@ func (d *Dir) LookupOutput(outputID []byte) (Entry, string, error) {
 	}
 	touchInfo(path, fi)
 	return Entry{OutputID: outputID, Size: fi.Size(), Time: fi.ModTime()}, path, nil
+}
+
+// Outputs lists regular output files, including those with no action entry,
+// without refreshing their modification times. Each entry's Time is the
+// output's modification time. The caller must have exclusive use of the dir.
+func (d *Dir) Outputs() ([]Entry, error) {
+	shards, err := os.ReadDir(d.path)
+	if err != nil {
+		return nil, err
+	}
+	var outputs []Entry
+	for _, shard := range shards {
+		prefix := shard.Name()
+		if !shard.IsDir() || len(prefix) != 2 {
+			continue
+		}
+		if _, err := hex.DecodeString(prefix); err != nil {
+			continue
+		}
+		files, err := os.ReadDir(filepath.Join(d.path, prefix))
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			name := file.Name()
+			if len(name) != hexSize+2 || !strings.HasSuffix(name, "-d") || !strings.HasPrefix(name, prefix) {
+				continue
+			}
+			id, err := hex.DecodeString(name[:hexSize])
+			if err != nil || name != strings.ToLower(name) {
+				continue
+			}
+			info, err := file.Info()
+			if err != nil {
+				return nil, err
+			}
+			if info.Mode().IsRegular() {
+				outputs = append(outputs, Entry{OutputID: id, Size: info.Size(), Time: info.ModTime()})
+			}
+		}
+	}
+	return outputs, nil
 }
 
 // Put stores body as the output of actionID. The body must be size bytes long

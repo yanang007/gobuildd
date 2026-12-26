@@ -1,7 +1,7 @@
 // Package disk is a cache.Backend over a directory in go's native
 // GOCACHE format, so the same directory can be shared with the go command
-// itself. The format lives in protocol/gocache; this package only adapts it
-// to the Backend interface.
+// itself. The format lives in protocol/gocache. Private directories can
+// opt into least-recently-used eviction with WithCapacity.
 //
 // The API is unstable: it may change in any release.
 package disk
@@ -27,18 +27,30 @@ var (
 
 // Backend is a cache.Backend over a GOCACHE-format directory.
 type Backend struct {
-	dir *gocache.Dir
+	dir      *gocache.Dir
+	capacity *capacity
 }
 
 var _ cache.Backend = (*Backend)(nil)
 
 // New returns a Backend rooted at dir, creating the directory if missing.
-func New(dir string) (*Backend, error) {
+func New(dir string, opts ...Option) (*Backend, error) {
 	d, err := gocache.Open(dir)
 	if err != nil {
 		return nil, err
 	}
-	return &Backend{dir: d}, nil
+	b := &Backend{dir: d}
+	var cfg options
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	if cfg.limit > 0 {
+		b.capacity, err = newCapacity(d, cfg.limit)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return b, nil
 }
 
 // Dir returns the absolute cache directory.
@@ -76,6 +88,9 @@ func (c *Backend) Get(ctx context.Context, items []cache.GetItem) ([]cache.GetRe
 			results[i].Err = err
 			continue
 		}
+		if c.capacity != nil {
+			c.capacity.touch(cache.OutputID(entry.OutputID))
+		}
 		results[i].Object = cache.Object{OutputID: entry.OutputID, Size: entry.Size, Time: entry.Time}
 		if !it.WantsBody() {
 			continue
@@ -100,7 +115,13 @@ func (c *Backend) Put(ctx context.Context, items []cache.PutItem) ([]error, erro
 	}
 	errs := make([]error, len(items))
 	for i, it := range items {
+		if c.capacity != nil {
+			c.capacity.begin(it.Digest().OutputID)
+		}
 		errs[i] = c.put(ctx, it)
+		if c.capacity != nil {
+			c.capacity.finish(it.Digest(), errs[i])
+		}
 	}
 	return errs, nil
 }
