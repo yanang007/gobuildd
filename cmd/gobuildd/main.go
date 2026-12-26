@@ -73,7 +73,7 @@
 //	                        go command
 //	GOBUILDD_DRAIN_TIMEOUT  how long close waits for pending uploads (default: 60s)
 //	GOBUILDD_QUIET          set to 1 to silence the stats line printed on close
-//	GOBUILDD_WRITE_BUFFER_BYTES   local write buffer per new output, in bytes
+//	GOBUILDD_WRITE_BUFFER_BYTES   write buffer per decoded put body, in bytes
 //	                        (default: 16777216, 0 disables buffering)
 //	GOBUILDD_UPLOAD_BATCH_ITEMS  most objects per upload batch (default: 256)
 //	GOBUILDD_UPLOAD_BATCH_BYTES  most content bytes per upload batch (default:

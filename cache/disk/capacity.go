@@ -12,6 +12,10 @@ import (
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
+// Option configures a disk backend.
+type Option func(*options)
+type options struct{ limit int64 }
+
 // WithCapacity sets a soft limit in bytes on unique output content.
 // Use it only for a directory owned exclusively by this backend, never a
 // shared GOCACHE. A nonpositive limit disables tracking, the default.

@@ -36,7 +36,7 @@ func RunProg() error {
 	if err != nil {
 		return err
 	}
-	cache, err := disk.New(cfg.Dir, disk.WithWriteBuffer(cfg.WriteBufferBytes))
+	cache, err := disk.New(cfg.Dir)
 	if err != nil {
 		return err
 	}
@@ -46,6 +46,8 @@ func RunProg() error {
 		rest = append(rest, breaker.New(remote.New(cfg.URL, client), breakerMaxFailures, time.Duration(cfg.RemoteTimeout)))
 	}
 	opts := Options{
+		WriteBufferBytes: cfg.WriteBufferBytes,
+
 		Chain:         chain.New(cache, rest...),
 		Quiet:         bool(cfg.Quiet),
 		Skip:          gocache.Set(cfg.SkipKinds),

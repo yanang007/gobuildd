@@ -32,6 +32,9 @@ import (
 
 // Options configures a prog session.
 type Options struct {
+	// WriteBufferBytes bounds buffered writes from each decoded put body.
+	WriteBufferBytes int
+
 	// Chain serves requests; its first backend is the local disk directory
 	// and any further ones (the remote server) are uploaded to on put.
 	Chain *chain.Chain
@@ -147,7 +150,8 @@ func Run(ctx context.Context, in io.Reader, out, errOut io.Writer, opts Options)
 	}()
 	// Requests made outside a get or upload span are children of the
 	// session span.
-	err := cacheprog.Serve(s.tr.withSpan(ctx, trace.SpanID{}), in, out, s)
+	prog := cacheprog.Options{WriteBufferBytes: opts.WriteBufferBytes}
+	err := prog.Serve(s.tr.withSpan(ctx, trace.SpanID{}), in, out, s)
 	if err == nil && !s.closed {
 		// EOF without close: still give pending uploads their chance.
 		s.drain()

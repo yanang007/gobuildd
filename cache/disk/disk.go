@@ -33,20 +33,6 @@ type Backend struct {
 
 var _ cache.Backend = (*Backend)(nil)
 
-// Option configures a disk backend.
-type Option func(*options)
-
-type options struct {
-	limit            int64
-	writeBufferBytes int
-}
-
-// WithWriteBuffer sets the maximum buffer size in bytes per new output.
-// A nonpositive size disables buffering, the default.
-func WithWriteBuffer(size int) Option {
-	return func(o *options) { o.writeBufferBytes = size }
-}
-
 // New returns a Backend rooted at dir, creating the directory if missing.
 func New(dir string, opts ...Option) (*Backend, error) {
 	d, err := gocache.Open(dir)
@@ -58,7 +44,6 @@ func New(dir string, opts ...Option) (*Backend, error) {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	d.WriteBufferBytes = cfg.writeBufferBytes
 	if cfg.limit > 0 {
 		b.capacity, err = newCapacity(d, cfg.limit)
 		if err != nil {

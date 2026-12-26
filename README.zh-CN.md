@@ -98,7 +98,7 @@ gobuildd: get=812 hit_local=3 hit_remote=790 miss=19 put=19 upload_ok=12 upload_
 | `GOBUILDD_TIMEOUT`       | `2s`                        | 远端 get 超时：等待服务端响应头的时间。读取响应体另有上限（30s）。 |
 | `GOBUILDD_DRAIN_TIMEOUT` | `60s`                       | go 命令结束时，等待未完成上传的时间。 |
 | `GOBUILDD_QUIET`         | 未设置                      | 设为 `1` 时不输出统计行。 |
-| `GOBUILDD_WRITE_BUFFER_BYTES` | `16777216` | 每个并发写入的本地对象最多使用的缓冲字节数（16 MiB）。客户端先合并小块数据，再写文件并计算 SHA-256。缓冲区大小不超过对象大小。大小不超过 1 KiB 的对象直接写入。设为 `0` 关闭写缓冲。 |
+| `GOBUILDD_WRITE_BUFFER_BYTES` | `16777216` | 每个并发 GOCACHEPROG put 的写缓冲上限（16 MiB）。解码器先合并 Base64 解码后的小块数据，再写文件并计算 SHA-256。缓冲区大小不超过解码后的对象大小。大小不超过 1 KiB 的对象直接写入。设为 `0` 关闭写缓冲。 |
 | `GOBUILDD_SKIP_KINDS`    | `index`                     | 只保存在本地、不上传的条目类型（见[缓存条目类型](#缓存条目类型)）。 |
 | `GOBUILDD_SKIP_COMMANDS` | 见下文                      | 逗号分隔的 RE2 正则，与父进程命令行匹配。命中时绕过远端后端（本地磁盘照常工作）。`!` 前缀为负向规则；第一条命中的规则决定结果。`none` 关闭。默认值 `!^go list .*-(export\|compiled)(=true)?( \|$),^go list( \|$)`：跳过普通 `go list`，但放行 `go list -export` 和 `-compiled`。详见 [ADR 0009](docs/adr/0009-skip-remote-by-parent-command.md)。 |
 | `GOBUILDD_UPLOAD_BATCH_ITEMS`  | `256`      | 一次上传请求最多包含的对象数。 |
