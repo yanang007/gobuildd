@@ -1,8 +1,8 @@
 package execserver_test
 
 import (
-	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,8 +12,11 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/executor/cas"
 	"github.com/yanang007/gobuildd/executor/execserver"
+	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
 const fakeVersion = "compile version go0.0.0-fake"
@@ -57,15 +60,9 @@ func newFakeRigOpts(t *testing.T, compile, mode, spec string, opts func(*execser
 	if err := tools.Add(fakeVersion, compile); err != nil {
 		t.Fatal(err)
 	}
-	cas, err := executor.OpenCAS(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := testStore(t)
 	src := []byte("package p\n")
-	dg := executor.ComputeDigest(src)
-	if err := cas.Put(dg, bytes.NewReader(src)); err != nil {
-		t.Fatal(err)
-	}
+	dg := putInput(t, store, src)
 	adm := execserver.NewAdmission(execserver.Resources{"cpu": 2})
 	ro := execserver.RunnerOptions{
 		Root: t.TempDir(), Env: []string{"FAKECOMPILE=" + mode}, Admission: adm,
@@ -74,7 +71,7 @@ func newFakeRigOpts(t *testing.T, compile, mode, spec string, opts func(*execser
 	if opts != nil {
 		opts(&ro)
 	}
-	return fakeRig{runner: execserver.NewRunner(testBlobs(t, cas), tools, ro), adm: adm, action: executor.Action{
+	return fakeRig{runner: execserver.NewRunner(store, tools, ro), adm: adm, action: executor.Action{
 		Command:   []string{"-o", "out/_pkg_.a", "src/0/p.go"},
 		Toolchain: fakeVersion,
 		Inputs:    []executor.File{{Path: "src/0/p.go", Digest: dg, Size: int64(len(src))}},
@@ -214,34 +211,57 @@ func TestRunnerRefusesAnOutputThatIsAnInput(t *testing.T) {
 	}
 }
 
-func TestStagedInputsAreCopiesNotLinks(t *testing.T) {
-	// A compile writing to a staged input must not change the CAS blob.
-	rig := newFakeRig(t, buildFakeCompile(t), "sleep")
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { rig.runner.Run(ctx, rig.action); close(done) }()
-	defer func() { cancel(); <-done }()
-	var staged string
-	deadline := time.Now().Add(10 * time.Second)
-	for staged == "" {
-		matches, _ := filepath.Glob(filepath.Join(rig.runner.Root(), "action-*", "src", "0", "p.go"))
-		if len(matches) == 1 {
-			staged = matches[0]
-		} else if time.Now().After(deadline) {
-			t.Fatal("action did not stage its input")
-		} else {
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
-	if err := os.WriteFile(staged, []byte("tampered"), 0o666); err != nil {
+func TestStagedInputsArePrivateCopiesThatSurviveEviction(t *testing.T) {
+	const src = "package p\n"
+	backend, err := disk.New(t.TempDir(), disk.WithCapacity(int64(len(src))))
+	if err != nil {
 		t.Fatal(err)
 	}
-	blob, ok := rig.runner.BlobPath(rig.action.Inputs[0].Digest)
-	if !ok {
-		t.Fatal("blob gone")
+	store := cas.NewCacheAdapter(backend)
+	dg := putInput(t, store, []byte(src))
+	tools := execserver.NewToolchains()
+	if err := tools.Add(fakeVersion, "compile"); err != nil {
+		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(blob); string(got) != "package p\n" {
-		t.Fatalf("CAS blob changed through the staged input: %q", got)
+	var staged int64
+	measured := cas.NewMetricsWrapper(store, func(_ context.Context, _ string, n int64) { staged += n }, "")
+	runner := execserver.NewRunner(measured, tools, execserver.RunnerOptions{
+		Root: t.TempDir(),
+		Handler: func(ctx context.Context, inv *toolexec.Invocation) toolexec.Result {
+			if staged != 10 {
+				t.Fatalf("staged %d bytes before compile, want 10", staged)
+			}
+			path := filepath.Join(inv.Dir(), "src", "p.go")
+			if err := os.WriteFile(path, []byte("tampered"), 0o666); err != nil {
+				t.Fatal(err)
+			}
+			blob, err := store.Open(ctx, dg, cas.Input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(blob)
+			blob.Close()
+			if err != nil || string(got) != src {
+				t.Fatalf("CAS blob changed through the staged input: %q, %v", got, err)
+			}
+
+			putInput(t, store, []byte("x"))
+			if missing, err := store.Missing(ctx, []cas.Digest{dg}, cas.Input); err != nil || len(missing) != 1 {
+				t.Fatalf("expected eviction, got %x, %v", missing, err)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != "tampered" {
+				t.Fatalf("staged input after eviction: %q, %v", got, err)
+			}
+			return toolexec.Result{}
+		},
+	})
+	res, err := runner.Run(t.Context(), executor.Action{
+		Command:   []string{"-o", "out.a", "src/p.go"},
+		Toolchain: fakeVersion,
+		Inputs:    []executor.File{{Path: "src/p.go", Digest: dg, Size: int64(len(src))}},
+	})
+	if err != nil || res.Status != "" || staged != 10 {
+		t.Fatalf("Run = %+v, %v, staged %d", res, err, staged)
 	}
 }
 
@@ -356,5 +376,31 @@ func TestRunnerCancelReportsExecFailedWithFallback(t *testing.T) {
 				t.Errorf("stdout %q; want %q, what compile wrote before the kill", got, c.stdout)
 			}
 		})
+	}
+}
+
+func TestRunnerRequestsUploadIfAnInputIsEvictedDuringStaging(t *testing.T) {
+	backend, err := disk.New(t.TempDir(), disk.WithCapacity(20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := cas.NewCacheAdapter(backend)
+	p := putInput(t, store, []byte("package p\n"))
+	q := putInput(t, store, []byte("package q\n"))
+	// Reading p makes q the oldest input. Evict q after the batch
+	// check, just as the first staged stream closes.
+	measured := cas.NewMetricsWrapper(store, func(context.Context, string, int64) { putInput(t, store, []byte("x")) }, "")
+	tools := execserver.NewToolchains()
+	if err := tools.Add(fakeVersion, "compile"); err != nil {
+		t.Fatal(err)
+	}
+	runner := execserver.NewRunner(measured, tools, execserver.RunnerOptions{Root: t.TempDir()})
+	res, err := runner.Run(t.Context(), executor.Action{
+		Command:   []string{"-pack", "-o", "out.a", "p.go", "q.go"},
+		Toolchain: fakeVersion,
+		Inputs:    []executor.File{{Path: "p.go", Digest: p, Size: 10}, {Path: "q.go", Digest: q, Size: 10}},
+	})
+	if err != nil || res.Status != executor.StatusMissingInputs || res.Fallback || !strings.Contains(res.Message, "q.go") {
+		t.Fatalf("Run = %+v, %v, want missing_inputs naming q.go for retry", res, err)
 	}
 }

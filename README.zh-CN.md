@@ -282,9 +282,11 @@ go build std
   - `PUT /cache/batch` 的请求体是 `multipart/mixed`，每个对象一个 part，元数据放在 part 头 `Gobuildd-Action-Id`、`Gobuildd-Output-Id`、`Gobuildd-Size` 和可选的 `Gobuildd-Kind` 中。返回 `200` 和一个 JSON 数组，按顺序给出每个对象的结果：`stored`、`skipped`（类型被拒绝，类型名在 `kind` 中）、`corrupt`（内容与大小或 output ID 不符）、`rejected`（ID 格式错误）或 `error`（服务端写入失败，如磁盘满）。
   - `POST /cache/batch-get` 的请求体是十六进制 action ID 的 JSON 数组（最多 1024 个），返回 `200` 和 `multipart/mixed` 响应体：先是命中项的 JSON 清单，然后每个命中项一个 part。不在清单里的 ID 即为 miss。
   - 整个请求格式错误时返回 `400`，超过批次上限时返回 `413`。服务端按顺序处理各个 part，出错 part 之前的对象可能已经存储。客户端把 `413` 计为上传失败，但不会因此熔断，因为服务端本身正常；出现 `413` 说明客户端的批次上限大于服务端。
-- `/exec/*`：远程执行器，`GOBUILDD_EXEC=1` 时提供（与 `/cache/*` 一样受 token 保护）：`POST /exec/missing`、`PUT` 和 `GET /exec/blob/{digest}`、`POST /exec/execute` 以及 `GET /exec/status`。消息是仿照 REAPI 的 JSON；见 `executor` 包和 ADR 0010。
+- `/exec/*`：远程执行器，`GOBUILDD_EXEC=1` 时提供（与 `/cache/*` 一样受 token 保护）：`POST /exec/missing`、`PUT` 和 `GET /exec/blob/{digest}`、`POST /exec/execute` 以及 `GET /exec/status`。上传 blob 时必须提供准确的 `Content-Length`，空输入也要写 `0`。服务端校验字节数和 SHA-256。JSON 消息格式见 `executor` 包和 ADR 0010。
 - `GET /healthz`：存活检查，不需要 token。
 - `GET /metrics`：`GOBUILDD_METRICS_PULL=1` 时提供 Prometheus 指标，不需要 token。
+
+Go 接口 `cache.Backend` 只有两个批量方法。`Get` 按 action ID 或 output ID 查询，可选只返回元数据。`Put` 写入内容时可以带上 action ID，也可以单独将 action ID 关联到已有内容。HTTP 缓存协议不变。对于只按 output ID 读写内容的请求项，`cache/remote` 逐项返回 `cache.ErrUnsupported`。
 
 ### 指标
 
@@ -296,7 +298,7 @@ go build std
 | `gobuildd_batch_size`               | 每个 HTTP 请求包含的对象数；`op`。在处理第一个对象之前就被拒绝的请求计为 0。 |
 | `gobuildd_exec_actions_total`       | 每个执行的动作计一次。`tool`（`compile`）；`go_version`，如 `go1.25.12`，客户端的值格式错误时为 `invalid`；目标平台 `goos` 和 `goarch`；`result`：`ok` 或失败状态，如 `compile_error`、`no_toolchain`、`rejected_resources`、`queue_timeout`、`exec_failed` |
 | `gobuildd_exec_duration_seconds`    | 动作各阶段的耗时；`tool`、`go_version`、`phase`：`queue`（等待资源）、`stage`（复制输入）、`run`（compile） |
-| `gobuildd_exec_input_bytes_total`   | 按 `source` 统计的输入字节数：`gocache`（宿主 GOCACHE）、`cas`（临时存储）、`upload`（从客户端接收） |
+| `gobuildd_exec_input_bytes_total`   | 每次读取的输入字节数只在实际来源 `source` 下统计一次，取值为 `gocache`（服务端缓存）或 `cas`（临时存储）。`upload` 单独统计客户端上传的字节数。检查输入是否存在和下载输出均不计入。 |
 | `gobuildd_exec_resource_in_use`、`gobuildd_exec_resource_capacity` | 已占用和可用的抽象资源单位，每个 `dimension` 一个序列；没有 `node_tag` |
 | `gobuildd_exec_queue_length`        | 等待资源的动作数；没有 `node_tag` |
 
@@ -396,11 +398,11 @@ GOBUILDD_EXEC_DEMAND='^example\.com/big$=>cpu=8,mem=32;^example\.com/=>cpu=2,mem
 gobuildd-server
 ```
 
-输入先按 sha256 在宿主 GOCACHE 中查找（GOCACHE 的输出文件正是以 sha256 命名），再到临时存储中查找。缓存中已有的依赖归档，例如 `gobuildd prog` 上传过的那些，不会再次发送。新上传的输入文件只进入临时存储。
+内置执行器先按 SHA-256 在服务端缓存中查找输入，再查私有临时存储。设置 `GOBUILDD_SHARE=1` 时，服务端缓存就是宿主 GOCACHE。客户端只上传缺少的输入。上传的输入和编译器的原始输出都写入临时存储。通过 Go API 独立运行的执行器可以将所有内容存入同一个临时存储。
 
-对于符合条件的纯 Go 包，执行器用私有 action ID 将最终归档存入缓存服务的本地后端。每份不同的归档会多一条本地索引，随缓存正常清理。客户端把每个输出的 `queries` 参数拼到对应的下载 URL 上。通过引用下载归档时，服务端只在下载流中还原编译器原始的 build ID。
+对于符合条件的纯 Go 包，执行器在 Go 提供 action ID 之前就按 output ID 将最终归档写入服务端缓存。如果任一端跳过 `archive`，或写入缓存失败，执行器会将原始内容保存在临时存储中。客户端把每个输出的 `queries` 参数拼到对应的下载 URL 上。通过引用下载归档时，服务端只在下载流中还原编译器原始的 build ID，客户端校验原始内容的摘要。
 
-随后 Go 正常完成缓存写入。独立的 `/cache/batch-ref` 请求通过 output ID 将 Go 的真实 action ID 关联到同一份最终归档。只要目标缓存已有相同内容，即便 URL 不同，也只上传元数据。缺失的文件仍正常上传。
+随后 Go 正常完成缓存写入。独立的 `/cache/batch-ref` 请求通过 output ID 将 Go 的 action ID 关联到同一份最终归档。只要目标缓存已有相同内容，即便 URL 不同，也只上传元数据。缺失的文件仍正常上传。
 
 每次编译都在自己的目录中运行，使用输入的副本，环境中只有目标平台设置（`GOOS`、`GOARCH`、`GOAMD64`、`GOARM`、`GOEXPERIMENT` 等）。来自其他操作系统的分发在远程执行器上是交叉编译，因此任何客户端操作系统都可以使用任何服务端操作系统。
 
@@ -412,7 +414,7 @@ gobuildd-server
 | --- | --- | --- |
 | `GOBUILDD_EXEC` | 未设置 | 设为 `1` 时在 `/exec/` 下提供远程执行器，使用与缓存相同的 token 和节点标签。 |
 | `GOBUILDD_EXEC_DIR` | 缓存目录旁的 `gobuildd-exec` | 临时存储（`cas/`）和动作目录（`actions/`，启动时清空）。 |
-| `GOBUILDD_EXEC_CAS_BYTES` | `10737418240`（10 GiB） | 临时存储的大小上限；超过后淘汰最近最少使用的 blob。 |
+| `GOBUILDD_EXEC_CAS_BYTES` | `10737418240`（10 GiB） | 临时存储的容量软上限，按去重后的字节数计算。优先淘汰最近最少使用的 blob。即使刚写入的 blob 本身就超过上限，也会保留。 |
 | `GOBUILDD_EXEC_GOROOTS` | 空 | 逗号分隔的 GOROOT glob，用于查找工具链，例如 `/opt/go/*`。 |
 | `GOBUILDD_EXEC_DEFAULT_GOROOTS` | `1` | 同时查找默认位置：mise 安装目录、`~/sdk/go*`、`GOMODCACHE` 中的 `GOTOOLCHAIN` 模块（`golang.org/toolchain@v0.0.1-go*`）和 `/usr/local/go`。设为 `0` 关闭。 |
 | `GOBUILDD_EXEC_RESOURCES` | `cpu=<CPU 数>` | 容量：`name=n,…`。 |
@@ -598,9 +600,9 @@ gobuildd 根据上传对象的开头字节识别它是什么：
 | `empty`   | 大小为 0 的对象，主要是没有输出的编译 stdout。 |
 | `other`   | 其他所有对象，例如测试输出、cgo 或 cover 生成的文件。 |
 
-`GOBUILDD_SKIP_KINDS` 取逗号分隔的类型列表、`none` 或 `all`，在两端含义相同：客户端只在本地保存这些类型，服务端拒绝它们。默认值 `index` 让包索引不进入服务端：上传它们占用带宽，其他机器却用不上。它们在本地照常命中。服务端设为 `all` 时停止接受所有上传，但 get 照常提供。类型名无效时，`gobuildd` 启动即报错退出。
+`GOBUILDD_SKIP_KINDS` 取逗号分隔的类型列表、`none` 或 `all`，在两端含义相同：客户端只在本地保存这些类型，服务端拒绝它们。默认值 `index` 让包索引不进入服务端：上传它们占用带宽，其他机器却用不上。它们在本地照常命中。服务端设为 `all` 时停止接受缓存上传。缓存读取和执行器输入上传不受影响。类型名无效时，`gobuildd` 启动即报错退出。
 
-只有上传会被分类：get 只带 action ID，查询的统计方式不变。详见 `docs/adr/0004-entry-kinds-recognized-on-put-index-skipped-by-default.md` 和 `docs/research/go-cache-entry-kinds.md`。
+只有写入缓存时才会分类。`GOCACHEPROG` 的 get 请求只带 action ID。详见 `docs/adr/0004-entry-kinds-recognized-on-put-index-skipped-by-default.md` 和 `docs/research/go-cache-entry-kinds.md`。
 
 ### 按父进程命令跳过远端
 
@@ -635,7 +637,9 @@ pull 和 push 可以同时开启，它们来自同一个 registry，上报相同
 
 ## 清理
 
-gobuildd 从不删除缓存条目。
+只有执行器的私有临时存储会按容量自动淘汰内容。每个执行器应使用独立的 `GOBUILDD_EXEC_DIR`。临时存储在 `cas/` 下采用 GOCACHE 的目录结构，重启时根据文件修改时间恢复访问顺序。
+
+**从旧版平铺存储升级。** 旧版直接存放在 `GOBUILDD_EXEC_DIR/cas/` 下的文件不会自动迁移，也不计入 `GOBUILDD_EXEC_CAS_BYTES`。如需回收空间，请先停止服务端，仅删除该目录下文件名为 64 位十六进制数的旧文件。请保留所有子目录、服务端缓存和宿主 GOCACHE。
 
 - **服务端（共享模式）：** 提供服务的目录就是主机自己的 GOCACHE，因此适用 go 自带的清理。主机上的 go 在不设置 `GOCACHEPROG` 运行时，会删除 5 天未使用的条目，每天最多一次。服务端命中会刷新条目的修改时间（和 go 一样，每小时最多一次），所以 CI 仍在使用的条目不会被清理。如果主机很少运行 go，请定期执行 `go clean -cache`，或在主机上定时执行一次 `go build` 来触发清理。注意 `go clean -cache` 会清空整个缓存。
 - **服务端（私有模式）：** go 的清理不作用于私有缓存目录。请定期删除该目录以回收空间。

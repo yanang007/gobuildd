@@ -9,37 +9,40 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/executor/cas"
 	"github.com/yanang007/gobuildd/executor/execserver"
-	"github.com/yanang007/gobuildd/internal/legacycache/disk"
 )
 
-func testBlobs(t *testing.T, cas *executor.CAS) *execserver.Blobs {
+func testStore(t *testing.T) cas.CAS {
 	t.Helper()
 	local, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	blobs, err := execserver.NewBlobs(local, cas)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return blobs
+	return cas.NewCacheAdapter(local)
 }
 
-func newRunner(t *testing.T) (*execserver.Runner, *execserver.Toolchains, *executor.CAS) {
+func putInput(t *testing.T, store cas.CAS, data []byte) cas.Digest {
+	t.Helper()
+	dg := executor.ComputeDigest(data)
+	if err := store.Put(t.Context(), dg, int64(len(data)), bytes.NewReader(data), cas.Input); err != nil {
+		t.Fatal(err)
+	}
+	return dg
+}
+
+func newRunner(t *testing.T) (*execserver.Runner, cas.CAS) {
 	t.Helper()
 	reg := execserver.NewToolchains()
 	if err := reg.Register(compilePath(t)); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	cas, err := executor.OpenCAS(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	blobs := testBlobs(t, cas)
-	runner := execserver.NewRunner(blobs, reg, execserver.RunnerOptions{Root: t.TempDir()})
-	return runner, reg, cas
+	store := testStore(t)
+	runner := execserver.NewRunner(store, reg, execserver.RunnerOptions{Root: t.TempDir()})
+	return runner, store
 }
 
 // versionFull returns the compile -V=full key of the go on PATH.
@@ -57,7 +60,7 @@ func versionFull(t *testing.T) string {
 }
 
 func TestRunnerRejectsUnknownToolchain(t *testing.T) {
-	runner, _, _ := newRunner(t)
+	runner, _ := newRunner(t)
 	res, err := runner.Run(context.Background(), executor.Action{
 		Command:   []string{"-o", "out.a", "main.go"},
 		Toolchain: "compile version go-not-registered",
@@ -75,7 +78,7 @@ func TestRunnerRejectsUnknownToolchain(t *testing.T) {
 }
 
 func TestRunnerReportsMissingInputs(t *testing.T) {
-	runner, _, _ := newRunner(t)
+	runner, _ := newRunner(t)
 	missingDigest := executor.ComputeDigest([]byte("never uploaded"))
 	res, err := runner.Run(context.Background(), executor.Action{
 		Command:   []string{"-o", "out.a", "main.go"},
@@ -94,20 +97,14 @@ func TestRunnerReportsMissingInputs(t *testing.T) {
 }
 
 func TestRunnerCompilesAndTrimpathSubstitution(t *testing.T) {
-	runner, _, cas := newRunner(t)
+	runner, store := newRunner(t)
 
 	// A one-file package.
 	src := []byte("package p\n\nvar X = 1\n")
-	srcDigest := executor.ComputeDigest(src)
-	if err := cas.Put(srcDigest, bytes.NewReader(src)); err != nil {
-		t.Fatal(err)
-	}
+	srcDigest := putInput(t, store, src)
 
 	importcfg := []byte("# import config\n")
-	impDigest := executor.ComputeDigest(importcfg)
-	if err := cas.Put(impDigest, bytes.NewReader(importcfg)); err != nil {
-		t.Fatal(err)
-	}
+	impDigest := putInput(t, store, importcfg)
 
 	action := executor.Action{
 		Command: []string{
@@ -147,7 +144,7 @@ func TestRunnerCompilesAndTrimpathSubstitution(t *testing.T) {
 }
 
 func TestRunnerTrimsForeignLineDirectivesLikeNativeOnes(t *testing.T) {
-	runner, _, cas := newRunner(t)
+	runner, store := newRunner(t)
 	version := versionFull(t)
 	compile := func(prefix, sep string) []byte {
 		t.Helper()
@@ -157,10 +154,7 @@ func TestRunnerTrimsForeignLineDirectivesLikeNativeOnes(t *testing.T) {
 			src = append(src, []byte("//line "+dir+"Original.go:1\nfunc G() int { return 1 }\n"+
 				"//line "+dir+"gen;2.go:1\nfunc H() int { return 2 }\n")...)
 		}
-		dg := executor.ComputeDigest(src)
-		if err := cas.Put(dg, bytes.NewReader(src)); err != nil {
-			t.Fatal(err)
-		}
+		dg := putInput(t, store, src)
 		trim := executor.InputRootPlaceholder + "/src=>generated;" + prefix + "=>example.com/p"
 		res, err := runner.Run(t.Context(), executor.Action{
 			Toolchain: version,
@@ -184,17 +178,14 @@ func TestRunnerTrimsForeignLineDirectivesLikeNativeOnes(t *testing.T) {
 }
 
 func TestRunnerDoesNotExpandPlaceholderOutsideTrimpath(t *testing.T) {
-	runner, _, cas := newRunner(t)
+	runner, store := newRunner(t)
 	// A source file whose name contains the literal placeholder would be a
 	// path under the input root; here we assert the runner only substitutes
 	// inside -trimpath by giving a -p value with the placeholder and checking
 	// it is passed through unexpanded. compile will fail, but the staged
 	// command is what we check.
 	src := []byte("package p\n")
-	srcDigest := executor.ComputeDigest(src)
-	if err := cas.Put(srcDigest, bytes.NewReader(src)); err != nil {
-		t.Fatal(err)
-	}
+	srcDigest := putInput(t, store, src)
 	staged, err := runner.StageCommand(executor.Action{
 		Command: []string{
 			"-trimpath", executor.InputRootPlaceholder + "=>p",
@@ -232,16 +223,10 @@ func keys(m map[string][]byte) []string {
 	return ks
 }
 
-var _ = filepath.Join
-var _ = os.ReadFile
-
 func TestRunnerRefusesPathsOutsideInputRoot(t *testing.T) {
-	runner, _, cas := newRunner(t)
+	runner, store := newRunner(t)
 	src := []byte("package p\n")
-	dg := executor.ComputeDigest(src)
-	if err := cas.Put(dg, bytes.NewReader(src)); err != nil {
-		t.Fatal(err)
-	}
+	dg := putInput(t, store, src)
 	for _, bad := range []string{"../escape.go", "/abs.go", "a/../../b.go", `a\b.go`} {
 		res, err := runner.Run(context.Background(), executor.Action{
 			Command:   []string{"-o", "out.a", "p.go"},
@@ -255,5 +240,36 @@ func TestRunnerRefusesPathsOutsideInputRoot(t *testing.T) {
 		if !strings.Contains(res.Message, "outside the input root") {
 			t.Errorf("input %q: got status %q message %q", bad, res.Status, res.Message)
 		}
+	}
+}
+
+func TestRunnerFallsBackOnCorruptInput(t *testing.T) {
+	backend, err := disk.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := cas.NewCacheAdapter(backend)
+	dg := putInput(t, store, []byte("package p\n"))
+	tools := execserver.NewToolchains()
+	if err := tools.Register(compilePath(t)); err != nil {
+		t.Fatal(err)
+	}
+	runner := execserver.NewRunner(store, tools, execserver.RunnerOptions{Root: t.TempDir()})
+	action := executor.Action{
+		Command:   []string{"-pack", "-o", "out.a", "p.go"},
+		Toolchain: versionFull(t),
+		Inputs:    []executor.File{{Path: "p.go", Digest: dg, Size: 10}},
+		Outputs:   []string{"out.a"},
+	}
+	for name, data := range map[string]string{"truncated": "package p", "same size": "package q\n"} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.WriteFile(backend.OutputFile(cache.OutputID(dg)), []byte(data), 0o666); err != nil {
+				t.Fatal(err)
+			}
+			res, err := runner.Run(t.Context(), action)
+			if err != nil || res.Status != executor.StatusInternalError || !res.Fallback || !strings.Contains(res.Message, "p.go") {
+				t.Fatalf("Run = %q (%s), %v, want staging failure naming p.go with fallback", res.Status, res.Message, err)
+			}
+		})
 	}
 }

@@ -19,9 +19,8 @@ import (
 
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/cache/disk"
-	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/executor/cas"
 	"github.com/yanang007/gobuildd/executor/execserver"
-	legacydisk "github.com/yanang007/gobuildd/internal/legacycache/disk"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
@@ -101,12 +100,12 @@ func newExecutor(cfg Config, host *disk.Backend, tp trace.TracerProvider) (http.
 	if dir == "" {
 		dir = filepath.Join(filepath.Dir(host.Dir()), "gobuildd-exec")
 	}
-	cas, err := executor.OpenCASLimit(filepath.Join(dir, "cas"), int64(cfg.ExecCASBytes))
-	if err != nil {
-		return nil, nil, err
+	scratchDir, actions := filepath.Join(dir, "cas"), filepath.Join(dir, "actions")
+	if err := checkExecutorDirs(host.Dir(), scratchDir, actions); err != nil {
+		return nil, nil, fmt.Errorf("GOBUILDD_EXEC_DIR: %w", err)
 	}
-	actions := filepath.Join(dir, "actions")
-	if err := os.MkdirAll(actions, 0o777); err != nil {
+	scratch, err := disk.New(scratchDir, disk.WithCapacity(int64(cfg.ExecCASBytes)))
+	if err != nil {
 		return nil, nil, err
 	}
 	if n, err := execserver.CleanActions(actions); err != nil {
@@ -140,19 +139,69 @@ func newExecutor(cfg Config, host *disk.Backend, tp trace.TracerProvider) (http.
 	}
 	adm, demand := execserver.NewAdmission(cfg.exec.capacity), cfg.exec.demand
 	log.Printf("gobuildd-server: executor capacity %s", adm.Capacity())
-	blobs, err := execserver.NewBlobs(&legacydisk.Cache{Backend: host}, cas)
-	if err != nil {
-		return nil, nil, err
-	}
-	runner := execserver.NewRunner(blobs, tools, execserver.RunnerOptions{
+	em := newExecMetrics(adm)
+	store := cas.NewRouter(cas.NewCacheAdapter(host), cas.NewCacheAdapter(scratch), em.staged)
+	runner := execserver.NewRunner(store, tools, execserver.RunnerOptions{
 		Root: actions, MaxOutputInline: 1 << 20, Admission: adm, Demand: demand,
 		Handler:        execserver.CompileHandler(tp),
 		TracerProvider: tp,
 	})
 	log.Printf("gobuildd-server: executor on, scratch %s (cap %d bytes)", dir, int64(cfg.ExecCASBytes))
-	em := newExecMetrics(adm)
 	skipArchives := gocache.Set(cfg.SkipKinds).Has(gocache.Archive)
-	return execserver.NewHandler(runner, blobs, cfg.Token, execserver.WithObserver(em), execserver.WithSkipArchives(skipArchives)), em, nil
+	h := execserver.NewHandler(runner, cfg.Token, execserver.WithObserver(em), execserver.WithSkipArchives(skipArchives))
+	return withExecTag(h), em, nil
+}
+
+// Capacity enforcement starts when scratch opens, and cleaning actions
+// removes its entire contents. Check both before either operation.
+func checkExecutorDirs(host, scratch, actions string) error {
+	for _, dir := range []string{scratch, actions} {
+		if err := os.MkdirAll(dir, 0o777); err != nil {
+			return err
+		}
+	}
+	hostInfo, err := os.Stat(host)
+	if err != nil {
+		return err
+	}
+	scratchInfo, err := os.Stat(scratch)
+	if err != nil {
+		return err
+	}
+	if os.SameFile(hostInfo, scratchInfo) {
+		return fmt.Errorf("%s is the server cache directory", scratch)
+	}
+	root, err := os.Stat(actions)
+	if err != nil {
+		return err
+	}
+	for _, dir := range []string{host, scratch} {
+		// Resolve cache aliases before walking up. Comparing directory
+		// identities also catches an alias at the actions root.
+		path, err := filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
+		path, err = filepath.EvalSymlinks(path)
+		if err != nil {
+			return err
+		}
+		for {
+			fi, err := os.Stat(path)
+			if err != nil {
+				return err
+			}
+			if os.SameFile(fi, root) {
+				return fmt.Errorf("cleaning %s would remove cache %s", actions, dir)
+			}
+			parent := filepath.Dir(path)
+			if parent == path {
+				break
+			}
+			path = parent
+		}
+	}
+	return nil
 }
 
 // serveWithMetrics serves cache on ln wrapped with /healthz and metrics per

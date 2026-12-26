@@ -191,6 +191,7 @@ func Replay(ctx context.Context, e executor.Executor, recordDir string, rec Reco
 	action.Command, action.Env, action.Outputs = req.Command, req.Env, req.Outputs
 	action.Toolchain, action.Platform = req.Toolchain, req.Platform
 	var digests []executor.Digest
+	sizes := make(map[string]int64, len(req.Inputs))
 	for _, f := range req.Inputs {
 		dg, err := executor.DecodeDigest(f.Digest)
 		if err != nil {
@@ -198,17 +199,22 @@ func Replay(ctx context.Context, e executor.Executor, recordDir string, rec Reco
 		}
 		action.Inputs = append(action.Inputs, executor.File{Path: f.Path, Digest: dg, Size: f.Size})
 		digests = append(digests, dg)
+		sizes[string(dg)] = f.Size
 	}
 	missing, err := e.Missing(ctx, digests)
 	if err != nil {
 		return Result{}, err
 	}
 	for _, dg := range missing {
+		size, ok := sizes[string(dg)]
+		if !ok {
+			return Result{}, fmt.Errorf("server asked for unknown blob %s", executor.EncodeDigest(dg))
+		}
 		f, err := os.Open(filepath.Join(recordDir, "blobs", executor.EncodeDigest(dg)))
 		if err != nil {
 			return Result{}, fmt.Errorf("recording lacks blob: %w", err)
 		}
-		err = e.Upload(ctx, dg, f)
+		err = e.Upload(ctx, dg, size, f)
 		f.Close()
 		if err != nil {
 			return Result{}, err
