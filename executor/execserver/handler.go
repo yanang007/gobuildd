@@ -1,3 +1,8 @@
+// Package execserver runs remote compile actions with an injected CAS,
+// a registry of installed toolchains and a private directory per action.
+// It serves the executor protocol over HTTP (ADR 0010).
+//
+// The API is unstable and may change in any release.
 package execserver
 
 import (
@@ -7,10 +12,12 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/executor/cas"
 	"github.com/yanang007/gobuildd/internal/wire"
 	"github.com/yanang007/gobuildd/reqtrace"
 )
@@ -18,10 +25,9 @@ import (
 // maxRequestJSON bounds the JSON body of a missing or execute request.
 const maxRequestJSON = 16 << 20
 
-// Handler serves the executor protocol over a Runner and its Blobs.
+// Handler serves the executor protocol over a Runner and its CAS.
 type Handler struct {
 	runner       *Runner
-	blobs        *Blobs
 	mux          *http.ServeMux
 	log          *log.Logger
 	warned       sync.Map // -V=full -> struct{}: no_toolchain already logged
@@ -62,8 +68,8 @@ func WithLogger(l *log.Logger) HandlerOption { return func(h *Handler) { h.log =
 
 // NewHandler returns the HTTP handler for the executor routes. A non-empty
 // token is required on every route, as on /cache/*.
-func NewHandler(runner *Runner, blobs *Blobs, token string, opts ...HandlerOption) *Handler {
-	h := &Handler{runner: runner, blobs: blobs, mux: http.NewServeMux(), log: log.Default()}
+func NewHandler(runner *Runner, token string, opts ...HandlerOption) *Handler {
+	h := &Handler{runner: runner, mux: http.NewServeMux(), log: log.Default()}
 	for _, o := range opts {
 		o(h)
 	}
@@ -82,16 +88,23 @@ func (h *Handler) missing(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	resp := executor.MissingResponse{Missing: []string{}}
+	digests := make([]cas.Digest, 0, len(req.Digests))
 	for _, s := range req.Digests {
 		dg, err := executor.DecodeDigest(s)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if !h.blobs.Has(dg) {
-			resp.Missing = append(resp.Missing, s)
-		}
+		digests = append(digests, dg)
+	}
+	missing, err := h.runner.store.Missing(r.Context(), digests, cas.Input)
+	if err != nil {
+		http.Error(w, "input lookup failed", http.StatusInternalServerError)
+		return
+	}
+	resp := executor.MissingResponse{Missing: make([]string, len(missing))}
+	for i, dg := range missing {
+		resp.Missing[i] = executor.EncodeDigest(dg)
 	}
 	writeJSON(w, resp)
 }
@@ -102,13 +115,31 @@ func (h *Handler) putBlob(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if r.ContentLength < 0 {
+		http.Error(w, "upload requires Content-Length", http.StatusLengthRequired)
+		return
+	}
 	body := &countingReader{r: r.Body}
-	if err := h.blobs.Put(dg, body); err != nil {
+	if err := h.runner.store.Put(r.Context(), dg, r.ContentLength, body, cas.Input); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// Put verifies new content, but a deduplicating store may not read
+	// the body at all. Verify that upload here and count it just once.
+	if body.n == 0 {
+		got, n, err := executor.DigestReader(r.Body)
+		if err != nil || !bytes.Equal(got, dg) {
+			http.Error(w, "upload digest mismatch", http.StatusBadRequest)
+			return
+		}
+		body.n = n
+	}
+	if body.n != r.ContentLength {
+		http.Error(w, "upload size mismatch", http.StatusBadRequest)
+		return
+	}
 	if h.obs != nil {
-		h.obs.InputBytes(r, SourceUpload, body.n)
+		h.obs.InputBytes(r, "upload", body.n)
 	}
 	w.WriteHeader(http.StatusOK)
 }
@@ -119,11 +150,16 @@ func (h *Handler) getBlob(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if ref := r.URL.Query().Get("ref"); ref != "" {
-		h.serveArchive(w, r, ref)
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(query["ref"]) > 1 {
+		http.Error(w, "bad archive query", http.StatusBadRequest)
 		return
 	}
-	f, err := h.blobs.Open(dg)
+	if query.Has("ref") {
+		h.serveArchive(w, r, query.Get("ref"))
+		return
+	}
+	f, err := h.runner.store.Open(r.Context(), dg, cas.Output)
 	if err != nil {
 		http.Error(w, "blob not found", http.StatusNotFound)
 		return
@@ -179,9 +215,6 @@ func (h *Handler) execute(w http.ResponseWriter, r *http.Request) {
 			Timing:    tm,
 			TraceID:   reqtrace.TraceID(r.Context()),
 		})
-		for source, n := range tm.Inputs {
-			h.obs.InputBytes(r, source, n)
-		}
 	}
 	if res.Status == executor.StatusNoToolchain {
 		// One line per version: every compile of a build would repeat it.
@@ -213,7 +246,7 @@ func (h *Handler) execute(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(out.Queries) == 0 {
-			if err := h.blobs.Put(dg, bytes.NewReader(data)); err != nil {
+			if err := h.runner.store.Put(r.Context(), dg, int64(len(data)), bytes.NewReader(data), cas.Output); err != nil {
 				resp = executor.ExecuteResponse{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}
 				break
 			}

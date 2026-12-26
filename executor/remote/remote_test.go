@@ -3,7 +3,6 @@ package remote_test
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,14 +15,45 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/executor/cas"
 	"github.com/yanang007/gobuildd/executor/execserver"
 	"github.com/yanang007/gobuildd/executor/remote"
-	"github.com/yanang007/gobuildd/internal/legacycache"
-	"github.com/yanang007/gobuildd/internal/legacycache/disk"
 )
 
 const token = "s3cret"
+
+func TestUploadSendsFileLength(t *testing.T) {
+	for _, data := range []string{"package p\n", ""} {
+		t.Run(fmt.Sprintf("%d bytes", len(data)), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "input")
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.Header.Get("Content-Length"); got != fmt.Sprint(len(data)) {
+					t.Errorf("Content-Length = %q, want %d", got, len(data))
+				}
+				body, err := io.ReadAll(r.Body)
+				if err != nil || string(body) != data {
+					t.Errorf("upload body = %q, err = %v", body, err)
+				}
+			}))
+			defer srv.Close()
+			client := remote.New(srv.URL, "", nil)
+			if err := client.Upload(t.Context(), executor.ComputeDigest([]byte(data)), int64(len(data)), file); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestDownloadQueriesPerOutput(t *testing.T) {
 	id := func(body string) string { return executor.EncodeDigest(executor.ComputeDigest([]byte(body))) }
@@ -76,19 +106,23 @@ type fixture struct {
 	client  *remote.Client
 	url     string
 	version string
-	cas     *executor.CAS
 }
 
-func newFixture(t *testing.T) fixture {
+func newDisk(t *testing.T) *disk.Backend {
 	t.Helper()
 	local, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return startFixture(t, local)
+	return local
 }
 
-func startFixture(t *testing.T, local cache.Backend, opts ...execserver.HandlerOption) fixture {
+func newFixture(t *testing.T) fixture {
+	t.Helper()
+	return startFixture(t, cas.NewCacheAdapter(newDisk(t)))
+}
+
+func startFixture(t *testing.T, store cas.CAS, opts ...execserver.HandlerOption) fixture {
 	t.Helper()
 	out, err := exec.Command("go", "env", "GOTOOLDIR").Output()
 	if err != nil {
@@ -106,18 +140,10 @@ func startFixture(t *testing.T, local cache.Backend, opts ...execserver.HandlerO
 	for k := range tools.Keys() {
 		version = k
 	}
-	cas, err := executor.OpenCAS(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	blobs, err := execserver.NewBlobs(local, cas)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runner := execserver.NewRunner(blobs, tools, execserver.RunnerOptions{Root: t.TempDir()})
-	srv := httptest.NewServer(execserver.NewHandler(runner, blobs, token, opts...))
+	runner := execserver.NewRunner(store, tools, execserver.RunnerOptions{Root: t.TempDir()})
+	srv := httptest.NewServer(execserver.NewHandler(runner, token, opts...))
 	t.Cleanup(srv.Close)
-	return fixture{client: remote.New(srv.URL, token, nil), url: srv.URL, version: version, cas: cas}
+	return fixture{client: remote.New(srv.URL, token, nil), url: srv.URL, version: version}
 }
 
 func compileAction(version string, inputs []executor.File) executor.Action {
@@ -151,7 +177,7 @@ func TestMissingUploadExecuteDownload(t *testing.T) {
 		t.Fatalf("missing = %d, want 2", len(missing))
 	}
 	for i, body := range [][]byte{src, imp} {
-		if err := f.client.Upload(ctx, inputs[i].Digest, bytes.NewReader(body)); err != nil {
+		if err := f.client.Upload(ctx, inputs[i].Digest, inputs[i].Size, bytes.NewReader(body)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -174,7 +200,7 @@ func TestMissingUploadExecuteDownload(t *testing.T) {
 func TestUploadRejectsWrongDigest(t *testing.T) {
 	f := newFixture(t)
 	dg := executor.ComputeDigest([]byte("a"))
-	if err := f.client.Upload(context.Background(), dg, strings.NewReader("b")); err == nil {
+	if err := f.client.Upload(context.Background(), dg, 1, strings.NewReader("b")); err == nil {
 		t.Fatal("upload with a mismatched digest should fail")
 	}
 }
@@ -215,7 +241,7 @@ func (f fixture) archiveAction(t *testing.T) executor.Action {
 	// across read boundaries regardless of the compiler's header size.
 	src := []byte("package p\nvar Repeated = \"" + strings.Repeat(placeholderID, 3300) + "\"\n")
 	input := executor.File{Path: "p.go", Digest: executor.ComputeDigest(src), Size: int64(len(src))}
-	if err := f.client.Upload(t.Context(), input.Digest, bytes.NewReader(src)); err != nil {
+	if err := f.client.Upload(t.Context(), input.Digest, input.Size, bytes.NewReader(src)); err != nil {
 		t.Fatal(err)
 	}
 	a := compileAction(f.version, []executor.File{input})
@@ -226,19 +252,15 @@ func (f fixture) archiveAction(t *testing.T) executor.Action {
 func TestStandaloneArchivePolicy(t *testing.T) {
 	for _, tc := range []struct {
 		name                      string
-		local                     cache.Backend
 		disable, skip, incomplete bool
 	}{
 		{name: "local backend"},
-		{name: "unset host pointer", local: (*disk.Cache)(nil)},
 		{name: "client opt out", disable: true},
 		{name: "server excludes archives", skip: true},
 		{name: "incomplete package", incomplete: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("GOBUILDD_DIR", t.TempDir())
-			t.Setenv("GOBUILDD_SHARE", "")
-			f := startFixture(t, tc.local, execserver.WithSkipArchives(tc.skip))
+			f := startFixture(t, cas.NewCacheAdapter(newDisk(t)), execserver.WithSkipArchives(tc.skip))
 			f.client.DisableCacheRefs = tc.disable
 			a := f.archiveAction(t)
 			if tc.incomplete {
@@ -249,19 +271,18 @@ func TestStandaloneArchivePolicy(t *testing.T) {
 			if err != nil || !bytes.Contains(raw, []byte(placeholderID)) {
 				t.Fatalf("expected original archive: %v %s %s", err, res.Status, res.Stderr)
 			}
-			if got, want := f.cas.Has(executor.ComputeDigest(raw)), tc.disable || tc.skip || tc.incomplete; got != want {
-				t.Fatalf("original archive in scratch = %t, want %t", got, want)
+			missing, err := f.client.Missing(t.Context(), []executor.Digest{executor.ComputeDigest(raw)})
+			if got, want := len(missing) == 0, tc.disable || tc.skip || tc.incomplete; err != nil || got != want {
+				t.Fatalf("original archive stored = %t, want %t, err = %v", got, want, err)
 			}
 		})
 	}
 }
 
 func TestFinalArchiveIsReusedButDownloadIsOriginal(t *testing.T) {
-	local, err := disk.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := startFixture(t, local)
+	local := newDisk(t)
+	scratch := cas.NewCacheAdapter(newDisk(t))
+	f := startFixture(t, cas.NewRouter(cas.NewCacheAdapter(local), scratch, nil))
 	a := f.archiveAction(t)
 	res, err := f.client.Execute(t.Context(), a)
 	if err != nil || res.Status != "" {
@@ -291,41 +312,57 @@ func TestFinalArchiveIsReusedButDownloadIsOriginal(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := executor.ComputeDigest(want)
-	got, err := os.ReadFile(local.OutputFile(output))
+	path := local.OutputFile(cache.OutputID(output))
+	got, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("final archive mismatch: %v", err)
 	}
-	if f.cas.Has(executor.ComputeDigest(raw)) {
-		t.Fatal("raw archive duplicated in scratch CAS")
+	rawDigest := executor.ComputeDigest(raw)
+	if missing, err := scratch.Missing(t.Context(), []executor.Digest{rawDigest, output}, cas.Output); err != nil || len(missing) != 2 {
+		t.Fatalf("archive duplicated in scratch CAS: missing %x, err = %v", missing, err)
 	}
-	// The standard backend can retrieve the finalized object before Go
-	// commits the real action ID. A reference to a different object must fail.
-	key := sha256.Sum256(append([]byte("gobuildd/exec/archive/v1:"), output...))
-	obj, _, err := local.GetFile(t.Context(), key[:])
-	if err != nil || !bytes.Equal(obj.OutputID, output) {
-		t.Fatalf("archive lookup = %x, %v", obj.OutputID, err)
+	// No action ID is available until the client's cache put.
+	if entries, err := filepath.Glob(filepath.Join(local.Dir(), "*", "*-a")); err != nil || len(entries) != 0 {
+		t.Fatalf("unexpected action entries %v, err = %v", entries, err)
+	}
+	// The later cache put can bind the action without sending the body again.
+	key := cache.ActionID{1}
+	digest := cache.Digest{OutputID: cache.OutputID(output), Size: int64(len(want))}
+	if errs, err := local.Put(t.Context(), []cache.PutItem{cache.BindAction(key, digest)}); err != nil || errs[0] != nil {
+		t.Fatalf("bind action: %v, %v", errs, err)
+	}
+	// A corrupt final build ID would be hidden by restoring the placeholder.
+	// The output ID in the reference must still describe the stored bytes.
+	buildID, err := exec.Command("go", "tool", "buildid", file).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := bytes.TrimSpace(buildID)
+	bad := bytes.ReplaceAll(want, id, []byte("ABCDEFGHIJKLMNOPQRST/abcdefghijklmnopqrst"))
+	if err := os.WriteFile(path, bad, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.client.Execute(t.Context(), a); err == nil {
+		t.Fatal("download accepted a corrupted archive under its former output ID")
 	}
 	// A truncated existing file must not produce a dangling reference.
-	if err := os.Truncate(local.OutputFile(output), 1); err != nil {
+	if err := os.Truncate(path, 1); err != nil {
 		t.Fatal(err)
 	}
 	retry, err := f.client.Execute(t.Context(), a)
-	if err != nil || !bytes.Equal(retry.Outputs["_pkg_.a"], raw) || !f.cas.Has(executor.ComputeDigest(raw)) {
+	if err != nil || !bytes.Equal(retry.Outputs["_pkg_.a"], raw) {
 		t.Fatalf("bad cache target did not fall back to scratch: %v", err)
 	}
-	// Never silently fall through to a plain blob when the ref is invalid.
-	// Simulate a stale private entry pointing at unrelated content.
-	other := []byte("unrelated")
-	if err := local.PutReader(t.Context(), key[:], cache.Object{OutputID: executor.ComputeDigest(other), Size: int64(len(other))}, bytes.NewReader(other)); err != nil {
-		t.Fatal(err)
+	if missing, err := scratch.Missing(t.Context(), []executor.Digest{rawDigest}, cas.Output); err != nil || len(missing) != 0 {
+		t.Fatalf("expected raw archive in scratch: missing %x, err = %v", missing, err)
 	}
-	for ref, status := range map[string]int{
-		"cache:bad":       http.StatusBadRequest,
-		"unsupported:abc": http.StatusBadRequest,
-		"cache:" + executor.EncodeDigest(a.Inputs[0].Digest): http.StatusNotFound,
-		"cache:" + executor.EncodeDigest(output):             http.StatusNotFound,
-	} {
-		req, _ := http.NewRequest(http.MethodGet, f.url+"/exec/blob/"+executor.EncodeDigest(executor.ComputeDigest(raw))+"?ref="+ref, nil)
+	// Never silently fall through to a plain blob when the ref is invalid.
+	checkRef := func(ref string, status int) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, f.url+"/exec/blob/"+executor.EncodeDigest(rawDigest)+"?ref="+ref, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -333,7 +370,18 @@ func TestFinalArchiveIsReusedButDownloadIsOriginal(t *testing.T) {
 		}
 		resp.Body.Close()
 		if resp.StatusCode != status {
-			t.Errorf("bad ref %s: %s", ref, resp.Status)
+			t.Errorf("ref %q: %s, want %d", ref, resp.Status, status)
 		}
 	}
+	ref := "cache:" + executor.EncodeDigest(output)
+	for _, malformed := range []string{"", "%zz", "cache:bad", "unsupported:abc", ref + "&ref=bad"} {
+		checkRef(malformed, http.StatusBadRequest)
+	}
+	checkRef("cache:"+executor.EncodeDigest(rawDigest), http.StatusNotFound)
+	checkRef("cache:"+executor.EncodeDigest(a.Inputs[0].Digest), http.StatusNotFound)
+	checkRef(ref, http.StatusNotFound) // truncated
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	checkRef(ref, http.StatusNotFound) // trimmed
 }

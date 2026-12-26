@@ -18,14 +18,10 @@ import (
 )
 
 func TestNoToolchainWarnsOncePerVersionWithNodeTag(t *testing.T) {
-	cas, err := executor.OpenCAS(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	blobs := testBlobs(t, cas)
-	runner := execserver.NewRunner(blobs, execserver.NewToolchains(), execserver.RunnerOptions{Root: t.TempDir()})
+	store := testStore(t)
+	runner := execserver.NewRunner(store, execserver.NewToolchains(), execserver.RunnerOptions{Root: t.TempDir()})
 	var logs bytes.Buffer
-	h := execserver.NewHandler(runner, blobs, "", execserver.WithLogger(log.New(&logs, "", 0)))
+	h := execserver.NewHandler(runner, "", execserver.WithLogger(log.New(&logs, "", 0)))
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	hc := &http.Client{Transport: wire.NodeTagTransport("ci-linux/big", nil)}
@@ -89,6 +85,47 @@ func TestGoVersionLabel(t *testing.T) {
 	} {
 		if got := executor.GoVersion(in); got != want {
 			t.Errorf("GoVersion(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestUploadRequiresKnownSize(t *testing.T) {
+	runner := execserver.NewRunner(testStore(t), execserver.NewToolchains(), execserver.RunnerOptions{})
+	h := execserver.NewHandler(runner, "")
+	data := []byte("input")
+	path := "/exec/blob/" + executor.EncodeDigest(executor.ComputeDigest(data))
+	req := httptest.NewRequest(http.MethodPut, path, bytes.NewReader(data))
+	req.ContentLength = -1
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusLengthRequired {
+		t.Fatalf("unknown length: got %d, want 411", w.Code)
+	}
+}
+
+func TestUploadVerifiesContentEvenOnCacheHit(t *testing.T) {
+	runner := execserver.NewRunner(testStore(t), execserver.NewToolchains(), execserver.RunnerOptions{})
+	h := execserver.NewHandler(runner, "")
+	for _, tt := range []struct {
+		digestOf, body string
+		length         int64
+		want           int
+	}{
+		{"", "", 0, http.StatusOK},
+		{"input", "input", 4, http.StatusBadRequest},
+		{"input", "input", 6, http.StatusBadRequest},
+		{"input", "wrong", 5, http.StatusBadRequest},
+		{"input", "input", 5, http.StatusOK},
+		{"input", "input", 5, http.StatusOK},
+		{"input", "wrong", 5, http.StatusBadRequest},
+	} {
+		path := "/exec/blob/" + executor.EncodeDigest(executor.ComputeDigest([]byte(tt.digestOf)))
+		req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(tt.body))
+		req.ContentLength = tt.length
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != tt.want {
+			t.Errorf("body %q length %d for %q: got %d, want %d", tt.body, tt.length, tt.digestOf, w.Code, tt.want)
 		}
 	}
 }

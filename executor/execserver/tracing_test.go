@@ -61,15 +61,11 @@ func testSpanContext(t *testing.T) trace.SpanContext {
 // with sc as the request span, and returns the log and observed events.
 func executeNoToolchain(t *testing.T, sc trace.SpanContext) (string, []execserver.ActionEvent) {
 	t.Helper()
-	cas, err := executor.OpenCAS(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	blobs := testBlobs(t, cas)
-	runner := execserver.NewRunner(blobs, execserver.NewToolchains(), execserver.RunnerOptions{Root: t.TempDir()})
+	store := testStore(t)
+	runner := execserver.NewRunner(store, execserver.NewToolchains(), execserver.RunnerOptions{Root: t.TempDir()})
 	var logs bytes.Buffer
 	obs := &recordingObserver{}
-	h := execserver.NewHandler(runner, blobs, "",
+	h := execserver.NewHandler(runner, "",
 		execserver.WithLogger(log.New(&logs, "", 0)), execserver.WithObserver(obs))
 	srv := httptest.NewServer(withSpan(sc, h))
 	t.Cleanup(srv.Close)

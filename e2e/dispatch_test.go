@@ -18,7 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/executor/cas"
 	"github.com/yanang007/gobuildd/executor/execserver"
 )
 
@@ -202,15 +204,13 @@ func TestDispatchedCompileErrorFailsLikeLocal(t *testing.T) {
 	}
 }
 
-func standaloneBlobs(t *testing.T, cas *executor.CAS) *execserver.Blobs {
+func standaloneStore(t *testing.T) cas.CAS {
 	t.Helper()
-	t.Setenv("GOBUILDD_DIR", t.TempDir())
-	t.Setenv("GOBUILDD_SHARE", "")
-	blobs, err := execserver.NewBlobs(nil, cas)
+	local, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return blobs
+	return cas.NewCacheAdapter(local)
 }
 
 func TestDispatchFallsBackWhenQueueTimesOut(t *testing.T) {
@@ -226,11 +226,7 @@ func TestDispatchFallsBackWhenQueueTimesOut(t *testing.T) {
 	if err := tools.Register(compile); err != nil {
 		t.Fatal(err)
 	}
-	cas, err := executor.OpenCAS(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	blobs := standaloneBlobs(t, cas)
+	store := standaloneStore(t)
 	cpu := execserver.Resources{"cpu": 1}
 	adm := execserver.NewAdmission(cpu)
 	hold, err := adm.Acquire(t.Context(), cpu)
@@ -238,11 +234,11 @@ func TestDispatchFallsBackWhenQueueTimesOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer hold()
-	runner := execserver.NewRunner(blobs, tools, execserver.RunnerOptions{
+	runner := execserver.NewRunner(store, tools, execserver.RunnerOptions{
 		Root: t.TempDir(), Admission: adm, Demand: execserver.NewDemand(nil, cpu),
 	})
 	// A missing queue limit would hit this HTTP deadline first.
-	handler := http.TimeoutHandler(execserver.NewHandler(runner, blobs, ""), 5*time.Second, "request timed out")
+	handler := http.TimeoutHandler(execserver.NewHandler(runner, ""), 5*time.Second, "request timed out")
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	proxy := newExecProxy(t, srv.URL)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/executor/cas"
 	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
@@ -72,7 +73,7 @@ func (h *Handler) cacheArchive(req *http.Request, action executor.Action, rel st
 		copy(data[i:], final)
 	}
 	output := executor.ComputeDigest(data)
-	if err := h.blobs.archives.put(req.Context(), output, data); err != nil {
+	if err := h.runner.store.Put(req.Context(), output, int64(len(data)), bytes.NewReader(data), cas.CacheArtifact); err != nil {
 		if !errors.Is(err, cache.ErrRejected) && !errors.Is(err, cache.ErrTooLarge) {
 			h.log.Printf("gobuildd-server: executor: store archive %x: %v%s", output, err, logSuffix(req))
 		}
@@ -93,7 +94,7 @@ func (h *Handler) serveArchive(w http.ResponseWriter, req *http.Request, ref str
 		http.Error(w, "bad archive reference", http.StatusBadRequest)
 		return
 	}
-	f, err := h.blobs.archives.open(req.Context(), dg)
+	f, err := h.runner.store.Open(req.Context(), dg, cas.CacheArtifact)
 	if err != nil {
 		if !errors.Is(err, cache.ErrMiss) {
 			h.log.Printf("gobuildd-server: executor: open archive %x: %v%s", dg, err, logSuffix(req))
@@ -102,15 +103,18 @@ func (h *Handler) serveArchive(w http.ResponseWriter, req *http.Request, ref str
 		return
 	}
 	defer f.Close()
-	r := bufio.NewReaderSize(f, 64<<10)
+	// Verify the finalized bytes as they stream in. Restoring the placeholder
+	// can hide damage to the build ID from the client's raw digest check.
+	hash := sha256.New()
+	r := bufio.NewReaderSize(io.TeeReader(f, hash), 64<<10)
 	header, _ := r.Peek(1024)
 	id := archiveID(header)
-	if id == "" {
-		http.Error(w, "invalid archive", http.StatusBadRequest)
+	if id == "" || id == placeholder(id) {
+		http.Error(w, "archive unavailable", http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	if err := restoreArchive(w, r, []byte(id), []byte(placeholder(id))); err != nil {
+	if err := restoreArchive(w, r, []byte(id), []byte(placeholder(id))); err != nil || !bytes.Equal(hash.Sum(nil), dg) {
 		panic(http.ErrAbortHandler)
 	}
 }

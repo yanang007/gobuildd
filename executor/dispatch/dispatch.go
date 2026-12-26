@@ -336,10 +336,10 @@ func uploadBlob(ctx context.Context, e executor.Executor, dg executor.Digest, b 
 		return err
 	}
 	if f == nil {
-		return e.Upload(ctx, dg, bytes.NewReader(data))
+		return e.Upload(ctx, dg, b.size, bytes.NewReader(data))
 	}
 	defer f.Close()
-	return e.Upload(ctx, dg, f)
+	return e.Upload(ctx, dg, b.size, f)
 }
 
 // writeOutputs writes each downloaded output to its local path, replacing

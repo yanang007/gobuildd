@@ -65,13 +65,22 @@ func (c *Client) Missing(ctx context.Context, digests []executor.Digest) ([]exec
 	return out, nil
 }
 
-// Upload stores one blob under its digest.
-func (c *Client) Upload(ctx context.Context, digest executor.Digest, r io.Reader) error {
+// Upload stores exactly size bytes under digest.
+func (c *Client) Upload(ctx context.Context, digest executor.Digest, size int64, r io.Reader) error {
+	if size < 0 {
+		return fmt.Errorf("upload: negative size %d", size)
+	}
 	url := c.base + "/exec/blob/" + executor.EncodeDigest(digest)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPut, url, r)
+	body := io.NopCloser(r)
+	if size == 0 {
+		// With a non-nil reader net/http treats a zero length as unknown.
+		body = http.NoBody
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPut, url, body)
 	if err != nil {
 		return err
 	}
+	httpReq.ContentLength = size
 	httpReq.Header.Set("Content-Type", "application/octet-stream")
 	resp, err := c.http.Do(httpReq)
 	if err != nil {

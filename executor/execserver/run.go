@@ -1,6 +1,7 @@
 package execserver
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/executor/cas"
 	"github.com/yanang007/gobuildd/protocol/toolexec"
 )
 
@@ -43,7 +45,7 @@ const ExecResultAdmitted = "ok"
 
 // Runner runs one compile action in its own directory under Root.
 type Runner struct {
-	blobs  *Blobs
+	store  cas.CAS
 	tools  *Toolchains
 	opts   RunnerOptions
 	tracer trace.Tracer
@@ -75,8 +77,8 @@ type RunnerOptions struct {
 	TracerProvider trace.TracerProvider
 }
 
-// NewRunner returns a Runner over blobs and tools.
-func NewRunner(blobs *Blobs, tools *Toolchains, opts RunnerOptions) *Runner {
+// NewRunner returns a Runner over store and tools.
+func NewRunner(store cas.CAS, tools *Toolchains, opts RunnerOptions) *Runner {
 	if opts.Handler == nil {
 		opts.Handler = toolexec.Exec
 	}
@@ -84,7 +86,7 @@ func NewRunner(blobs *Blobs, tools *Toolchains, opts RunnerOptions) *Runner {
 	if tp == nil {
 		tp = noop.NewTracerProvider()
 	}
-	return &Runner{blobs: blobs, tools: tools, opts: opts, tracer: tp.Tracer(InstrumentationName)}
+	return &Runner{store: store, tools: tools, opts: opts, tracer: tp.Tracer(InstrumentationName)}
 }
 
 // Root returns the runner's root directory.
@@ -111,14 +113,12 @@ func (r *Runner) Run(ctx context.Context, action executor.Action) (executor.Resu
 	return res, err
 }
 
-// Timing is how long an action spent in each phase, and the input bytes it
-// staged by where they came from (SourceGOCACHE, SourceCAS).
+// Timing is how long an action spent in each phase.
 type Timing struct {
 	Queue, Stage, Run time.Duration
 	// Queued, Staged and Ran report which phases happened, since a phase
 	// can take less time than the clock resolution.
 	Queued, Staged, Ran bool
-	Inputs              map[string]int64
 }
 
 // RunTimed is Run that also reports the action's Timing.
@@ -163,17 +163,26 @@ func (r *Runner) run(ctx context.Context, action executor.Action, tm *Timing) (e
 	}
 
 	// Check every input is available before staging anything.
-	var missing []string
-	for _, in := range action.Inputs {
-		if !r.blobs.Has(in.Digest) {
-			missing = append(missing, in.Path)
-		}
+	digests := make([]cas.Digest, len(action.Inputs))
+	for i, in := range action.Inputs {
+		digests[i] = in.Digest
+	}
+	missing, err := r.store.Missing(ctx, digests, cas.Input)
+	if err != nil {
+		return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}, nil
 	}
 	if len(missing) > 0 {
+		// Missing preserves request order, including repeated digests.
+		var paths []string
+		for _, in := range action.Inputs {
+			if len(paths) < len(missing) && bytes.Equal(in.Digest, missing[len(paths)]) {
+				paths = append(paths, in.Path)
+			}
+		}
 		return executor.Result{
 			Status:   executor.StatusMissingInputs,
 			Fallback: false, // the client uploads and retries; see the handler
-			Message:  "missing inputs: " + strings.Join(missing, ", "),
+			Message:  "missing inputs: " + strings.Join(paths, ", "),
 		}, nil
 	}
 
@@ -201,8 +210,14 @@ func (r *Runner) run(ctx context.Context, action executor.Action, tm *Timing) (e
 		dir = real
 	}
 
-	if tm.Inputs, err = r.stageInputs(dir, action.Inputs); err != nil {
-		return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: err.Error()}, nil
+	for _, in := range action.Inputs {
+		if err := r.stageInput(ctx, dir, in); err != nil {
+			// A trim or eviction during admission can invalidate the earlier check.
+			if errors.Is(err, cas.ErrMiss) {
+				return executor.Result{Status: executor.StatusMissingInputs, Message: "missing inputs: " + in.Path}, nil
+			}
+			return executor.Result{Status: executor.StatusInternalError, Fallback: true, Message: fmt.Sprintf("stage %s: %v", in.Path, err)}, nil
+		}
 	}
 	for _, rel := range action.Outputs {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, filepath.FromSlash(rel))), 0o777); err != nil {
@@ -300,27 +315,33 @@ func (r *Runner) StageCommand(action executor.Action, root string) ([]string, er
 	return stageCommand(compileEvent(action.Command), root)
 }
 
-// stageInputs copies each input into dir at its relative path. A copy, not
-// a hard link: compile must not be able to write through an input into the
-// host GOCACHE or the scratch CAS, and a copy also outlives a CAS eviction
-// or a GOCACHE trim while the action runs.
-func (r *Runner) stageInputs(dir string, inputs []executor.File) (map[string]int64, error) {
-	bytes := map[string]int64{}
-	for _, in := range inputs {
-		src, source, ok := r.blobs.PathSource(in.Digest)
-		if !ok {
-			return bytes, fmt.Errorf("input %s went missing", in.Path)
-		}
-		dest := filepath.Join(dir, filepath.FromSlash(in.Path))
-		if err := os.MkdirAll(filepath.Dir(dest), 0o777); err != nil {
-			return bytes, err
-		}
-		if err := copyFile(src, dest); err != nil {
-			return bytes, err
-		}
-		bytes[source] += in.Size
+// Each input gets a private copy. The compiler cannot write through to
+// the CAS and eviction cannot affect a running action.
+func (r *Runner) stageInput(ctx context.Context, dir string, in executor.File) error {
+	dest := filepath.Join(dir, filepath.FromSlash(in.Path))
+	if err := os.MkdirAll(filepath.Dir(dest), 0o777); err != nil {
+		return err
 	}
-	return bytes, nil
+	body, err := r.store.Open(ctx, in.Digest, cas.Input)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	if err != nil {
+		return err
+	}
+	dg, n, err := executor.DigestReader(io.TeeReader(body, out))
+	if err := errors.Join(err, out.Close()); err != nil {
+		return err
+	}
+	if n != in.Size {
+		return fmt.Errorf("input size %d, want %d", n, in.Size)
+	}
+	if !bytes.Equal(dg, in.Digest) {
+		return errors.New("input digest mismatch")
+	}
+	return nil
 }
 
 // collectOutputs reads each named output file from dir.
@@ -334,24 +355,6 @@ func (r *Runner) collectOutputs(dir string, outputs []string) (map[string][]byte
 		out[rel] = data
 	}
 	return out, nil
-}
-
-// copyFile copies src to a new file dest.
-func copyFile(src, dest string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, in)
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
-	return err
 }
 
 // admitTraced is admit inside an AdmissionSpanName span, a child of the
@@ -445,9 +448,6 @@ func CleanActions(root string) (int, error) {
 	}
 	return n, nil
 }
-
-// BlobPath returns where the runner's blobs hold digest dg.
-func (r *Runner) BlobPath(dg executor.Digest) (string, bool) { return r.blobs.Path(dg) }
 
 // ExitStatus classifies a non-zero exit of compile on hostOS: exec_failed
 // for a kill or a crash, which allows fallback, else compile_error. A Unix

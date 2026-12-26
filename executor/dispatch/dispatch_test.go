@@ -19,7 +19,7 @@ func (f fakeExec) Execute(context.Context, executor.Action) (executor.Result, er
 func (fakeExec) Missing(context.Context, []executor.Digest) ([]executor.Digest, error) {
 	return nil, nil
 }
-func (fakeExec) Upload(context.Context, executor.Digest, io.Reader) error { return nil }
+func (fakeExec) Upload(context.Context, executor.Digest, int64, io.Reader) error { return nil }
 
 func TestRunObeysServerFallback(t *testing.T) {
 	args, _, _ := layout(t)

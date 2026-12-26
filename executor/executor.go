@@ -87,6 +87,6 @@ type Executor interface {
 	// Missing reports which of the given digests the executor does not have,
 	// so the caller uploads only those.
 	Missing(ctx context.Context, digests []Digest) ([]Digest, error)
-	// Upload stores one blob. The executor addresses it by its digest.
-	Upload(ctx context.Context, digest Digest, r io.Reader) error
+	// Upload stores exactly size bytes under digest. The caller owns r.
+	Upload(ctx context.Context, digest Digest, size int64, r io.Reader) error
 }

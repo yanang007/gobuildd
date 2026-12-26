@@ -17,8 +17,8 @@ import (
 	"github.com/yanang007/gobuildd/cache/chain"
 	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/executor/cas"
 	"github.com/yanang007/gobuildd/executor/execserver"
-	legacydisk "github.com/yanang007/gobuildd/internal/legacycache/disk"
 	"github.com/yanang007/gobuildd/internal/wire"
 	"github.com/yanang007/gobuildd/reqtrace"
 )
@@ -63,7 +63,7 @@ func realHandler(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cas, err := executor.OpenCASLimit(filepath.Join(dir, "cas"), 1<<20)
+	scratch, err := disk.New(filepath.Join(dir, "cas"), disk.WithCapacity(1<<20))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,16 +72,13 @@ func realHandler(t *testing.T) http.Handler {
 		t.Fatal(err)
 	}
 	capacity := execserver.Resources{"cpu": 1}
-	blobs, err := execserver.NewBlobs(&legacydisk.Cache{Backend: cache}, cas)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runner := execserver.NewRunner(blobs, execserver.NewToolchains(), execserver.RunnerOptions{
+	store := cas.NewRouter(cas.NewCacheAdapter(cache), cas.NewCacheAdapter(scratch), nil)
+	runner := execserver.NewRunner(store, execserver.NewToolchains(), execserver.RunnerOptions{
 		Root: actions, MaxOutputInline: 1 << 20,
 		Admission: execserver.NewAdmission(capacity), Demand: execserver.NewDemand(nil, capacity),
 	})
 	top := http.NewServeMux()
-	top.Handle("/exec/", execserver.NewHandler(runner, blobs, ""))
+	top.Handle("/exec/", execserver.NewHandler(runner, ""))
 	top.Handle("/", New(chain.New(cache)))
 	return top
 }

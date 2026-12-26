@@ -11,8 +11,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yanang007/gobuildd/cache/disk"
+	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/executor/cas"
 	"github.com/yanang007/gobuildd/executor/remote"
 	"github.com/yanang007/gobuildd/internal/execrecord"
+	"github.com/yanang007/gobuildd/internal/wire"
 )
 
 // tracedDispatch builds the fixture with tracing and dispatch to execURL,
@@ -234,5 +238,55 @@ func TestRecordingFailureGoesToTheWarningsLog(t *testing.T) {
 	warnings, err := os.ReadFile(filepath.Join(session, "warnings.log"))
 	if err != nil || !strings.Contains(string(warnings), "record action") {
 		t.Errorf("warnings.log should name the recording failure: %q, %v", warnings, err)
+	}
+}
+
+func TestExecutorCountsUploadAndStagingBytesOnceByNode(t *testing.T) {
+	host := freshGOCACHE(t)
+	local, err := disk.New(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const cached, uploaded = "package p\n", "package p\nvar X int\n"
+	p, q := executor.ComputeDigest([]byte(cached)), executor.ComputeDigest([]byte(uploaded))
+	if err := cas.NewCacheAdapter(local).Put(t.Context(), p, int64(len(cached)), strings.NewReader(cached), cas.CacheArtifact); err != nil {
+		t.Fatal(err)
+	}
+	url, _ := runServe(t, host, "GOBUILDD_EXEC=1", "GOBUILDD_EXEC_GOROOTS="+goroot(t), "GOBUILDD_EXEC_DIR="+t.TempDir(), "GOBUILDD_METRICS_PULL=1")
+	client := func(tag string) *remote.Client {
+		return remote.New(url, "", &http.Client{Transport: wire.NodeTagTransport(tag, nil)})
+	}
+	for range 2 {
+		if err := client("sender").Upload(t.Context(), q, int64(len(uploaded)), strings.NewReader(uploaded)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := client("builder").Execute(t.Context(), executor.Action{
+		Command:   []string{"-pack", "-p", "p", "-o", "out.a", "p.go", "q.go"},
+		Toolchain: clientCompileVersion(t),
+		Platform:  map[string]string{executor.PropTool: executor.ToolCompile},
+		Inputs:    []executor.File{{Path: "p.go", Digest: p, Size: int64(len(cached))}, {Path: "q.go", Digest: q, Size: int64(len(uploaded))}},
+		Outputs:   []string{"out.a"},
+	})
+	if err != nil || res.Status != "" {
+		t.Fatalf("execute: %s %s, %v", res.Status, res.Stderr, err)
+	}
+	resp, err := http.Get(url + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`gobuildd_exec_input_bytes_total{node_tag="sender",source="upload"} 40`,
+		`gobuildd_exec_input_bytes_total{node_tag="builder",source="cas"} 20`,
+		`gobuildd_exec_input_bytes_total{node_tag="builder",source="gocache"} 10`,
+	} {
+		if !strings.Contains(string(data), want+"\n") {
+			t.Errorf("metrics lack %s", want)
+		}
 	}
 }

@@ -11,16 +11,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/executor/execserver"
 	"github.com/yanang007/gobuildd/executor/remote"
 	"github.com/yanang007/gobuildd/internal/execrecord"
 )
 
 // Round 2 of the dispatch tests (#75): actions recorded by round 1 on one
-// OS run again on this host's executor, from an empty scratch CAS and an
-// empty host GOCACHE, and must give the recorded output digests. That is
-// what backs the claim that dispatch is cross compilation with
+// OS run again on this host's executor with an empty standalone CAS.
+// They must give the recorded output digests. That is what backs the
+// claim that dispatch is cross compilation with
 // byte-identical output (ADR 0010). Each action runs on its own fresh
 // executor, so no action can lean on blobs another one uploaded.
 //
@@ -58,8 +57,8 @@ func TestReplayRecordings(t *testing.T) {
 				continue // CI replays only the other OSes' recordings
 			}
 			name := fmt.Sprintf("%s on %s/%s: %s", from, runtime.GOOS, runtime.GOARCH, rec.Action.Package)
-			// A fresh executor per action: an empty scratch CAS and no host
-			// GOCACHE, so the recording alone must hold every input.
+			// Each action starts with an empty standalone CAS, so the
+			// recording alone must hold every input.
 			got, err := execrecord.Replay(context.Background(), freshExecutor(t, tools), d, rec)
 			if err != nil {
 				t.Errorf("%s: replay failed: %v", name, err)
@@ -80,17 +79,12 @@ func TestReplayRecordings(t *testing.T) {
 	t.Logf("replayed on %s/%s: %v", runtime.GOOS, runtime.GOARCH, seen)
 }
 
-// freshExecutor serves an executor with an empty scratch CAS and no host
-// GOCACHE, in this process.
+// freshExecutor serves an executor with an empty standalone CAS.
 func freshExecutor(t *testing.T, tools *execserver.Toolchains) *remote.Client {
 	t.Helper()
-	cas, err := executor.OpenCAS(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	blobs := standaloneBlobs(t, cas)
-	runner := execserver.NewRunner(blobs, tools, execserver.RunnerOptions{Root: t.TempDir()})
-	srv := httptest.NewServer(execserver.NewHandler(runner, blobs, ""))
+	store := standaloneStore(t)
+	runner := execserver.NewRunner(store, tools, execserver.RunnerOptions{Root: t.TempDir()})
+	srv := httptest.NewServer(execserver.NewHandler(runner, ""))
 	t.Cleanup(srv.Close)
 	return remote.New(srv.URL, "", nil)
 }

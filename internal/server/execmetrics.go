@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -77,9 +78,29 @@ func (m *execMetrics) Action(r *http.Request, ev execserver.ActionEvent) {
 	}
 }
 
+type execTagKey struct{}
+
+// The CAS sees the action context, not the HTTP request. Carry the
+// validated node tag through to the input stream's close callback.
+func withExecTag(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), execTagKey{}, wire.NodeTagOf(r))
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func (m *execMetrics) staged(ctx context.Context, source string, n int64) {
+	tag, _ := ctx.Value(execTagKey{}).(string)
+	m.recordBytes(tag, source, n)
+}
+
 func (m *execMetrics) InputBytes(r *http.Request, source string, n int64) {
+	m.recordBytes(wire.NodeTagOf(r), source, n)
+}
+
+func (m *execMetrics) recordBytes(tag, source string, n int64) {
 	if n > 0 {
-		m.input.WithLabelValues(source, wire.NodeTagOf(r)).Add(float64(n))
+		m.input.WithLabelValues(source, tag).Add(float64(n))
 	}
 }
 

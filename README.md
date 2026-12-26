@@ -282,9 +282,11 @@ The server does not terminate TLS. Put it behind a reverse proxy if traffic need
   - `PUT /cache/batch` takes a `multipart/mixed` body, one part per object with its metadata in `Gobuildd-Action-Id`, `Gobuildd-Output-Id`, `Gobuildd-Size` and optionally `Gobuildd-Kind` part headers. It answers `200` with a JSON array holding one result per object, in order: `stored`, `skipped` (kind refused, named in `kind`), `corrupt` (content does not match its size or output ID), `rejected` (malformed IDs) or `error` (a server-side write failure such as a full disk).
   - `POST /cache/batch-get` takes a JSON array of hex action IDs (at most 1024) and answers `200` with a `multipart/mixed` body: a JSON manifest of the hits, then one part per hit. IDs not in the manifest are misses.
   - A malformed request as a whole is `400`, one over the batch limits `413`. The server handles parts in order, so objects before the offending part may already be stored. The client counts a `413` as an upload failure but does not trip its breaker on it, since the server is healthy; a `413` means the client's batch limits are larger than the server's.
-- `/exec/*`: the remote executor, when `GOBUILDD_EXEC=1` (token-protected like `/cache/*`): `POST /exec/missing`, `PUT` and `GET /exec/blob/{digest}`, `POST /exec/execute` and `GET /exec/status`. Messages are JSON shaped like REAPI's; see the `executor` package and ADR 0010.
+- `/exec/*`: the remote executor, when `GOBUILDD_EXEC=1` (token-protected like `/cache/*`): `POST /exec/missing`, `PUT` and `GET /exec/blob/{digest}`, `POST /exec/execute` and `GET /exec/status`. Blob uploads require the exact `Content-Length`, including `0` for an empty input. The server verifies the byte count and SHA-256. See the `executor` package and ADR 0010 for the JSON messages.
 - `GET /healthz`: liveness, no token.
 - `GET /metrics`: Prometheus metrics when `GOBUILDD_METRICS_PULL=1`, no token.
+
+The Go `cache.Backend` API has two batch methods. `Get` looks up actions or outputs, optionally returning metadata only. `Put` stores content with or without an action ID, or binds an action ID to existing content. The HTTP cache protocol is unchanged. `cache/remote` returns `cache.ErrUnsupported` per item for standalone output reads and writes.
 
 ### Metrics
 
@@ -296,7 +298,7 @@ The server does not terminate TLS. Put it behind a reverse proxy if traffic need
 | `gobuildd_batch_size`               | Objects per HTTP request; `op`. A request refused before its first object counts as 0. |
 | `gobuildd_exec_actions_total`       | One per executed action. `tool` (`compile`); `go_version`, such as `go1.25.12`, `invalid` when the client's is malformed; target `goos` and `goarch`; `result`: `ok` or a failure status such as `compile_error`, `no_toolchain`, `rejected_resources`, `queue_timeout`, `exec_failed` |
 | `gobuildd_exec_duration_seconds`    | Time per action phase; `tool`, `go_version`, `phase`: `queue` (waiting for resources), `stage` (copying inputs), `run` (compile) |
-| `gobuildd_exec_input_bytes_total`   | Input bytes by `source`: `gocache` (the host GOCACHE), `cas` (the scratch store), `upload` (received from clients) |
+| `gobuildd_exec_input_bytes_total`   | Input bytes count once per read at the actual `source`, either `gocache` (server cache) or `cas` (scratch). `upload` counts bytes received from clients separately. Probes and output downloads are excluded. |
 | `gobuildd_exec_resource_in_use`, `gobuildd_exec_resource_capacity` | Abstract resource units held and available, one series per `dimension`; no `node_tag` |
 | `gobuildd_exec_queue_length`        | Actions waiting for resources; no `node_tag` |
 
@@ -396,11 +398,11 @@ GOBUILDD_EXEC_DEMAND='^example\.com/big$=>cpu=8,mem=32;^example\.com/=>cpu=2,mem
 gobuildd-server
 ```
 
-Inputs are looked up in the host GOCACHE first, by the sha256 that names its output files, and then in a scratch store. Dependency archives the cache already holds, for example the ones `gobuildd prog` uploaded, are not sent again. Uploaded inputs go only to the scratch store.
+The built-in executor looks up inputs by SHA-256 in the server cache first, then in private scratch storage. The server cache is the host GOCACHE when `GOBUILDD_SHARE=1`. The client uploads only missing inputs. Uploaded inputs and raw compiler outputs go to scratch. A standalone executor using the Go API can use a single scratch store for everything.
 
-For eligible pure Go packages, the executor stores the finalized archive in the cache server's local backend under a private action ID. This adds one local index entry per distinct archive, subject to normal cache cleanup. The client appends each output's `queries` to its download URL. For a referenced archive, the server restores the compiler's original build ID only in the download stream.
+For eligible pure Go packages, the executor stores the finalized archive in the server cache by output ID before Go supplies an action ID. If either side skips `archive` or the cache write fails, the executor keeps the original bytes in scratch. The client appends each output's `queries` to its download URL. For a referenced archive, the server restores the compiler's original build ID only in the download stream. The client checks the original digest.
 
-Go then finishes its normal cache put. The separate `/cache/batch-ref` request associates Go's real action ID with the same finalized bytes by output ID. Even through a different URL, a destination that already holds the archive needs only metadata. Missing files are uploaded normally.
+Go then finishes its normal cache put. The separate `/cache/batch-ref` request binds Go's action ID to the same finalized bytes by output ID. Even through a different URL, a destination that already holds the archive needs only metadata. Missing files are uploaded normally.
 
 Each compile runs in its own directory with copies of its inputs and an environment that holds only the target settings (`GOOS`, `GOARCH`, `GOAMD64`, `GOARM`, `GOEXPERIMENT` and the like). A dispatch from another OS is a cross compile on the remote executor, so any client OS can use any server OS.
 
@@ -412,7 +414,7 @@ Each compile runs in its own directory with copies of its inputs and an environm
 | --- | --- | --- |
 | `GOBUILDD_EXEC` | unset | `1` serves the remote executor under `/exec/`, with the cache's token and node tag. |
 | `GOBUILDD_EXEC_DIR` | `gobuildd-exec` next to the cache dir | The scratch store (`cas/`) and the action directories (`actions/`, emptied at startup). |
-| `GOBUILDD_EXEC_CAS_BYTES` | `10737418240` (10 GiB) | Size cap of the scratch store; the least recently used blobs are evicted beyond it. |
+| `GOBUILDD_EXEC_CAS_BYTES` | `10737418240` (10 GiB) | Soft limit on distinct content bytes in scratch. Least recently used blobs are evicted first. The newest blob is kept even if it alone exceeds the limit. |
 | `GOBUILDD_EXEC_GOROOTS` | empty | Comma-separated GOROOT globs searched for toolchains, for example `/opt/go/*`. |
 | `GOBUILDD_EXEC_DEFAULT_GOROOTS` | `1` | Also search the default places: mise installs, `~/sdk/go*`, `GOTOOLCHAIN` modules in `GOMODCACHE` (`golang.org/toolchain@v0.0.1-go*`) and `/usr/local/go`. `0` turns this off. |
 | `GOBUILDD_EXEC_RESOURCES` | `cpu=<number of CPUs>` | Capacity: `name=n,…`. |
@@ -598,9 +600,9 @@ gobuildd recognizes what each uploaded object is from its first bytes:
 | `empty`   | A zero-size object, mostly compile output that printed nothing. |
 | `other`   | Everything else, such as test output and cgo or cover files. |
 
-`GOBUILDD_SKIP_KINDS` takes a comma-separated list of kinds, `none` or `all`, and means the same on both sides: the client keeps those kinds local, and the server refuses them. The default `index` keeps package indexes off the server, since uploading them costs bandwidth and other machines cannot use them. They still hit locally. On the server, `all` stops all uploads without stopping gets. An unknown name makes `gobuildd` exit with an error at startup.
+`GOBUILDD_SKIP_KINDS` takes a comma-separated list of kinds, `none` or `all`, and means the same on both sides: the client keeps those kinds local, and the server refuses them. The default `index` keeps package indexes off the server, since uploading them costs bandwidth and other machines cannot use them. They still hit locally. On the server, `all` stops cache uploads. Cache reads and executor input uploads still work. An unknown name makes `gobuildd` exit with an error at startup.
 
-Only uploads are classified: a get carries only the action ID, so lookups are counted as before. See `docs/adr/0004-entry-kinds-recognized-on-put-index-skipped-by-default.md` and `docs/research/go-cache-entry-kinds.md`.
+Only cache writes are classified. A `GOCACHEPROG` get carries only the action ID. See `docs/adr/0004-entry-kinds-recognized-on-put-index-skipped-by-default.md` and `docs/research/go-cache-entry-kinds.md`.
 
 ### Skipping the remote by parent command
 
@@ -635,7 +637,9 @@ Pull and push can be enabled together and report the same counters from one regi
 
 ## Cleanup
 
-gobuildd never deletes cache entries.
+Only the executor's private scratch store has automatic size-based eviction. Give each executor its own `GOBUILDD_EXEC_DIR`. The store uses the GOCACHE directory layout under `cas/` and recovers access order from file modification times on restart.
+
+**Upgrading from flat scratch storage.** Old files directly under `GOBUILDD_EXEC_DIR/cas/` are neither migrated nor counted toward `GOBUILDD_EXEC_CAS_BYTES`. To reclaim space, stop the server and remove only the old files named with 64 hexadecimal digits in that directory. Leave the subdirectories, server cache and host GOCACHE intact.
 
 - **Server (shared mode):** the served directory is the host's own GOCACHE, so go's built-in trimming applies. go removes entries unused for 5 days, at most once a day, whenever go runs on the host without `GOCACHEPROG`. Server hits refresh an entry's modification time (at most once an hour, as go does), so entries CI keeps using are not trimmed. If the host rarely runs go, run `go clean -cache` from time to time, or schedule a periodic `go build` on the host so trimming happens. Note that `go clean -cache` empties the whole cache.
 - **Server (private mode):** go's trimming does not apply to a private cache dir. Delete the directory periodically to reclaim space.
