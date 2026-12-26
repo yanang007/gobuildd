@@ -104,8 +104,10 @@ func processes(report io.Writer, dir string) {
 
 	fmt.Fprintf(report, "## Toolexec processes\n\nMini is %d bytes. MiniSame and gobuildd are each %d bytes. %d warm-ups and %d samples per scenario in rotating order.\n\n",
 		len(image), info.Size(), warmup, samples)
-	fmt.Fprintln(report, "| Scenario | Description | p50 (ms) | p95 (ms) | p50 − Direct p50 (ms) |")
-	fmt.Fprintln(report, "|---|---|---:|---:|---:|")
+	fmt.Fprintln(report, "Parentheses show the difference in milliseconds from Direct at the same percentile.")
+	fmt.Fprintln(report)
+	fmt.Fprintln(report, "| Scenario | Description | p50 (ms) | p95 (ms) |")
+	fmt.Fprintln(report, "|---|---|---:|---:|")
 	for _, t := range times {
 		slices.Sort(t)
 	}
@@ -113,11 +115,17 @@ func processes(report io.Writer, dir string) {
 	ms := func(t []time.Duration, p int) float64 {
 		return float64(t[(len(t)*p-1)/100]) / float64(time.Millisecond)
 	}
-	p50 := func(name string) float64 { return ms(times[name], 50) }
-	for _, s := range cases {
-		median := p50(s.name)
-		fmt.Fprintf(report, "| %s | %s | %.3f | %.3f | %.3f |\n", s.name, s.description, median, ms(times[s.name], 95), median-p50(direct))
+	cell := func(name string, p int) string {
+		value := ms(times[name], p)
+		if name == direct {
+			return fmt.Sprintf("%.3f", value)
+		}
+		return fmt.Sprintf("%.3f (%+.3f)", value, value-ms(times[direct], p))
 	}
+	for _, s := range cases {
+		fmt.Fprintf(report, "| %s | %s | %s | %s |\n", s.name, s.description, cell(s.name, 50), cell(s.name, 95))
+	}
+	p50 := func(name string) float64 { return ms(times[name], 50) }
 	fmt.Fprintln(report, "\n| p50 comparison | Difference (ms) |")
 	fmt.Fprintln(report, "|---|---:|")
 	fmt.Fprintf(report, "| Mini − Direct (extra wrapper process) | %.3f |\n", p50(minimal)-p50(direct))

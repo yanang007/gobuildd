@@ -53,8 +53,11 @@ architecture, including arm64 on Apple Silicon.
   child span. Only InvalidSerial may create a warning log, containing one
   serial configuration warning.
 
-The last column of the scenario table subtracts the Direct p50 from each
-scenario's p50 in the same run. The next table breaks down Off − Direct.
+Each p50 and p95 cell shows milliseconds, followed in parentheses by the
+signed difference from Direct at the same percentile in the same run.
+For example, a p50 of `1.588 (+0.825)` means the median was 0.825 ms above
+Direct. The Direct row shows only the measured values. The next table
+breaks down Off − Direct at p50.
 
 - **Mini − Direct** estimates the cost of adding a minimal Go wrapper process.
 - **MiniSame − Mini** measures sensitivity to extra file bytes. The padding
