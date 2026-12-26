@@ -231,7 +231,31 @@ func (d *Dir) putOutput(outputID []byte, size int64, body io.Reader) error {
 		return nil // already present; content is named by its hash
 	}
 	err := fsx.WriteNew(target, func(w io.Writer) error {
-		return d.writeOutput(w, body, size, outputID)
+		h := sha256.New()
+		dst := io.MultiWriter(w, h)
+		// A streaming base64 decoder yields at most 768 bytes per read.
+		// Batch both file and hash writes, skipping tiny cache entries.
+		var buf *bufio.Writer
+		if d.WriteBufferBytes > 0 && size > 1024 {
+			buf = bufio.NewWriterSize(dst, int(min(size, int64(d.WriteBufferBytes))))
+			dst = buf
+		}
+		n, err := io.Copy(dst, body)
+		if err != nil {
+			return err
+		}
+		if n != size {
+			return fmt.Errorf("%w: body size %d, want %d", ErrVerify, n, size)
+		}
+		if buf != nil {
+			if err := buf.Flush(); err != nil {
+				return err
+			}
+		}
+		if !bytes.Equal(h.Sum(nil), outputID) {
+			return fmt.Errorf("%w: body sha256 does not match output ID %x", ErrVerify, outputID)
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -244,34 +268,6 @@ func (d *Dir) putOutput(outputID []byte, size int64, body io.Reader) error {
 	}
 	if !fi.Mode().IsRegular() || fi.Size() != size {
 		return fmt.Errorf("%w: unusable existing output %x", ErrVerify, outputID)
-	}
-	return nil
-}
-
-func (d *Dir) writeOutput(w io.Writer, body io.Reader, size int64, outputID []byte) error {
-	h := sha256.New()
-	dst := io.MultiWriter(w, h)
-	// A streaming base64 decoder yields at most 768 bytes per read.
-	// Batch both file and hash writes, skipping tiny cache entries.
-	var buf *bufio.Writer
-	if d.WriteBufferBytes > 0 && size > 1024 {
-		buf = bufio.NewWriterSize(dst, int(min(size, int64(d.WriteBufferBytes))))
-		dst = buf
-	}
-	n, err := io.Copy(dst, body)
-	if err != nil {
-		return err
-	}
-	if n != size {
-		return fmt.Errorf("%w: body size %d, want %d", ErrVerify, n, size)
-	}
-	if buf != nil {
-		if err := buf.Flush(); err != nil {
-			return err
-		}
-	}
-	if !bytes.Equal(h.Sum(nil), outputID) {
-		return fmt.Errorf("%w: body sha256 does not match output ID %x", ErrVerify, outputID)
 	}
 	return nil
 }
