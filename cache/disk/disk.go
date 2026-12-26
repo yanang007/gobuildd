@@ -1,4 +1,4 @@
-// Package disk is a backend.Backend over a directory in go's native
+// Package disk is a cache.Backend over a directory in go's native
 // GOCACHE format, so the same directory can be shared with the go command
 // itself. The format lives in protocol/gocache; this package only adapts it
 // to the Backend interface.
@@ -9,10 +9,9 @@ package disk
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 
-	backend "github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
@@ -26,98 +25,112 @@ var (
 	ErrVerify = gocache.ErrVerify
 )
 
-// Cache is a backend.Backend over a GOCACHE-format directory.
-type Cache struct {
+// Backend is a cache.Backend over a GOCACHE-format directory.
+type Backend struct {
 	dir *gocache.Dir
 }
 
-var _ backend.Backend = (*Cache)(nil)
+var _ cache.Backend = (*Backend)(nil)
 
-// New returns a Cache rooted at dir, creating the directory if missing.
-func New(dir string) (*Cache, error) {
+// New returns a Backend rooted at dir, creating the directory if missing.
+func New(dir string) (*Backend, error) {
 	d, err := gocache.Open(dir)
 	if err != nil {
 		return nil, err
 	}
-	return &Cache{dir: d}, nil
+	return &Backend{dir: d}, nil
 }
 
 // Dir returns the absolute cache directory.
-func (c *Cache) Dir() string { return c.dir.Path() }
+func (c *Backend) Dir() string { return c.dir.Path() }
 
-// OutputFile returns the absolute path where the output with outputID lives.
-func (c *Cache) OutputFile(outputID []byte) string { return c.dir.OutputFile(outputID) }
+// OutputFile returns the absolute path for id.
+func (c *Backend) OutputFile(id cache.OutputID) string { return c.dir.OutputFile(id[:]) }
 
-// GetFile looks up actionID and returns its object and the absolute path of
-// the output file. It returns backend.ErrMiss if the dir holds no usable
-// entry for it.
-func (c *Cache) GetFile(ctx context.Context, actionID []byte) (backend.Object, string, error) {
-	if err := ctx.Err(); err != nil {
-		return backend.Object{}, "", err
+func (c *Backend) lookup(it cache.GetItem) (gocache.Entry, string, error) {
+	if err := it.Validate(); err != nil {
+		return gocache.Entry{}, "", err
 	}
-	e, path, err := c.dir.Lookup(actionID)
-	if errors.Is(err, gocache.ErrNotFound) {
-		return backend.Object{}, "", backend.ErrMiss
+	if output, ok := it.OutputID(); ok {
+		return c.dir.LookupOutput(output[:])
 	}
-	if err != nil {
-		return backend.Object{}, "", err
-	}
-	return backend.Object{OutputID: e.OutputID, Size: e.Size, Time: e.Time}, path, nil
+	action, _ := it.ActionID()
+	return c.dir.Lookup(action[:])
 }
 
-// Get implements backend.Backend. Each body is its own open file.
-func (c *Cache) Get(ctx context.Context, actionIDs [][]byte) ([]backend.GetResult, error) {
-	res := make([]backend.GetResult, len(actionIDs))
-	for i, id := range actionIDs {
-		obj, path, err := c.GetFile(ctx, id)
-		if err == nil {
-			var f *os.File
-			if f, err = os.Open(path); err != nil {
-				err = backend.ErrMiss
-			} else {
-				res[i] = backend.GetResult{Object: obj, Body: f}
-				continue
-			}
-		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			for _, r := range res[:i] {
+// Get implements cache.Backend. Each body is its own open file.
+func (c *Backend) Get(ctx context.Context, items []cache.GetItem) ([]cache.GetResult, error) {
+	results := make([]cache.GetResult, len(items))
+	for i, it := range items {
+		if err := ctx.Err(); err != nil {
+			for _, r := range results[:i] {
 				r.Close()
 			}
-			return nil, ctxErr
+			return nil, err
 		}
-		res[i].Err = err
+		entry, path, err := c.lookup(it)
+		if err != nil {
+			if errors.Is(err, gocache.ErrNotFound) {
+				err = cache.ErrMiss
+			}
+			results[i].Err = err
+			continue
+		}
+		results[i].Object = cache.Object{OutputID: entry.OutputID, Size: entry.Size, Time: entry.Time}
+		if !it.WantsBody() {
+			continue
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				err = cache.ErrMiss
+			}
+			results[i] = cache.GetResult{Err: err}
+			continue
+		}
+		results[i].Body = f
 	}
-	return res, nil
+	return results, nil
 }
 
-// Put implements backend.Backend. Each body must hash to its
-// Object.OutputID and be Object.Size bytes long. Existing targets are kept
-// as they are.
-func (c *Cache) Put(ctx context.Context, items []backend.PutItem) ([]error, error) {
+// Put implements cache.Backend.
+func (c *Backend) Put(ctx context.Context, items []cache.PutItem) ([]error, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	errs := make([]error, len(items))
 	for i, it := range items {
-		errs[i] = c.putOpened(ctx, it)
+		errs[i] = c.put(ctx, it)
 	}
 	return errs, nil
 }
 
-func (c *Cache) putOpened(ctx context.Context, it backend.PutItem) error {
+func (c *Backend) put(ctx context.Context, it cache.PutItem) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := it.Validate(); err != nil {
+		return err
+	}
+	d := it.Digest()
+	action, mapped := it.ActionID()
+	if !it.HasBody() {
+		err := c.dir.Bind(action[:], d.OutputID[:], d.Size)
+		if errors.Is(err, gocache.ErrNotFound) {
+			return cache.ErrMiss
+		}
+		return err
+	}
 	body, err := it.Open()
 	if err != nil {
 		return err
 	}
 	defer body.Close()
-	return c.PutReader(ctx, it.ActionID, it.Object, body)
-}
-
-// PutReader stores one object streamed from body, which must hash to
-// obj.OutputID and be obj.Size bytes long.
-func (c *Cache) PutReader(ctx context.Context, actionID []byte, obj backend.Object, body io.Reader) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return c.dir.Put(actionID, obj.OutputID, obj.Size, body)
+	if mapped {
+		return c.dir.Put(action[:], d.OutputID[:], d.Size, body)
+	}
+	return c.dir.PutOutput(d.OutputID[:], d.Size, body)
 }

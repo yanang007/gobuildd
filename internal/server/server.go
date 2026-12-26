@@ -14,8 +14,8 @@ import (
 	"os"
 
 	"github.com/yanang007/gobuildd/cache/chain"
-	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/internal/conf"
+	"github.com/yanang007/gobuildd/internal/legacycache/disk"
 	"github.com/yanang007/gobuildd/internal/wire"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 	"github.com/yanang007/gobuildd/reqtrace"

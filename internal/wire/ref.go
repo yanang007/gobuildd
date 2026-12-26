@@ -9,7 +9,7 @@ import (
 	"io"
 	"net/http"
 
-	backend "github.com/yanang007/gobuildd/cache"
+	backend "github.com/yanang007/gobuildd/internal/legacycache"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 

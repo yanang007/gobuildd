@@ -1,113 +1,133 @@
 package disk_test
 
-// The on-disk format itself is tested in protocol/gocache. These tests
-// cover only what the adapter adds: the Backend interface on top of it.
-
 import (
-	"bytes"
-	"context"
 	"crypto/sha256"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
-	backend "github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/internal/backendtest"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
-// actionID returns a deterministic 32-byte action ID for tests.
-func actionID(seed string) []byte {
-	h := sha256.Sum256([]byte("action:" + seed))
-	return h[:]
-}
-
-func newCache(t *testing.T) *disk.Cache {
+func newBackend(t *testing.T) *disk.Backend {
 	t.Helper()
-	c, err := disk.New(t.TempDir())
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	return c
-}
-
-func TestGetUnknownActionIsMiss(t *testing.T) {
-	c := newCache(t)
-	if _, _, err := backendtest.Get(context.Background(), c, actionID("unknown")); !errors.Is(err, backend.ErrMiss) {
-		t.Fatalf("want ErrMiss, got %v", err)
-	}
-}
-
-func TestPutThenGetReturnsObjectAndContent(t *testing.T) {
-	c := newCache(t)
-	action := actionID("roundtrip")
-	out := sha256.Sum256([]byte("compiled object"))
-	obj := backend.Object{OutputID: out[:], Size: int64(len("compiled object"))}
-	if err := backendtest.Put(context.Background(), c, action, obj, "compiled object"); err != nil {
-		t.Fatalf("Put: %v", err)
-	}
-
-	got, rc, err := backendtest.Get(context.Background(), c, action)
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	defer rc.Close()
-	b, _ := io.ReadAll(rc)
-	if string(b) != "compiled object" {
-		t.Fatalf("content = %q", b)
-	}
-	if !bytes.Equal(got.OutputID, out[:]) || got.Size != obj.Size || got.Time.IsZero() {
-		t.Fatalf("object = %+v", got)
-	}
-	if _, path, err := c.GetFile(context.Background(), action); err != nil || path != c.OutputFile(out[:]) {
-		t.Fatalf("GetFile = %q, %v; want %q", path, err, c.OutputFile(out[:]))
-	}
-}
-
-func TestPutRejectsTamperedBodyWithErrVerify(t *testing.T) {
-	c := newCache(t)
-	out := sha256.Sum256([]byte("genuine"))
-	obj := backend.Object{OutputID: out[:], Size: 7}
-	err := backendtest.Put(context.Background(), c, actionID("tampered"), obj, "forgery")
-	if !errors.Is(err, disk.ErrVerify) {
-		t.Fatalf("want ErrVerify, got %v", err)
-	}
-}
-
-func TestCanceledContextFailsBeforeTouchingDisk(t *testing.T) {
-	c := newCache(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, _, err := backendtest.Get(ctx, c, actionID("x")); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Get: want context.Canceled, got %v", err)
-	}
-	out := sha256.Sum256([]byte("x"))
-	obj := backend.Object{OutputID: out[:], Size: 1}
-	if err := backendtest.Put(ctx, c, actionID("x"), obj, "x"); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Put: want context.Canceled, got %v", err)
-	}
-}
-
-func TestBatchReportsEachItem(t *testing.T) {
-	c := newCache(t)
-	ctx := context.Background()
-	good, other := sha256.Sum256([]byte("good")), sha256.Sum256([]byte("else"))
-	errs, err := c.Put(ctx, []backend.PutItem{
-		backendtest.Item(actionID("a"), backend.Object{OutputID: good[:], Size: 4}, "good"),
-		backendtest.Item(actionID("b"), backend.Object{OutputID: other[:], Size: 4}, "evil"),
-	})
-	if err != nil || errs[0] != nil || !errors.Is(errs[1], disk.ErrVerify) {
-		t.Fatalf("Put = %v, %v; want nil and ErrVerify", errs, err)
-	}
-	res, err := c.Get(ctx, [][]byte{actionID("b"), actionID("a")})
+	b, err := disk.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer res[1].Close()
-	if !errors.Is(res[0].Err, backend.ErrMiss) || res[1].Err != nil {
-		t.Fatalf("Get = %+v", res)
+	return b
+}
+
+func TestBackend(t *testing.T) {
+	backendtest.Run(t, func(t *testing.T) cache.Backend { return newBackend(t) })
+}
+
+// A standalone file must be usable even when go wrote no action entry.
+// After binding it, native GOCACHE lookups must resolve exactly that file.
+func TestStandaloneFileAndNativeAction(t *testing.T) {
+	b := newBackend(t)
+	d := cache.Digest{OutputID: sha256.Sum256([]byte("hello")), Size: 5}
+	a := cache.ActionID{1}
+	put := func(item cache.PutItem) {
+		t.Helper()
+		errs, err := b.Put(t.Context(), []cache.PutItem{item})
+		if err != nil || len(errs) != 1 || errs[0] != nil {
+			t.Fatalf("Put = %v, %v", errs, err)
+		}
 	}
-	if b, _ := io.ReadAll(res[1].Body); string(b) != "good" {
-		t.Fatalf("content = %q", b)
+	put(cache.PutOutput(d, func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("hello")), nil }))
+	files, err := filepath.Glob(filepath.Join(b.Dir(), "*", "*"))
+	path := filepath.Join(b.Dir(), "2c", "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824-d")
+	if err != nil || len(files) != 1 || files[0] != path || b.OutputFile(d.OutputID) != path {
+		t.Fatalf("files = %v, %v; want only %s", files, err, path)
+	}
+
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.Get(t.Context(), []cache.GetItem{cache.ByOutput(d.OutputID).MetadataOnly()})
+	if err != nil || got[0].Err != nil || got[0].Body != nil {
+		t.Fatalf("metadata = %v, %v", got, err)
+	}
+	if fi, err := os.Stat(path); err != nil || time.Since(fi.ModTime()) > time.Minute {
+		t.Fatalf("output access time was not refreshed: %v, %v", fi, err)
+	}
+
+	put(cache.BindAction(a, d))
+	dir, err := gocache.Open(b.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, file, err := dir.Lookup(a[:])
+	if err != nil || file != path || entry.Size != 5 || entry.Time.IsZero() {
+		t.Fatalf("native lookup = %+v, %q, %v", entry, file, err)
+	}
+	put(cache.BindAction(a, d))
+	got, err = b.Get(t.Context(), []cache.GetItem{cache.ByAction(a).MetadataOnly()})
+	if err != nil || got[0].Err != nil || !got[0].Object.Time.Equal(entry.Time) {
+		t.Fatalf("action timestamp changed: %v, %v", got, err)
+	}
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	got, err = b.Get(t.Context(), []cache.GetItem{cache.ByAction(a), cache.ByAction(a).MetadataOnly(), cache.ByOutput(d.OutputID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range got {
+		if !errors.Is(r.Err, cache.ErrMiss) || r.Body != nil {
+			t.Errorf("after go trim: %+v", r)
+		}
+	}
+}
+
+func TestReadNativeOutputAndRejectTruncatedBinding(t *testing.T) {
+	b := newBackend(t)
+	dir, err := gocache.Open(b.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := cache.ActionID{1}
+	d := cache.Digest{OutputID: sha256.Sum256([]byte("native")), Size: 6}
+	if err := dir.Put(id[:], d.OutputID[:], d.Size, strings.NewReader("native")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.Get(t.Context(), []cache.GetItem{cache.ByOutput(d.OutputID)})
+	if err != nil || got[0].Err != nil {
+		t.Fatalf("Get = %v, %v", got, err)
+	}
+	data, err := io.ReadAll(got[0].Body)
+	got[0].Close()
+	if err != nil || string(data) != "native" {
+		t.Fatalf("read = %q, %v", data, err)
+	}
+	if err := os.Truncate(b.OutputFile(d.OutputID), 1); err != nil {
+		t.Fatal(err)
+	}
+	errs, err := b.Put(t.Context(), []cache.PutItem{cache.BindAction(cache.ActionID{2}, d)})
+	if err != nil || !errors.Is(errs[0], cache.ErrMiss) {
+		t.Fatalf("Bind = %v, %v", errs, err)
+	}
+	got, err = b.Get(t.Context(), []cache.GetItem{cache.ByAction(id)})
+	if err != nil || !errors.Is(got[0].Err, cache.ErrMiss) {
+		t.Fatalf("truncated = %v, %v", got, err)
+	}
+}
+
+func TestPutVerificationError(t *testing.T) {
+	b := newBackend(t)
+	d := cache.Digest{OutputID: sha256.Sum256([]byte("genuine")), Size: 7}
+	errs, err := b.Put(t.Context(), []cache.PutItem{cache.PutOutput(d, func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("forgery")), nil })})
+	if err != nil || !errors.Is(errs[0], disk.ErrVerify) {
+		t.Fatalf("Put = %v, %v", errs, err)
 	}
 }

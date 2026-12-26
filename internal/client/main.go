@@ -9,12 +9,12 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/breaker"
 	"github.com/yanang007/gobuildd/cache/chain"
-	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/cache/remote"
 	"github.com/yanang007/gobuildd/internal/diagnostics"
+	backend "github.com/yanang007/gobuildd/internal/legacycache"
+	"github.com/yanang007/gobuildd/internal/legacycache/disk"
 	"github.com/yanang007/gobuildd/internal/tracectx"
 	"github.com/yanang007/gobuildd/internal/tracing"
 	"github.com/yanang007/gobuildd/internal/wire"

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/executor/execserver"
+	"github.com/yanang007/gobuildd/internal/legacycache/disk"
 )
 
 func testBlobs(t *testing.T, cas *executor.CAS) *execserver.Blobs {

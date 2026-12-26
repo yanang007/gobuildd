@@ -17,10 +17,11 @@ import (
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
-// ErrMiss reports that the backend does not hold the requested action.
-// It is the only predefined error: any other error is a backend failure,
-// which callers log and degrade on (typically by treating it as a miss).
+// ErrMiss reports that the backend does not hold the requested action or output.
 var ErrMiss = errors.New("cache miss")
+
+// ErrUnsupported reports that this backend does not support the item's operation.
+var ErrUnsupported = errors.New("unsupported cache operation")
 
 // ErrRejected reports that a backend declined to store an object because
 // of its kind. It is a policy answer, not a failure. Errors carrying it are
@@ -44,11 +45,11 @@ func (e *RejectedError) Error() string {
 
 func (e *RejectedError) Is(target error) bool { return target == ErrRejected }
 
-// Object describes the output stored for one action.
+// Object describes the output stored for one key.
 type Object struct {
 	OutputID []byte    // sha256 of the output content
 	Size     int64     // output size in bytes
-	Time     time.Time // when the entry was added to the cache
+	Time     time.Time // action entry time, or output mtime for direct disk lookups
 
 	// Kind is what the content is, when the caller classified it. Put may
 	// pass it on (the remote backend declares it to the server); Get leaves
@@ -56,23 +57,12 @@ type Object struct {
 	Kind gocache.Kind
 }
 
-// PutItem is one object to store.
-type PutItem struct {
-	ActionID []byte
-	Object   Object // OutputID and Size describe the content; Time is ignored
-
-	// Open returns the content. Put calls it at most once per item, in
-	// order, when it is about to send that item, and closes what it returns,
-	// so a batch holds at most one item open at a time.
-	Open func() (io.ReadCloser, error)
-}
-
-// GetResult is the outcome of looking up one action ID.
+// GetResult is the outcome of looking up one key.
 type GetResult struct {
 	Object Object
-	// Body is the content when Err is nil. The bodies of one Get may share
-	// a single stream: the caller must read and close them in result order,
-	// and reading a body after a later one was read fails.
+	// Body is nil on a miss, error or metadata-only hit.
+	// Results may share a single stream. Read and close bodies in result
+	// order. Reading a body after a later one was read can fail.
 	Body io.ReadCloser
 	Err  error // ErrMiss on a miss
 }
@@ -85,13 +75,24 @@ func (r GetResult) Close() error {
 	return nil
 }
 
-// Backend stores outputs keyed by action ID.
+// Backend stores outputs by content hash and maps actions to outputs.
+// Implementations are safe for concurrent use. A batch preserves result order
+// but is not a transaction. Send dependent operations in separate calls.
+// An unsupported key or operation returns ErrUnsupported for just that item.
 type Backend interface {
-	// Get looks up every action ID and returns one result per ID, in order.
-	// A non-nil error is a failure of the whole call; there are no results
-	// then.
-	Get(ctx context.Context, actionIDs [][]byte) ([]GetResult, error)
+	// Get returns one result per key in order. Even a metadata-only action
+	// lookup misses if its output is unavailable. A request failure returns
+	// a nil slice and a non-nil error.
+	Get(ctx context.Context, items []GetItem) ([]GetResult, error)
 
+	// Put verifies the size and SHA-256 of new content before publishing it.
+	// Existing outputs can be reused. Replacing an action preserves its old
+	// output and all other actions until eviction.
+	//
+	// Put opens bodies at most once each, in order, just before use. It
+	// closes each body before opening the next. BindAction never opens a body
+	// and returns ErrMiss if the backend lacks content of the given size.
+	//
 	// Put stores every item and returns one error per item, in order: nil
 	// when stored, a *RejectedError when the backend refuses its kind, any
 	// other error when storing it failed. A request failure also returns a

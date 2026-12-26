@@ -7,8 +7,8 @@ import (
 	"errors"
 	"io"
 
-	"github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/executor"
+	"github.com/yanang007/gobuildd/internal/legacycache"
 )
 
 // archiveStore uses only the local backend. The real Go action ID arrives

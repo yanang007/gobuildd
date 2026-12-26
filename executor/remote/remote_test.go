@@ -16,11 +16,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yanang007/gobuildd/cache"
-	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/executor/execserver"
 	"github.com/yanang007/gobuildd/executor/remote"
+	"github.com/yanang007/gobuildd/internal/legacycache"
+	"github.com/yanang007/gobuildd/internal/legacycache/disk"
 )
 
 const token = "s3cret"

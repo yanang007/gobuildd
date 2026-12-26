@@ -7,8 +7,8 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/internal/client"
+	backend "github.com/yanang007/gobuildd/internal/legacycache"
 )
 
 // spanRemote is a remote backend that misses every get, accepts every put
