@@ -38,6 +38,7 @@ func main() {
 	}
 	build("gobuildd", "./cmd/gobuildd")
 	build("compile", "./bench/client/compile")
+	build("mini", "./bench/client/mini")
 
 	raw := microbenchmarks(dir)
 	write("micro.txt", raw)

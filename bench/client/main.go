@@ -30,33 +30,50 @@ const (
 )
 
 type scenario struct {
-	name    string
-	env     []string
-	span    bool
-	warning bool
+	name        string
+	description string
+	wrapper     string // empty for Direct
+	env         []string
+	span        bool
+	warning     bool
 }
 
 func processes(report io.Writer, dir string) {
 	const warmup, samples = 30, 300
-	// Keep these scenarios aligned with BenchmarkToolexecSetup in internal/client.
-	cases := []scenario{
-		{name: "Off"},
-		{name: "Serial", env: []string{serial}},
-		{name: "Dispatch", env: []string{dispatch}},
-		{name: "Tracing", env: []string{trace}, span: true},
-		{name: "All", env: []string{serial, dispatch, trace, rusage}, span: true},
-		{name: "InvalidSerial", env: []string{"GOBUILDD_SERIAL_PACKAGES=["}, warning: true},
-	}
+	const direct, minimal, padded, off = "Direct", "Mini", "MiniSame", "Off"
 	client := executable(dir, "gobuildd")
 	info, err := os.Stat(client)
 	check(err)
+	mini := executable(dir, "mini")
+	miniSame := executable(dir, "mini-same")
+	// Keep Mini's executable image intact. Only the on-disk length changes.
+	image, err := os.ReadFile(mini)
+	check(err)
+	padding := info.Size() - int64(len(image))
+	if padding <= 0 {
+		log.Fatal("expected mini to be smaller than gobuildd")
+	}
+	check(os.WriteFile(miniSame, append(image, make([]byte, padding)...), 0o755))
+	cases := []scenario{
+		{name: direct, description: "Run the no-op compiler alone."},
+		{name: minimal, wrapper: mini, description: "Start the compiler and wait in a minimal Go wrapper."},
+		{name: padded, wrapper: miniSame, description: "Run Mini padded with trailing zeros to match gobuildd's file size."},
+		// Keep the gobuildd scenarios aligned with BenchmarkToolexecSetup in internal/client.
+		{name: off, wrapper: client, description: "Run gobuildd with all interceptors disabled."},
+		{name: "Serial", wrapper: client, env: []string{serial}, description: "Acquire and release an uncontended compile lock."},
+		{name: "Dispatch", wrapper: client, env: []string{dispatch}, description: "Check remote dispatch rules and compile locally."},
+		{name: "Tracing", wrapper: client, env: []string{trace}, span: true, description: "Write one tool span to the local session."},
+		{name: "All", wrapper: client, env: []string{serial, dispatch, trace, rusage}, span: true, description: "Combine serial, dispatch, tracing and resource usage."},
+		{name: "InvalidSerial", wrapper: client, env: []string{"GOBUILDD_SERIAL_PACKAGES=["}, warning: true, description: "Log one invalid-rule warning and run without a lock."},
+	}
 	work, err := os.MkdirTemp(dir, "go-build")
 	check(err)
 	session := filepath.Join(dir, "session")
 	check(os.Mkdir(session, 0o700))
-	args := []string{"toolexec", executable(dir, "compile"),
-		"-o", filepath.Join(work, "b001", "_pkg_.a"), "-p", pkg,
+	compiler := executable(dir, "compile")
+	compilerArgs := []string{"-o", filepath.Join(work, "b001", "_pkg_.a"), "-p", pkg,
 		"-buildid", "benchbenchbenchbench/benchbenchbenchbench", "p.go"}
+	wrappedArgs := append([]string{"toolexec", compiler}, compilerArgs...)
 	env := append(measurementEnv(), "TOOLEXEC_IMPORTPATH="+pkg, "TRACEPARENT="+parent, "GOBUILDD_TRACE_SESSION_DIR="+session)
 	for i := range 80 {
 		env = append(env, fmt.Sprintf("VAR_%d=value", i))
@@ -66,7 +83,11 @@ func processes(report io.Writer, dir string) {
 	for i := range warmup + samples {
 		for j := range cases {
 			s := cases[(i+j)%len(cases)]
-			cmd := exec.Command(client, args...)
+			path, args := s.wrapper, wrappedArgs
+			if path == "" {
+				path, args = compiler, compilerArgs
+			}
+			cmd := exec.Command(path, args...)
 			cmd.Env = append(env, s.env...)
 			d := s.run(cmd, session)
 			if i >= warmup {
@@ -75,22 +96,41 @@ func processes(report io.Writer, dir string) {
 		}
 	}
 	data, err := json.MarshalIndent(map[string]any{
-		"client_bytes": info.Size(), "warmup": warmup, "samples": samples, "durations_ns": times,
+		"client_bytes": info.Size(), "mini_bytes": len(image), "mini_same_bytes": info.Size(),
+		"warmup": warmup, "samples": samples, "durations_ns": times,
 	}, "", "  ")
 	check(err)
 	write("process.json", data)
 
-	fmt.Fprintf(report, "## Toolexec processes\n\nClient size %d bytes. %d warm-ups and %d samples per scenario in rotating order.\n\n",
-		info.Size(), warmup, samples)
-	fmt.Fprintln(report, "| Scenario | p50 (ms) | p95 (ms) |")
-	fmt.Fprintln(report, "|---|---:|---:|")
-	for _, s := range cases {
-		t := times[s.name]
+	fmt.Fprintf(report, "## Toolexec processes\n\nMini is %d bytes. MiniSame and gobuildd are each %d bytes. %d warm-ups and %d samples per scenario in rotating order.\n\n",
+		len(image), info.Size(), warmup, samples)
+	fmt.Fprintln(report, "Parentheses show the difference in milliseconds from Direct at the same percentile.")
+	fmt.Fprintln(report)
+	fmt.Fprintln(report, "| Scenario | Description | p50 (ms) | p95 (ms) |")
+	fmt.Fprintln(report, "|---|---|---:|---:|")
+	for _, t := range times {
 		slices.Sort(t)
-		// Nearest-rank percentiles, converting from nanoseconds.
-		ms := func(p int) float64 { return float64(t[(len(t)*p-1)/100]) / float64(time.Millisecond) }
-		fmt.Fprintf(report, "| %s | %.3f | %.3f |\n", s.name, ms(50), ms(95))
 	}
+	// Nearest-rank percentiles, converting from nanoseconds.
+	ms := func(t []time.Duration, p int) float64 {
+		return float64(t[(len(t)*p-1)/100]) / float64(time.Millisecond)
+	}
+	cell := func(name string, p int) string {
+		value := ms(times[name], p)
+		if name == direct {
+			return fmt.Sprintf("%.3f", value)
+		}
+		return fmt.Sprintf("%.3f (%+.3f)", value, value-ms(times[direct], p))
+	}
+	for _, s := range cases {
+		fmt.Fprintf(report, "| %s | %s | %s | %s |\n", s.name, s.description, cell(s.name, 50), cell(s.name, 95))
+	}
+	p50 := func(name string) float64 { return ms(times[name], 50) }
+	fmt.Fprintln(report, "\n| p50 comparison | Difference (ms) |")
+	fmt.Fprintln(report, "|---|---:|")
+	fmt.Fprintf(report, "| Mini − Direct (extra wrapper process) | %.3f |\n", p50(minimal)-p50(direct))
+	fmt.Fprintf(report, "| MiniSame − Mini (file padding) | %.3f |\n", p50(padded)-p50(minimal))
+	fmt.Fprintf(report, "| Off − MiniSame (gobuildd at equal file size) | %.3f |\n", p50(off)-p50(padded))
 }
 
 func (s scenario) run(cmd *exec.Cmd, session string) time.Duration {
