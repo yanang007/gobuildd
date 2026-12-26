@@ -13,10 +13,12 @@ import (
 	"context"
 	"io"
 	"time"
+
+	"github.com/yanang007/gobuildd/executor/cas"
 )
 
 // Digest is the sha256 of a blob, 32 bytes.
-type Digest []byte
+type Digest = cas.Digest
 
 // File is one input of an action, addressed by its digest.
 type File struct {

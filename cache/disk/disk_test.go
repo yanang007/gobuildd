@@ -131,3 +131,7 @@ func TestPutVerificationError(t *testing.T) {
 		t.Fatalf("Put = %v, %v", errs, err)
 	}
 }
+
+func TestBackendWithCapacity(t *testing.T) {
+	backendtest.Run(t, func(t *testing.T) cache.Backend { return capped(t, t.TempDir(), 1<<20) })
+}
