@@ -15,7 +15,7 @@ go run ./bench/client
 The command measures the current checkout once. Save `dist/client-bench/`
 before the next run. It contains the Markdown report, environment and revision
 (`environment.txt`), raw Go benchmark records (`micro.txt`), benchstat medians
-and confidence intervals (`benchstat.csv`), and the stripped client size and
+and confidence intervals (`benchstat.csv`), and the wrapper file sizes and
 ordered nanosecond samples for each process scenario (`process.json`).
 The **client benchmarks** workflow runs the same command independently on
 Windows, macOS and Linux for the PR head or manually selected revision. Each
@@ -38,10 +38,13 @@ architecture, including arm64 on Apple Silicon.
   layers use ten 100 ms repetitions on one logical processor, one package
   at a time. The only inherited settings are the temporary directory and,
   on Windows, `SystemRoot`.
-- **Process.** Direct runs the no-op Go compiler alone. Off runs the same
-  compiler with the same arguments and environment through `gobuildd toolexec`
-  with all interceptors disabled. The other scenarios enable specific wrapper
-  features. Timing starts before launching the first process and ends when
+- **Process.** Direct runs the no-op Go compiler alone. Mini runs it through
+  a Go wrapper that forwards standard streams, starts the tool and waits.
+  MiniSame runs a copy of Mini with zeros appended to match gobuildd's file
+  size. Off runs the same compiler through `gobuildd toolexec` with all
+  interceptors disabled. These four scenarios use the same compiler arguments
+  and environment. The remaining scenarios enable specific gobuildd features.
+  Timing starts before launching the first process and ends when
   all processes have exited and their output has been collected.
   Each scenario gets 30 warm-ups and 300 measured invocations in rotating
   order. Percentiles use nearest rank.
@@ -50,18 +53,27 @@ architecture, including arm64 on Apple Silicon.
   child span. Only InvalidSerial may create a warning log, containing one
   serial configuration warning.
 
-The last column subtracts the Direct p50 from each scenario's p50 in the
-same run. The Off row estimates the cost of adding the wrapper. To estimate
-the additional cost of enabling a feature, subtract the Off p50 from that
-scenario's p50. These differences between medians can fluctuate with system
-load. Direct appears only in the process measurements because it skips setup.
+The last column of the scenario table subtracts the Direct p50 from each
+scenario's p50 in the same run. The next table breaks down Off − Direct.
+
+- **Mini − Direct** estimates the cost of adding a minimal Go wrapper process.
+- **MiniSame − Mini** measures sensitivity to extra file bytes. The padding
+  leaves the executable code unchanged and is written before timing starts.
+- **Off − MiniSame** compares gobuildd with the minimal wrapper at equal
+  file size. Differences include executable layout, package initialization
+  and wrapper logic.
+
+To estimate the additional cost of enabling a feature, subtract the Off p50
+from that scenario's p50. Differences between medians can fluctuate with
+system load. Direct, Mini and MiniSame skip gobuildd setup and appear only
+in the process measurements.
 
 Setup and process scenarios add 80 neutral `VAR_n=value` entries to a fixed
 environment. Serial takes an uncontended group lock. Dispatch enables the
 interceptor for other packages so this compile stays local. All enables
 serial, dispatch, tracing and resource usage. The runner clears inherited
-gobuildd, tracing and Go build settings, disables cgo and builds the client
-and compiler with `-trimpath -buildvcs=false -ldflags="-s -w"`.
+gobuildd, tracing and Go build settings, disables cgo and builds the client,
+Mini and compiler with `-trimpath -buildvcs=false -ldflags="-s -w"`.
 
 ## Comparing future runs
 
