@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-26
+
+### Changed
+
+- The remote executor stores finalized Go archives through the cache server's local backend. Each distinct archive uses one extra local action entry. Go's later cache put reuses the same archive bytes.
+- Upgrade the client and server together. The execute response now supplies an ordered `queries` array per output in place of the `ref` field. Blob download URLs are unchanged.
+
 ## [0.15.0] - 2026-12-24
 
 ### Added
@@ -285,6 +292,7 @@ Configuration changes break compatibility with v0.1.0.
 
 - Initial release: `gocached prog` GOCACHEPROG client and `gocached serve` HTTP cache server.
 
+[0.15.1]: https://github.com/yanang007/gobuildd/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/yanang007/gobuildd/compare/v0.14.2...v0.15.0
 [0.14.2]: https://github.com/yanang007/gobuildd/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/yanang007/gobuildd/compare/v0.14.0...v0.14.1
