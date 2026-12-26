@@ -4,6 +4,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -137,7 +138,7 @@ func Run(ctx context.Context, in io.Reader, out, errOut io.Writer, opts Options)
 	}
 	s.applySkipCommand()
 	s.localOnly = s.opts.Chain.Len() < 2
-	s.uploads = bundler.New(withDefaults(opts.Upload), func(q queued) int64 { return q.Object.Size }, s.uploadBatch)
+	s.uploads = bundler.New(withDefaults(opts.Upload), func(q queued) int64 { return q.Digest.Size }, s.uploadBatch)
 	defer func() {
 		// Stops uploads left over when Serve failed; a no-op after drain.
 		ctx, cancel := context.WithCancel(context.Background())
@@ -226,12 +227,16 @@ func (s *session) Get(ctx context.Context, actionID []byte) (cacheprog.Entry, er
 	// spans is skipped the remote may name a parent that is not recorded.
 	getSpan := s.tr.newSpanID(spanGetHit, spanGetMiss)
 	ctx = s.tr.withSpan(ctx, getSpan)
-	ids := [][]byte{actionID}
-	hit := s.opts.Chain.Get(ctx, ids)
+	id, err := backend.ParseActionID(actionID)
+	if err != nil {
+		s.stats.miss.Add(1)
+		return cacheprog.Entry{}, cacheprog.ErrMiss
+	}
+	hit := s.opts.Chain.Get(ctx, []backend.GetItem{backend.ByAction(id)})
 	// Any backend failure degrades to a miss; go will compile and put. A
 	// hit whose content could not land on local disk (e.g. a corrupted or
 	// truncated download) is a miss too.
-	f := s.opts.Chain.Fill(ctx, ids, hit)[0]
+	f := s.opts.Chain.Fill(ctx, hit)[0]
 	if f.Path == "" {
 		s.stats.miss.Add(1)
 		s.tr.recordID(spanGetMiss, getSpan, start, actionID, tracing.Status{}, s.withLocalOnly(tracing.Attr{Key: cacheResultAttr, Value: tracing.String("miss")})...)
@@ -256,30 +261,45 @@ func (s *session) Put(ctx context.Context, actionID, outputID []byte, size int64
 	s.stats.put.Add(1)
 	start := s.tr.now()
 	putSpan := s.tr.newSpanID(spanPut)
-	obj := backend.Object{OutputID: outputID, Size: size}
+	id, err := backend.ParseActionID(actionID)
+	if err != nil {
+		return "", err
+	}
+	d, err := backend.NewDigest(outputID, size)
+	if err != nil {
+		return "", err
+	}
+	// An existing output may be reused without reading the body. Classify
+	// it first so that the upload policy applies to those puts too.
 	head := gocache.NewHead(size)
-	path, err := s.opts.Chain.PutLocal(ctx, actionID, obj, io.TeeReader(body, head))
+	if err := head.Fill(body); err != nil {
+		return "", err
+	}
+	kind := head.Kind()
+	item := backend.PutAction(id, d, func() (io.ReadCloser, error) {
+		return io.NopCloser(io.MultiReader(bytes.NewReader(head.Bytes()), body)), nil
+	}).WithKind(kind)
+	path, err := s.opts.Chain.PutLocal(ctx, item)
 	if err != nil {
 		if s.tr != nil {
 			s.tr.recordID(spanPut, putSpan, start, actionID, tracing.Status{Code: tracing.StatusError, Message: err.Error()}, sizeAttr(size))
 		}
 		return "", err
 	}
-	obj.Kind = head.Kind()
-	i := obj.Kind.Index()
+	i := kind.Index()
 	result := "queued"
 	switch {
 	case s.opts.Chain.Len() < 2:
 		result = "local_only"
-	case s.skips(obj.Kind):
+	case s.skips(kind):
 		s.stats.skip.Add(1)
 		s.stats.kindSkip[i].Add(1)
 		result = "skipped"
 	default:
-		s.upload(ctx, queued{Stored: chain.Stored{ActionID: actionID, Object: obj, Path: path}, putSpan: putSpan})
+		s.upload(ctx, queued{Stored: chain.Stored{ActionID: &id, Digest: d, Kind: kind, Path: path}, putSpan: putSpan})
 	}
 	if s.tr != nil {
-		s.tr.recordID(spanPut, putSpan, start, actionID, tracing.Status{}, s.withLocalOnly(kindAttr(obj.Kind), sizeAttr(size), uploadAttr(result))...)
+		s.tr.recordID(spanPut, putSpan, start, actionID, tracing.Status{}, s.withLocalOnly(kindAttr(kind), sizeAttr(size), uploadAttr(result))...)
 	}
 	return path, nil
 }
@@ -322,7 +342,7 @@ func (s *session) upload(ctx context.Context, q queued) {
 	s.pending++
 	s.upMu.Unlock()
 	if err := s.uploads.Add(ctx, q); err != nil {
-		s.finishUpload(q.ActionID, q.Object.Kind, err)
+		s.finishUpload(q.ActionID[:], q.Kind, err)
 	}
 }
 
@@ -334,8 +354,8 @@ func (s *session) uploadBatch(ctx context.Context, batch []queued) {
 	var send, dropped []queued
 	var stored []chain.Stored
 	for _, q := range batch {
-		if s.skips(q.Object.Kind) {
-			s.finishSkip(q.Object.Kind)
+		if s.skips(q.Kind) {
+			s.finishSkip(q.Kind)
 			dropped = append(dropped, q)
 			continue
 		}
@@ -352,7 +372,7 @@ func (s *session) uploadBatch(ctx context.Context, batch []queued) {
 		defer cancel()
 		errs = s.opts.Chain.Upload(ctx, stored)
 		for i, err := range errs {
-			s.finishUpload(send[i].ActionID, send[i].Object.Kind, err)
+			s.finishUpload(send[i].ActionID[:], send[i].Kind, err)
 		}
 	}
 	s.tr.recordUpload(uploadSpan, start, send, errs, dropped)

@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
+	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/breaker"
 	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/cache/remote"
 	"github.com/yanang007/gobuildd/internal/backendtest"
-	backend "github.com/yanang007/gobuildd/internal/legacycache"
-	"github.com/yanang007/gobuildd/internal/legacycache/disk"
 	"github.com/yanang007/gobuildd/internal/server"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
@@ -31,6 +31,10 @@ func actionID(seed string) []byte {
 	return h[:]
 }
 
+func getAction(seed string) backend.GetItem {
+	return backend.ByAction(backend.ActionID(actionID(seed)))
+}
+
 func object(body string) backend.Object {
 	sum := sha256.Sum256([]byte(body))
 	return backend.Object{OutputID: sum[:], Size: int64(len(body))}
@@ -38,7 +42,7 @@ func object(body string) backend.Object {
 
 // newPair starts a server over a fresh cache dir and returns a remote client
 // for it plus the server-side cache.
-func newPair(t *testing.T) (*remote.Remote, *disk.Cache) {
+func newPair(t *testing.T) (*remote.Remote, *disk.Backend) {
 	t.Helper()
 	cache, err := disk.New(t.TempDir())
 	if err != nil {
@@ -143,7 +147,7 @@ func TestRemoteGetFromUnreachableServerIsFailureNotMiss(t *testing.T) {
 	srv.Close()
 	r := remote.New(url, nil)
 
-	if _, err := r.Get(context.Background(), [][]byte{actionID("down")}); err == nil {
+	if _, err := r.Get(context.Background(), []backend.GetItem{getAction("down")}); err == nil {
 		t.Fatal("want a failure of the whole call")
 	}
 }
@@ -175,16 +179,18 @@ func TestMixedBatchRoundTrips(t *testing.T) {
 	// A large body, an empty one, a kind the server skips, and an item
 	// whose content cannot be opened, among small ones.
 	bodies := []string{"small one", "", string(pattern(3 << 20)), "go index v2\n\x00\x00\x00\x00 an index", "small two"}
-	ids := make([][]byte, len(bodies)+1)
+	ids := make([]backend.GetItem, len(bodies)+1)
 	items := make([]backend.PutItem, len(bodies)+1)
 	for i, b := range bodies {
-		ids[i] = actionID(fmt.Sprint("mixed", i))
-		items[i] = backendtest.Item(ids[i], object(b), b)
+		id := actionID(fmt.Sprint("mixed", i))
+		ids[i] = backend.ByAction(backend.ActionID(id))
+		items[i] = backendtest.Item(id, object(b), b)
 	}
 	last := len(bodies)
-	ids[last] = actionID("unopenable")
-	items[last] = backend.PutItem{ActionID: ids[last], Object: object("x"),
-		Open: func() (io.ReadCloser, error) { return nil, errors.New("gone") }}
+	ids[last] = getAction("unopenable")
+	d, _ := object("x").Digest()
+	items[last] = backend.PutAction(backend.ActionID(actionID("unopenable")), d,
+		func() (io.ReadCloser, error) { return nil, errors.New("gone") })
 
 	errs, err := r.Put(ctx, items)
 	if err != nil {
@@ -239,7 +245,7 @@ func TestBatchGetBodiesMustBeReadInOrder(t *testing.T) {
 	if err := backendtest.Put(ctx, r, b, object("second body"), "second body"); err != nil {
 		t.Fatal(err)
 	}
-	res, err := r.Get(ctx, [][]byte{a, b})
+	res, err := r.Get(ctx, []backend.GetItem{getAction("first"), getAction("second")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,19 +285,20 @@ func TestCommitReferencesOnlyOpensMissingBodies(t *testing.T) {
 	if err := backendtest.Put(ctx, c, actionID("prior"), object(body), body); err != nil {
 		t.Fatal(err)
 	}
-	hit := backend.PutItem{ActionID: actionID("new"), Object: object(body), Open: func() (io.ReadCloser, error) {
+	d, _ := object(body).Digest()
+	hit := backend.PutAction(backend.ActionID(actionID("new")), d, func() (io.ReadCloser, error) {
 		t.Error("opened existing object")
 		return nil, errors.New("unexpected open")
-	}}
+	})
 	miss := backendtest.Item(actionID("missing"), object("other"), "other")
 	errs, err := r.Put(ctx, []backend.PutItem{hit, miss})
 	if err != nil || errs[0] != nil || errs[1] != nil {
 		t.Fatalf("mixed commit: %v %v", errs, err)
 	}
-	if _, got, e := backendtest.GetString(ctx, c, hit.ActionID); e != nil || got != body {
+	if _, got, e := backendtest.GetString(ctx, c, actionID("new")); e != nil || got != body {
 		t.Fatalf("new action: %q %v", got, e)
 	}
-	if _, got, e := backendtest.GetString(ctx, c, miss.ActionID); e != nil || got != "other" {
+	if _, got, e := backendtest.GetString(ctx, c, actionID("missing")); e != nil || got != "other" {
 		t.Fatalf("missing body: %q %v", got, e)
 	}
 }
@@ -314,8 +321,12 @@ func TestRefFallbackOnLegacyServer(t *testing.T) {
 	defer srv.Close()
 	ctx := context.Background()
 	id := actionID("legacy")
-	if err := backendtest.Put(ctx, remote.New(srv.URL, nil), id, object("old"), "old"); err != nil {
-		t.Fatal(err)
+	item := backendtest.Item(id, object("old"), "old")
+	errs, err := remote.New(srv.URL, nil).Put(ctx, []backend.PutItem{
+		backend.BindAction(backend.ActionID{1}, item.Digest()), item,
+	})
+	if err != nil || len(errs) != 2 || !errors.Is(errs[0], backend.ErrUnsupported) || errs[1] != nil {
+		t.Fatalf("legacy results = %v, %v", errs, err)
 	}
 	if _, got, err := backendtest.GetString(ctx, cache, id); err != nil || got != "old" || refs.Load() != 1 {
 		t.Fatalf("legacy put: %q %v, refs=%d", got, err, refs.Load())
@@ -338,7 +349,7 @@ func TestRefHitChecksStoredKind(t *testing.T) {
 	if !errors.Is(err, backend.ErrRejected) {
 		t.Fatalf("want refusal, got %v", err)
 	}
-	if _, _, err := cache.GetFile(ctx, id); !errors.Is(err, backend.ErrMiss) {
+	if _, _, err := backendtest.Get(ctx, cache, id); !errors.Is(err, backend.ErrMiss) {
 		t.Errorf("refused action was committed: %v", err)
 	}
 }
@@ -368,17 +379,89 @@ func TestPartialUploadFailurePreservesCompletedReferences(t *testing.T) {
 			obj.Kind = gocache.Index
 		}
 		key := actionID(s)
-		path, err := ch.PutLocal(ctx, key, obj, strings.NewReader(s))
+		item := backendtest.Item(key, obj, s)
+		path, err := ch.PutLocal(ctx, item)
 		if err != nil {
 			t.Fatal(err)
 		}
-		items = append(items, chain.Stored{ActionID: key, Object: obj, Path: path})
+		items = append(items, chain.Stored{ActionID: (*backend.ActionID)(key), Digest: item.Digest(), Kind: obj.Kind, Path: path})
 	}
+	items = append(items, chain.Stored{Digest: items[0].Digest, Path: items[0].Path})
 	got := ch.Upload(ctx, items)
-	if got[0] != nil || !errors.Is(got[1], backend.ErrRejected) || got[2] == nil {
+	if got[0] != nil || !errors.Is(got[1], backend.ErrRejected) || got[2] == nil || !errors.Is(got[3], backend.ErrUnsupported) {
 		t.Errorf("partial results: %v", got)
 	}
-	if _, err := b.Get(ctx, [][]byte{actionID("known")}); !errors.Is(err, breaker.ErrOpen) {
+	if _, err := b.Get(ctx, []backend.GetItem{getAction("known")}); !errors.Is(err, breaker.ErrOpen) {
 		t.Errorf("breaker error: %v", err)
+	}
+}
+
+func TestMixedGetMetadataSkipsOnlyItsOwnBody(t *testing.T) {
+	r, c := newPair(t)
+	for _, name := range []string{"first", "metadata", "last"} {
+		if err := backendtest.Put(t.Context(), c, actionID(name), object(name), name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := r.Get(t.Context(), []backend.GetItem{
+		getAction("first"), backend.ByOutput(backend.OutputID{1}), getAction("metadata").MetadataOnly(),
+		getAction("absent"), getAction("last"),
+	})
+	if err != nil || len(res) != 5 {
+		t.Fatal(res, err)
+	}
+	defer func() {
+		for _, hit := range res {
+			hit.Close()
+		}
+	}()
+	if !errors.Is(res[1].Err, backend.ErrUnsupported) || res[2].Err != nil || res[2].Object.Size != 8 ||
+		res[2].Body != nil || !errors.Is(res[3].Err, backend.ErrMiss) {
+		t.Fatalf("mixed get = %+v", res)
+	}
+	for _, tc := range []struct {
+		i    int
+		want string
+	}{{0, "first"}, {4, "last"}} {
+		got, err := io.ReadAll(res[tc.i].Body)
+		res[tc.i].Close()
+		if err != nil || string(got) != tc.want {
+			t.Fatalf("body %d = %q, %v", tc.i, got, err)
+		}
+	}
+}
+
+// Drain the outgoing request synchronously, including the multipart writer.
+type drainTransport struct{}
+
+func (drainTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	defer req.Body.Close()
+	if _, err := io.Copy(io.Discard, req.Body); err != nil {
+		return nil, err
+	}
+	if req.URL.Path == "/cache/batch-ref" {
+		return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+	}
+	return nil, req.Context().Err()
+}
+
+func TestCanceledUploadDoesNotOpenRemainingBodies(t *testing.T) {
+	r := remote.New("http://cache", &http.Client{Transport: drainTransport{}})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d, _ := object("pending").Digest()
+	var opened atomic.Bool
+	_, err := r.Put(ctx, []backend.PutItem{
+		backend.PutAction(backend.ActionID{1}, d, func() (io.ReadCloser, error) {
+			cancel()
+			return nil, context.Canceled
+		}),
+		backend.PutAction(backend.ActionID{2}, d, func() (io.ReadCloser, error) {
+			opened.Store(true)
+			return nil, context.Canceled
+		}),
+	})
+	if !errors.Is(err, context.Canceled) || opened.Load() {
+		t.Fatalf("canceled upload: err %v, opened remaining body %t", err, opened.Load())
 	}
 }

@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
+	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/internal/bundler"
 	"github.com/yanang007/gobuildd/internal/client"
 	"github.com/yanang007/gobuildd/internal/diagnostics"
-	backend "github.com/yanang007/gobuildd/internal/legacycache"
-	"github.com/yanang007/gobuildd/internal/legacycache/disk"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
@@ -41,7 +41,7 @@ type blockingRemote struct {
 	idle   *sync.Cond // broadcast when active drops to 0; created lazily on mu
 }
 
-func (b *blockingRemote) Get(_ context.Context, ids [][]byte) ([]backend.GetResult, error) {
+func (b *blockingRemote) Get(_ context.Context, ids []backend.GetItem) ([]backend.GetResult, error) {
 	return misses(ids), nil
 }
 
@@ -80,7 +80,7 @@ func (b *blockingRemote) cond() *sync.Cond {
 	return b.idle
 }
 
-func misses(ids [][]byte) []backend.GetResult {
+func misses(ids []backend.GetItem) []backend.GetResult {
 	res := make([]backend.GetResult, len(ids))
 	for i := range res {
 		res[i].Err = backend.ErrMiss
@@ -101,7 +101,7 @@ func readAll(items []backend.PutItem) {
 // failingRemote rejects every put.
 type failingRemote struct{}
 
-func (failingRemote) Get(_ context.Context, ids [][]byte) ([]backend.GetResult, error) {
+func (failingRemote) Get(_ context.Context, ids []backend.GetItem) ([]backend.GetResult, error) {
 	return misses(ids), nil
 }
 
@@ -329,7 +329,7 @@ type kindRemote struct {
 	calls  int
 }
 
-func (r *kindRemote) Get(_ context.Context, ids [][]byte) ([]backend.GetResult, error) {
+func (r *kindRemote) Get(_ context.Context, ids []backend.GetItem) ([]backend.GetResult, error) {
 	return misses(ids), nil
 }
 
@@ -340,9 +340,9 @@ func (r *kindRemote) Put(_ context.Context, items []backend.PutItem) ([]error, e
 	r.calls++
 	errs := make([]error, len(items))
 	for i, it := range items {
-		r.puts = append(r.puts, it.Object.Kind)
-		if r.refuse.Has(it.Object.Kind) {
-			errs[i] = &backend.RejectedError{Kind: it.Object.Kind}
+		r.puts = append(r.puts, it.Kind())
+		if r.refuse.Has(it.Kind()) {
+			errs[i] = &backend.RejectedError{Kind: it.Kind()}
 		}
 	}
 	return errs, nil
@@ -477,5 +477,47 @@ func TestRejectionsWithinOneBatchAreAllSkips(t *testing.T) {
 	}
 	if got := stats[uploadKinds]; got != "index:2/0,other:0/1" {
 		t.Fatalf("%s = %q", uploadKinds, got)
+	}
+}
+
+func TestGoGetsLocalOutputFileAndNeverTruncatesActionIDs(t *testing.T) {
+	local, err := disk.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := start(t, client.Options{Chain: chain.New(local)})
+	defer s.close()
+	const body = "local output"
+	id := s.put(body)
+	want := local.OutputFile(sha256.Sum256([]byte(body)))
+	if r := s.read(); r.Err != "" || r.DiskPath != want {
+		t.Fatalf("put: %+v", r)
+	}
+	a := sha256.Sum256([]byte(fmt.Sprint("action", id)))
+	if r := s.get(a[:]); r.Err != "" || r.DiskPath != want {
+		t.Fatalf("get: %+v", r)
+	}
+	if r := s.get(append(a[:], 1)); r.DiskPath != "" {
+		t.Fatalf("long action ID hit: %+v", r)
+	}
+}
+
+func TestGoPutOfExistingOutputRetainsKindPolicy(t *testing.T) {
+	remote := &kindRemote{}
+	c := newChain(t, remote)
+	d := backend.Digest{OutputID: sha256.Sum256([]byte(indexBody)), Size: int64(len(indexBody))}
+	path, err := c.PutLocal(t.Context(), backend.PutOutput(d, func() (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(indexBody)), nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := start(t, client.Options{Chain: c, Skip: gocache.SetOf(gocache.Index)})
+	s.put(indexBody)
+	if r := s.read(); r.Err != "" || r.DiskPath != path {
+		t.Fatalf("local put: %+v", r)
+	}
+	if stats := s.close(); stats["skip"] != "1" || len(remote.uploaded()) != 0 {
+		t.Fatalf("existing index was uploaded: %v, %v", stats, remote.uploaded())
 	}
 }

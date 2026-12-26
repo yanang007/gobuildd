@@ -12,11 +12,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	backend "github.com/yanang007/gobuildd/internal/legacycache"
+	backend "github.com/yanang007/gobuildd/cache"
 )
 
 // BodyTimeout bounds a whole Get, including reading its body, once the
@@ -43,19 +44,23 @@ var _ backend.Backend = (*Breaker)(nil)
 
 // New wraps next. Each Get must receive its response headers within timeout
 // (an unreachable or unresponsive server); reading the body is then bounded
-// by BodyTimeout instead. Put keeps the caller's deadline. After limit consecutive failures
-// (any error but backend.ErrMiss or backend.ErrRejected, from Get or Put) the
-// breaker opens for good.
+// by BodyTimeout instead. Put keeps the caller's deadline. After limit
+// consecutive request failures the breaker opens for good. Per-item
+// results do not count as failures.
 func New(next backend.Backend, limit int, timeout time.Duration) *Breaker {
 	tripped, trip := context.WithCancel(context.Background())
 	return &Breaker{next: next, limit: int64(limit), timeout: timeout, tripped: tripped, trip: trip}
 }
 
+// answered reports outcomes that confirm a working backend. A batch of
+// only local errors leaves the consecutive failure count unchanged.
+func answered(err error) bool {
+	return err == nil || errors.Is(err, backend.ErrMiss) || errors.Is(err, backend.ErrRejected) || errors.Is(err, backend.ErrTooLarge)
+}
+
 // record updates the failure count with the outcome of one call.
 func (b *Breaker) record(err error) {
-	// Misses, refused kinds and oversized batches are answers from a
-	// working backend.
-	if err == nil || errors.Is(err, backend.ErrMiss) || errors.Is(err, backend.ErrRejected) || errors.Is(err, backend.ErrTooLarge) {
+	if answered(err) {
 		b.failures.Store(0)
 		return
 	}
@@ -76,7 +81,7 @@ func (b *Breaker) guard(ctx context.Context) (context.Context, func()) {
 // Get implements backend.Backend. One call counts as one outcome: a failed
 // call is a failure; a successful one is recorded when its bodies are
 // read, a clean end as a success and any other read error as a failure.
-func (b *Breaker) Get(ctx context.Context, actionIDs [][]byte) ([]backend.GetResult, error) {
+func (b *Breaker) Get(ctx context.Context, items []backend.GetItem) ([]backend.GetResult, error) {
 	if b.open.Load() {
 		return nil, ErrOpen
 	}
@@ -86,7 +91,7 @@ func (b *Breaker) Get(ctx context.Context, actionIDs [][]byte) ([]backend.GetRes
 	ctx, cancel := context.WithTimeout(ctx, BodyTimeout)
 	done := func() { cancel(); release() }
 	headers := time.AfterFunc(b.timeout, cancel)
-	res, err := b.next.Get(ctx, actionIDs)
+	res, err := b.next.Get(ctx, items)
 	if !headers.Stop() {
 		for _, r := range res {
 			r.Close()
@@ -106,7 +111,12 @@ func (b *Breaker) Get(ctx context.Context, actionIDs [][]byte) ([]backend.GetRes
 		}
 	}
 	if g.open == 0 {
-		b.record(nil)
+		for _, r := range res {
+			if answered(r.Err) {
+				b.record(nil)
+				break
+			}
+		}
 		done()
 	}
 	return res, nil
@@ -170,8 +180,7 @@ func (gb *guardedBody) Close() error {
 	return err
 }
 
-// Put implements backend.Backend. Only a failure of the whole call counts;
-// per-item results are answers from a reachable backend.
+// Put implements backend.Backend. Only request failures trip the breaker.
 func (b *Breaker) Put(ctx context.Context, items []backend.PutItem) ([]error, error) {
 	if b.open.Load() {
 		return nil, ErrOpen
@@ -179,6 +188,8 @@ func (b *Breaker) Put(ctx context.Context, items []backend.PutItem) ([]error, er
 	ctx, release := b.guard(ctx)
 	defer release()
 	errs, err := b.next.Put(ctx, items)
-	b.record(err)
+	if err != nil || slices.ContainsFunc(errs, answered) {
+		b.record(err)
+	}
 	return errs, err
 }

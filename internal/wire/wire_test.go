@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	backend "github.com/yanang007/gobuildd/internal/legacycache"
+	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/internal/wire"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
@@ -120,7 +120,11 @@ func (m *memServer) put(w http.ResponseWriter, r *http.Request) {
 }
 
 func item(id []byte, obj backend.Object, body io.Reader) backend.PutItem {
-	return backend.PutItem{ActionID: id, Object: obj, Open: func() (io.ReadCloser, error) { return io.NopCloser(body), nil }}
+	d, err := obj.Digest()
+	if err != nil {
+		panic(err)
+	}
+	return backend.PutAction(backend.ActionID(id), d, func() (io.ReadCloser, error) { return io.NopCloser(body), nil }).WithKind(obj.Kind)
 }
 
 func put(t *testing.T, c *http.Client, base string, items ...backend.PutItem) ([]error, error) {

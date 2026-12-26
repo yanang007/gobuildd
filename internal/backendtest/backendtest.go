@@ -5,18 +5,17 @@ package backendtest
 import (
 	"context"
 	"io"
-	"strings"
 
-	backend "github.com/yanang007/gobuildd/internal/legacycache"
+	backend "github.com/yanang007/gobuildd/cache"
 )
 
 // Item returns a put item whose content is body.
 func Item(actionID []byte, obj backend.Object, body string) backend.PutItem {
-	return backend.PutItem{
-		ActionID: actionID,
-		Object:   obj,
-		Open:     func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(body)), nil },
+	d, err := obj.Digest()
+	if err != nil {
+		panic(err)
 	}
+	return backend.PutAction(backend.ActionID(actionID), d, openString(body)).WithKind(obj.Kind)
 }
 
 // Put stores one object in b and returns its error, or the whole call's.
@@ -31,7 +30,7 @@ func Put(ctx context.Context, b backend.Backend, actionID []byte, obj backend.Ob
 // Get looks up one action ID in b and returns its object and content, or
 // the error of the item or of the whole call.
 func Get(ctx context.Context, b backend.Backend, actionID []byte) (backend.Object, io.ReadCloser, error) {
-	res, err := b.Get(ctx, [][]byte{actionID})
+	res, err := b.Get(ctx, []backend.GetItem{backend.ByAction(backend.ActionID(actionID))})
 	if err != nil {
 		return backend.Object{}, nil, err
 	}

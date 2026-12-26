@@ -18,11 +18,11 @@ import (
 	"testing"
 	"time"
 
+	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/cache/remote"
 	"github.com/yanang007/gobuildd/internal/backendtest"
-	backend "github.com/yanang007/gobuildd/internal/legacycache"
-	"github.com/yanang007/gobuildd/internal/legacycache/disk"
 
 	"github.com/yanang007/gobuildd/internal/server"
 	"github.com/yanang007/gobuildd/internal/wire"
@@ -39,7 +39,7 @@ func startServer(t *testing.T, cfg server.MetricsConfig, opts ...server.Option) 
 	return startOver(t, cfg, cache, opts...)
 }
 
-func startOver(t *testing.T, cfg server.MetricsConfig, cache *disk.Cache, opts ...server.Option) *httptest.Server {
+func startOver(t *testing.T, cfg server.MetricsConfig, cache *disk.Backend, opts ...server.Option) *httptest.Server {
 	t.Helper()
 	h, stop := server.StartMetrics(cfg, server.New(chain.New(cache), opts...))
 	srv := httptest.NewServer(h)
@@ -100,7 +100,7 @@ func exercise(t *testing.T, srv *httptest.Server) {
 	if err != nil || errs[0] != nil || errs[1] == nil {
 		t.Fatalf("put = %v, %v", errs, err)
 	}
-	res, err := r.Get(ctx, [][]byte{actionID("a"), actionID("nope")})
+	res, err := r.Get(ctx, []backend.GetItem{backend.ByAction(backend.ActionID(actionID("a"))), backend.ByAction(backend.ActionID(actionID("nope")))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,14 +161,13 @@ func TestLocalWriteFailureIsErrorAndNotAVerifyFailure(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, out[:2]), nil, 0o666); err != nil {
 		t.Fatal(err)
 	}
-	// A malformed output ID is a client error, but not a verification failure.
-	bad := backend.Object{OutputID: []byte("short"), Size: 4}
-	errs, err := remote.New(srv.URL, nil).Put(context.Background(), []backend.PutItem{
-		backendtest.Item(actionID("io"), plainObject("valid body"), "valid body"),
-		backendtest.Item(actionID("bad"), bad, "body"),
-	})
-	if err != nil || errs[0] == nil || errs[1] == nil {
-		t.Fatalf("put = %v, %v; want two item failures", errs, err)
+	// Send a malformed output ID directly over HTTP. A typed backend
+	// request can only represent IDs of the right length.
+	bad := rawPart("bad", "body", "")
+	bad.header[wire.HeaderOutputID] = "abcd"
+	status, res := putRaw(t, srv.URL, rawPart("io", "valid body", ""), bad)
+	if status != http.StatusOK || len(res) != 2 || res[0].Result != wire.ResultError || res[1].Result != wire.ResultRejected {
+		t.Fatalf("put = %d, %v; want two item failures", status, res)
 	}
 
 	_, body := do(t, http.MethodGet, srv.URL+"/metrics", nil, "")

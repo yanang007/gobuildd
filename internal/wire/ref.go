@@ -9,7 +9,7 @@ import (
 	"io"
 	"net/http"
 
-	backend "github.com/yanang007/gobuildd/internal/legacycache"
+	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
@@ -31,7 +31,9 @@ type reference struct {
 func NewRefRequest(ctx context.Context, base string, items []backend.PutItem) (*http.Request, error) {
 	refs := make([]reference, len(items))
 	for i, it := range items {
-		refs[i] = reference{hex.EncodeToString(it.ActionID), hex.EncodeToString(it.Object.OutputID), it.Object.Size, it.Object.Kind}
+		action, _ := it.ActionID()
+		d := it.Digest()
+		refs[i] = reference{hex.EncodeToString(action[:]), hex.EncodeToString(d.OutputID[:]), d.Size, it.Kind()}
 	}
 	data, err := json.Marshal(refs)
 	if err != nil {

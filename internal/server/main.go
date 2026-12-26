@@ -18,9 +18,10 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/executor"
 	"github.com/yanang007/gobuildd/executor/execserver"
-	"github.com/yanang007/gobuildd/internal/legacycache/disk"
+	legacydisk "github.com/yanang007/gobuildd/internal/legacycache/disk"
 	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
@@ -95,7 +96,7 @@ func Run(ctx context.Context, ready func(net.Addr)) error {
 // with the client tool span's name and attributes plus CPU and peak memory.
 // Neither interceptor writes to the compile's stdout or stderr, which go back
 // to the client.
-func newExecutor(cfg Config, host *disk.Cache, tp trace.TracerProvider) (http.Handler, *execMetrics, error) {
+func newExecutor(cfg Config, host *disk.Backend, tp trace.TracerProvider) (http.Handler, *execMetrics, error) {
 	dir := cfg.ExecDir
 	if dir == "" {
 		dir = filepath.Join(filepath.Dir(host.Dir()), "gobuildd-exec")
@@ -139,7 +140,7 @@ func newExecutor(cfg Config, host *disk.Cache, tp trace.TracerProvider) (http.Ha
 	}
 	adm, demand := execserver.NewAdmission(cfg.exec.capacity), cfg.exec.demand
 	log.Printf("gobuildd-server: executor capacity %s", adm.Capacity())
-	blobs, err := execserver.NewBlobs(host, cas)
+	blobs, err := execserver.NewBlobs(&legacydisk.Cache{Backend: host}, cas)
 	if err != nil {
 		return nil, nil, err
 	}

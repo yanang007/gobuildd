@@ -5,10 +5,10 @@ import (
 	"errors"
 	"testing"
 
+	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/chain"
+	"github.com/yanang007/gobuildd/cache/disk"
 	"github.com/yanang007/gobuildd/envx"
-	backend "github.com/yanang007/gobuildd/internal/legacycache"
-	"github.com/yanang007/gobuildd/internal/legacycache/disk"
 	"github.com/yanang007/gobuildd/internal/procx"
 )
 
@@ -16,7 +16,7 @@ import (
 // whether the chain was replaced.
 type stubBackend struct{}
 
-func (stubBackend) Get(_ context.Context, ids [][]byte) ([]backend.GetResult, error) {
+func (stubBackend) Get(_ context.Context, ids []backend.GetItem) ([]backend.GetResult, error) {
 	r := make([]backend.GetResult, len(ids))
 	for i := range r {
 		r[i].Err = backend.ErrMiss

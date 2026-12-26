@@ -1,10 +1,10 @@
 // Package chain implements the cache flow shared by the client and the
 // server over an ordered list of cache backends, one batch at a time:
 //
-//   - Get finds, for each action ID, the first backend that hits and records
+//   - Get finds, for each key, the first backend that hits and records
 //     its index.
-//   - Fill writes each hit back to the backends before it, [0, index), and
-//     returns the local path of its content.
+//   - Fill writes content hits back to the backends before them,
+//     [0, index), and returns their local paths.
 //   - PutLocal stores an object go produced on local disk; Upload then
 //     copies a batch of stored objects to every other backend, each of
 //     which reads the local files on its own, concurrently.
@@ -22,18 +22,19 @@ import (
 	"os"
 	"sync"
 
-	backend "github.com/yanang007/gobuildd/internal/legacycache"
-	"github.com/yanang007/gobuildd/internal/legacycache/disk"
+	backend "github.com/yanang007/gobuildd/cache"
+	"github.com/yanang007/gobuildd/cache/disk"
+	"github.com/yanang007/gobuildd/protocol/gocache"
 )
 
 // Chain is an ordered list of backends whose first element is local disk.
 type Chain struct {
-	local    *disk.Cache
+	local    *disk.Backend
 	backends []backend.Backend // backends[0] == local
 }
 
 // New returns a chain that looks in local first, then in rest, in order.
-func New(local *disk.Cache, rest ...backend.Backend) *Chain {
+func New(local *disk.Backend, rest ...backend.Backend) *Chain {
 	return &Chain{local: local, backends: append([]backend.Backend{local}, rest...)}
 }
 
@@ -41,16 +42,16 @@ func New(local *disk.Cache, rest ...backend.Backend) *Chain {
 func (c *Chain) Len() int { return len(c.backends) }
 
 // Local returns the local disk backend, which is always backends[0].
-func (c *Chain) Local() *disk.Cache { return c.local }
+func (c *Chain) Local() *disk.Backend { return c.local }
 
-// Hit is the result of Get for one action ID.
+// Hit is the result of Get for one key.
 type Hit struct {
-	Err    error          // backend.ErrMiss when no backend hits
+	Err    error          // backend.ErrMiss if every backend missed
 	Index  int            // index of the backend that hit; 0 is local
 	Object backend.Object // object as recorded by that backend
 
-	path string        // local path, set when Index == 0
-	body io.ReadCloser // content, set when Index > 0; consumed by Fill
+	key  backend.GetItem
+	body io.ReadCloser // remote content, consumed by Fill when requested
 }
 
 // Close releases the hit's content without filling it.
@@ -61,38 +62,48 @@ func (h Hit) Close() error {
 	return nil
 }
 
-// Get returns one hit per action ID, in order, each from the first backend
-// that has it. Each backend is asked once, for the IDs still missing. A
-// failing backend is skipped like a miss. The hits must be passed to Fill,
-// or closed, in order.
-func (c *Chain) Get(ctx context.Context, actionIDs [][]byte) []Hit {
-	hits := make([]Hit, len(actionIDs))
-	var missing []int
-	for i, id := range actionIDs {
-		obj, path, err := c.local.GetFile(ctx, id)
-		if err != nil {
-			hits[i].Err = backend.ErrMiss
-			missing = append(missing, i)
-			continue
-		}
-		hits[i] = Hit{Index: 0, Object: obj, path: path}
+// Get returns one hit per key, in order. Each backend is asked once for
+// the remaining keys. Local hits need only metadata to locate the file.
+// A later hit takes precedence over a failure. Without a hit, the last
+// non-miss error is retained. Pass the hits to Fill, or close them, in order.
+func (c *Chain) Get(ctx context.Context, items []backend.GetItem) []Hit {
+	hits := make([]Hit, len(items))
+	missing := make([]int, len(items))
+	for i := range items {
+		missing[i] = i
 	}
-	for b := 1; b < len(c.backends) && len(missing) > 0; b++ {
-		ids := make([][]byte, len(missing))
-		for j, i := range missing {
-			ids[j] = actionIDs[i]
+	for b, next := range c.backends {
+		if len(missing) == 0 {
+			break
 		}
-		res, err := c.backends[b].Get(ctx, ids)
+		batch := make([]backend.GetItem, len(missing))
+		for j, i := range missing {
+			batch[j] = items[i]
+			if b == 0 {
+				batch[j] = batch[j].MetadataOnly()
+			}
+		}
+		res, err := next.Get(ctx, batch)
 		if err != nil {
+			for _, i := range missing {
+				hits[i].Err = err
+			}
+			if ctx.Err() != nil {
+				break
+			}
 			continue
 		}
-		still := missing[:0:0]
+		still := missing[:0]
 		for j, i := range missing {
-			if res[j].Err != nil {
+			r := res[j]
+			if r.Err != nil {
+				if hits[i].Err == nil || !errors.Is(r.Err, backend.ErrMiss) {
+					hits[i].Err = r.Err
+				}
 				still = append(still, i)
 				continue
 			}
-			hits[i] = Hit{Index: b, Object: res[j].Object, body: res[j].Body}
+			hits[i] = Hit{Index: b, Object: r.Object, body: r.Body, key: items[i]}
 		}
 		missing = still
 	}
@@ -102,10 +113,10 @@ func (c *Chain) Get(ctx context.Context, actionIDs [][]byte) []Hit {
 // Filled is the result of Fill for one hit.
 type Filled struct {
 	// Path is the local path of the content, empty when the hit was a miss
-	// or could not be written locally.
+	// or could not be written locally, or only metadata was requested.
 	Path string
-	// Err is why Path is empty, or, with a non-empty Path, a write-back to
-	// an intermediate backend that failed; the local copy is still valid.
+	// Err reports a lookup or write failure. A non-empty Path is valid
+	// even when a write-back to an intermediate backend failed.
 	Err error
 }
 
@@ -113,28 +124,43 @@ type Filled struct {
 // returns where its content is on local disk. It consumes every hit, in
 // order. The local write verifies size and sha256 against the output ID,
 // so a corrupted download never reaches disk.
-func (c *Chain) Fill(ctx context.Context, actionIDs [][]byte, hits []Hit) []Filled {
+func (c *Chain) Fill(ctx context.Context, hits []Hit) []Filled {
 	out := make([]Filled, len(hits))
 	// back[b] lists the objects to write back to backend b.
 	back := make([][]Stored, len(c.backends))
 	for i, h := range hits {
-		switch {
-		case h.Err != nil:
+		if h.Err != nil {
 			out[i].Err = h.Err
-		case h.Index == 0:
-			out[i].Path = h.path
-		default:
-			err := c.local.PutReader(ctx, actionIDs[i], h.Object, h.body)
-			h.body.Close()
-			if err != nil {
-				out[i].Err = err
-				continue
-			}
-			path := c.local.OutputFile(h.Object.OutputID)
-			out[i].Path = path
-			for b := 1; b < h.Index; b++ {
-				back[b] = append(back[b], Stored{ActionID: actionIDs[i], Object: h.Object, Path: path, index: i})
-			}
+			continue
+		}
+		d, err := h.Object.Digest()
+		if id, ok := h.key.OutputID(); ok && err == nil && id != d.OutputID {
+			err = disk.ErrVerify
+		}
+		if err != nil || !h.key.WantsBody() {
+			h.Close()
+			out[i].Err = err
+			continue
+		}
+		if h.Index == 0 {
+			out[i].Path = c.local.OutputFile(d.OutputID)
+			continue
+		}
+		stored := Stored{Digest: d, Kind: h.Object.Kind, index: i}
+		if action, ok := h.key.ActionID(); ok {
+			stored.ActionID = &action
+		}
+		// Fill owns the body even when cancellation prevents Put from opening it.
+		out[i].Path, out[i].Err = c.PutLocal(ctx, stored.item(func() (io.ReadCloser, error) {
+			return io.NopCloser(h.body), nil
+		}))
+		h.Close()
+		if out[i].Err != nil {
+			continue
+		}
+		stored.Path = out[i].Path
+		for b := 1; b < h.Index; b++ {
+			back[b] = append(back[b], stored)
 		}
 	}
 	for b, errs := range c.propagate(ctx, back) {
@@ -148,23 +174,33 @@ func (c *Chain) Fill(ctx context.Context, actionIDs [][]byte, hits []Hit) []Fill
 	return out
 }
 
-// PutLocal stores body as the output of actionID in the local backend only
-// and returns its path. go hands over one object at a time as a stream, so
-// local puts are not batched.
-func (c *Chain) PutLocal(ctx context.Context, actionID []byte, obj backend.Object, body io.Reader) (string, error) {
-	if err := c.local.PutReader(ctx, actionID, obj, body); err != nil {
+// PutLocal writes one item to local disk and returns its native path.
+func (c *Chain) PutLocal(ctx context.Context, item backend.PutItem) (string, error) {
+	errs, err := c.local.Put(ctx, []backend.PutItem{item})
+	if err != nil {
 		return "", err
 	}
-	return c.local.OutputFile(obj.OutputID), nil
+	if errs[0] != nil {
+		return "", errs[0]
+	}
+	return c.local.OutputFile(item.Digest().OutputID), nil
 }
 
 // Stored is an object already on local disk, as PutLocal or Fill left it.
 type Stored struct {
-	ActionID []byte
-	Object   backend.Object
+	ActionID *backend.ActionID // nil for a standalone output
+	Digest   backend.Digest
+	Kind     gocache.Kind
 	Path     string
 
 	index int // position in the caller's batch, for Fill
+}
+
+func (s Stored) item(open func() (io.ReadCloser, error)) backend.PutItem {
+	if s.ActionID == nil {
+		return backend.PutOutput(s.Digest, open).WithKind(s.Kind)
+	}
+	return backend.PutAction(*s.ActionID, s.Digest, open).WithKind(s.Kind)
 }
 
 // Upload stores items, already on local disk, in every non-local backend
@@ -215,12 +251,7 @@ func (c *Chain) propagate(ctx context.Context, batches [][]Stored) [][]error {
 func putStored(ctx context.Context, b backend.Backend, items []Stored) []error {
 	put := make([]backend.PutItem, len(items))
 	for i, it := range items {
-		path := it.Path
-		put[i] = backend.PutItem{
-			ActionID: it.ActionID,
-			Object:   it.Object,
-			Open:     func() (io.ReadCloser, error) { return os.Open(path) },
-		}
+		put[i] = it.item(func() (io.ReadCloser, error) { return os.Open(it.Path) })
 	}
 	errs, err := b.Put(ctx, put)
 	if err != nil && errs == nil {

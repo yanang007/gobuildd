@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
+	backend "github.com/yanang007/gobuildd/cache"
 	"github.com/yanang007/gobuildd/cache/breaker"
 	"github.com/yanang007/gobuildd/cache/remote"
 	"github.com/yanang007/gobuildd/internal/backendtest"
-	backend "github.com/yanang007/gobuildd/internal/legacycache"
 	"github.com/yanang007/gobuildd/internal/wire"
 )
 
@@ -280,7 +280,7 @@ func TestBodyReadFailuresTripBreaker(t *testing.T) {
 // rejectingBackend refuses every put by kind.
 type rejectingBackend struct{ puts atomic.Int64 }
 
-func (r *rejectingBackend) Get(context.Context, [][]byte) ([]backend.GetResult, error) {
+func (r *rejectingBackend) Get(context.Context, []backend.GetItem) ([]backend.GetResult, error) {
 	return []backend.GetResult{{Err: backend.ErrMiss}}, nil
 }
 
@@ -311,11 +311,61 @@ func TestRejectionsDoNotTripBreaker(t *testing.T) {
 	next := &rejectingBackend{}
 	b := breaker.New(next, 3, time.Second)
 	for i := 0; i < 5; i++ {
-		if err := backendtest.Put(context.Background(), b, actionID("r"), backend.Object{}, ""); !errors.Is(err, backend.ErrRejected) {
+		if err := backendtest.Put(context.Background(), b, actionID("r"), backend.Object{OutputID: actionID("out")}, ""); !errors.Is(err, backend.ErrRejected) {
 			t.Fatalf("put %d: %v, want the rejection passed through", i, err)
 		}
 	}
 	if n := next.puts.Load(); n != 5 {
 		t.Fatalf("breaker opened after rejections: only %d of 5 puts reached the backend", n)
+	}
+}
+
+func TestUnsupportedItemsDoNotContactServerOrTripBreaker(t *testing.T) {
+	url, hits := missServer(t)
+	b := breaker.New(remote.New(url, nil), 1, time.Second)
+	d := backend.Digest{OutputID: backend.OutputID{1}}
+	for range 2 {
+		res, err := b.Get(t.Context(), []backend.GetItem{backend.ByOutput(d.OutputID)})
+		if err != nil || len(res) != 1 || !errors.Is(res[0].Err, backend.ErrUnsupported) {
+			t.Fatalf("Get = %v, %v", res, err)
+		}
+		errs, err := b.Put(t.Context(), []backend.PutItem{backend.PutOutput(d, func() (io.ReadCloser, error) {
+			t.Error("opened unsupported output")
+			return nil, errors.New("unexpected open")
+		})})
+		if err != nil || len(errs) != 1 || !errors.Is(errs[0], backend.ErrUnsupported) {
+			t.Fatalf("Put = %v, %v", errs, err)
+		}
+	}
+	if _, _, err := backendtest.Get(t.Context(), b, actionID("miss")); !errors.Is(err, backend.ErrMiss) || hits.Load() != 1 {
+		t.Fatalf("action Get = %v after %d requests", err, hits.Load())
+	}
+}
+
+func TestLocalResultsDoNotResetTransportFailures(t *testing.T) {
+	url, hits := countingServer(t, http.StatusInternalServerError)
+	b := breaker.New(remote.New(url, nil), 2, time.Second)
+	ctx := t.Context()
+	action := []backend.GetItem{backend.ByAction(backend.ActionID{1})}
+	if _, err := b.Get(ctx, action); err == nil {
+		t.Fatal("first request succeeded")
+	}
+	d := backend.Digest{OutputID: backend.OutputID{1}}
+	res, err := b.Get(ctx, []backend.GetItem{backend.ByOutput(d.OutputID)})
+	if err != nil || !errors.Is(res[0].Err, backend.ErrUnsupported) {
+		t.Fatal(res, err)
+	}
+	errs, err := b.Put(ctx, []backend.PutItem{backend.PutOutput(d, func() (io.ReadCloser, error) {
+		t.Error("opened unsupported output")
+		return nil, errors.New("unexpected open")
+	})})
+	if err != nil || !errors.Is(errs[0], backend.ErrUnsupported) {
+		t.Fatal(errs, err)
+	}
+	if _, err := b.Get(ctx, action); err == nil {
+		t.Fatal("second request succeeded")
+	}
+	if _, err := b.Get(ctx, action); !errors.Is(err, breaker.ErrOpen) || hits.Load() != 2 {
+		t.Fatalf("after two transport failures: %v, server got %d requests", err, hits.Load())
 	}
 }
