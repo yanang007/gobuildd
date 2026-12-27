@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.3] - 2026-12-27
+
+### Changed
+
+- `gobuildd prog` batches small writes from the Base64 decoder to reduce file and SHA-256 calls when storing large archives. `GOBUILDD_WRITE_BUFFER_BYTES` limits the buffer to 16 MiB per concurrent put by default. Set it to `0` to disable buffering. [#205](https://github.com/yanang007/gobuildd/pull/205)
+
 ## [0.15.2] - 2026-12-26
 
 ### Changed
@@ -300,6 +306,7 @@ Configuration changes break compatibility with v0.1.0.
 
 - Initial release: `gocached prog` GOCACHEPROG client and `gocached serve` HTTP cache server.
 
+[0.15.3]: https://github.com/yanang007/gobuildd/compare/v0.15.2...v0.15.3
 [0.15.2]: https://github.com/yanang007/gobuildd/compare/v0.15.1...v0.15.2
 [0.15.1]: https://github.com/yanang007/gobuildd/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/yanang007/gobuildd/compare/v0.14.2...v0.15.0
