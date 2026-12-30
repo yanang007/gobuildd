@@ -142,6 +142,17 @@ func checkInstalledClient(t *testing.T, dir string, want []byte) {
 	}
 }
 
+func clientSetup(out string) string {
+	var commands []string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "$env:GO") || strings.HasPrefix(line, "export GO") {
+			commands = append(commands, line)
+		}
+	}
+	return strings.Join(commands, "\n")
+}
+
 func TestInstallClient(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "custom bin")
 	data, err := os.ReadFile(gobuilddBin)
@@ -155,19 +166,46 @@ func TestInstallClient(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		wrapper = filepath.Join(dir, "gobuildd-mock", "compile.exe")
 	}
-	var commands []string
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "$env:GO") || strings.HasPrefix(line, "export GO") {
-			commands = append(commands, line)
-		}
-	}
-	setup := strings.Join(commands, "\n")
+	setup := clientSetup(out)
 	for _, s := range []string{"GOCACHEPROG", exe, "prog", "GOFLAGS", "-trimpath", "-toolexec=", wrapper} {
 		if !strings.Contains(setup, s) {
 			t.Fatalf("missing %q in setup: %s", s, out)
 		}
 	}
+	buildWithSetup(t, setup)
+}
+
+func TestInstallWindowsDefaultSettings(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows PowerShell settings")
+	}
+	data, err := os.ReadFile(gobuilddBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := releaseMirror(t, "0.12.0", "gobuildd", data)
+	for _, name := range []string{"Local", "Local Data"} {
+		t.Run(name, func(t *testing.T) {
+			local := filepath.Join(t.TempDir(), name)
+			t.Setenv("LOCALAPPDATA", local)
+			dir := filepath.Join(local, `Programs\gobuildd\bin`)
+			t.Setenv("PATH", dir+";"+os.Getenv("PATH"))
+			out := install(t, "", url, "VERSION=0.12.0", "NO_MODIFY_PATH=1")
+			const wrapper = `$env:LOCALAPPDATA\Programs\gobuildd\bin\gobuildd-mock\compile.exe`
+			setup := clientSetup(out)
+			if !strings.Contains(setup, `$env:GOCACHEPROG="gobuildd prog"`) || !strings.Contains(setup, wrapper) {
+				t.Fatalf("unexpected setup: %s", out)
+			}
+			if !strings.ContainsAny(local, " \t") && !strings.Contains(setup, `$env:GOFLAGS="-trimpath -toolexec=`+wrapper+`"`) {
+				t.Fatalf("unexpected GOFLAGS: %s", setup)
+			}
+			buildWithSetup(t, setup)
+		})
+	}
+}
+
+func buildWithSetup(t *testing.T, setup string) {
+	t.Helper()
 	buildScript := setup + "\ngo build -o out tiny.go"
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
