@@ -36,8 +36,9 @@
     if ($version -notmatch '^\d+\.\d+\.\d+([-+][\w.+-]+)?$') { throw "Invalid version: $version" }
     $archive = "${bin}_${version}_windows_$arch.zip"
     $base = "$repo/releases/download/v$version"
+    $defaultBin = 'Programs\gobuildd\bin'
     $dir = $env:INSTALL_DIR
-    if (!$dir) { $dir = Join-Path $env:LOCALAPPDATA 'Programs\gobuildd\bin' }
+    if (!$dir) { $dir = Join-Path $env:LOCALAPPDATA $defaultBin }
     $dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dir)
     $exe = Join-Path $dir "$bin.exe"
 
@@ -140,8 +141,19 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr hwnd, uint m
         }
 
         Write-Output 'Configure Go in this PowerShell session:'
-        Write-Output ('$env:GOCACHEPROG = ''"{0}" prog''' -f $exe.Replace("'", "''"))
-        Write-Output ('$env:GOFLAGS = ''{0}''' -f $flags.Replace("'", "''"))
+        $client = Get-Command gobuildd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($client -and $client.Path -eq $exe) {
+            Write-Output '$env:GOCACHEPROG="gobuildd prog"'
+        } else {
+            Write-Output ('$env:GOCACHEPROG = ''"{0}" prog''' -f $exe.Replace("'", "''"))
+        }
+        # Expand LOCALAPPDATA when the user runs the command. Keep custom and short paths literal.
+        if (!$env:INSTALL_DIR -and $flags.Contains($dir)) {
+            $flags = $flags.Replace($dir, '$env:LOCALAPPDATA\' + $defaultBin)
+            Write-Output ('$env:GOFLAGS="{0}"' -f $flags.Replace('"', '`"'))
+        } else {
+            Write-Output ('$env:GOFLAGS = ''{0}''' -f $flags.Replace("'", "''"))
+        }
     }
     Write-Output "More configuration: $homeURL"
 }

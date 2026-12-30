@@ -54,7 +54,16 @@ curl -fsSL https://github.com/yanang007/gobuildd/releases/latest/download/instal
   | VERSION=v1.2.3 INSTALL_DIR="$HOME/.local/bin" sh
 ```
 
-The default Windows install needs no administrator privileges. It adds the install directory to your user and current PowerShell session `PATH` once, even across upgrades. Setting `INSTALL_DIR` or `NO_MODIFY_PATH=1` leaves both unchanged. The printed client commands use absolute paths and work outside `PATH`.
+The default Windows install needs no administrator privileges. It adds the install directory to your user and current PowerShell session `PATH` once, even across upgrades. Setting `INSTALL_DIR` or `NO_MODIFY_PATH=1` leaves both unchanged.
+
+For a default Windows client install (v0.12.0 or later), the printed commands typically look like this
+
+```powershell
+$env:GOCACHEPROG="gobuildd prog"
+$env:GOFLAGS="-trimpath -toolexec=$env:LOCALAPPDATA\Programs\gobuildd\bin\gobuildd-mock\compile.exe"
+```
+
+Use the commands printed by the installer. It prints the full path in `GOCACHEPROG` if `PATH` doesn't resolve `gobuildd` to the installed client. It also adjusts `GOFLAGS` for custom directories and paths with spaces.
 
 ### Use
 

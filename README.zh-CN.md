@@ -54,7 +54,16 @@ curl -fsSL https://github.com/yanang007/gobuildd/releases/latest/download/instal
   | VERSION=v1.2.3 INSTALL_DIR="$HOME/.local/bin" sh
 ```
 
-Windows 默认安装无需管理员权限。脚本会把安装目录加入当前用户和当前 PowerShell 会话的 `PATH`，重复安装不会重复添加。指定 `INSTALL_DIR` 或设置 `NO_MODIFY_PATH=1` 时，脚本保留原有 `PATH`。客户端的配置命令使用绝对路径，安装目录不在 `PATH` 中也能用。
+Windows 默认安装无需管理员权限。脚本会把安装目录加入当前用户和当前 PowerShell 会话的 `PATH`，重复安装不会重复添加。指定 `INSTALL_DIR` 或设置 `NO_MODIFY_PATH=1` 时，脚本保留原有 `PATH`。
+
+在 Windows 上按默认方式安装 v0.12.0 或更高版本的客户端时，脚本通常会打印以下命令。
+
+```powershell
+$env:GOCACHEPROG="gobuildd prog"
+$env:GOFLAGS="-trimpath -toolexec=$env:LOCALAPPDATA\Programs\gobuildd\bin\gobuildd-mock\compile.exe"
+```
+
+请以安装脚本实际打印的命令为准。如果通过 `PATH` 找不到 `gobuildd` 或找到的是其他版本，脚本会在 `GOCACHEPROG` 中使用本次安装的完整路径。安装目录为自定义路径或包含空格时，脚本也会相应调整 `GOFLAGS`。
 
 ### 使用
 
