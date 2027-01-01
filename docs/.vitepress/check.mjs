@@ -78,7 +78,7 @@ for (const file of files) {
     }
   }
 }
-const docsSite = 'https://gobiuldd.clind.tech/'
+const docsSite = 'https://gobuildd.clind.tech/'
 for (const path of ['../README.md', '../README.zh-CN.md', '../CHANGELOG.md']) {
   const markdown = read(path)
   const targets = [
