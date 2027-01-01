@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="840" viewBox="76 24 840 840" role="img" aria-labelledby="title" stroke-linejoin="round" stroke-linecap="round">
+  <title id="title">GoBuild.d · Remote cache</title>
+  <defs>
+    <linearGradient id="sky" x2="100%" y2="42%"><stop offset="0" stop-color="#2365F5"/><stop offset="0.5" stop-color="#1299FC"/><stop offset="1" stop-color="#23D8E6"/></linearGradient>
+    <linearGradient id="cloud" x2="10%" y2="100%"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#F3FAFF"/></linearGradient>
+    <linearGradient id="node" x2="100%" y2="100%"><stop offset="0" stop-color="#284D75"/><stop offset="1" stop-color="#172F50"/></linearGradient>
+    <linearGradient id="link" x2="100%" y2="100%"><stop offset="0" stop-color="#41C7FF"/><stop offset="1" stop-color="#2399F7"/></linearGradient>
+    <linearGradient id="cache" x2="100%" y2="100%"><stop offset="0" stop-color="#159DFE"/><stop offset="1" stop-color="#0666F1"/></linearGradient>
+    <linearGradient id="tiles" x2="100%" y2="0%"><stop offset="0" stop-color="#005AE3"/><stop offset="0.5" stop-color="#1386FD"/><stop offset="1" stop-color="#005AE3"/></linearGradient>
+    <linearGradient id="wind" x2="100%" y2="0%"><stop offset="0" stop-color="#9FECFF"/><stop offset="1" stop-color="#138BFE"/></linearGradient>
+    <linearGradient id="fur" x2="65%" y2="100%"><stop offset="0" stop-color="#76EDFB"/><stop offset="0.5" stop-color="#48D3F1"/><stop offset="1" stop-color="#1BADD9"/></linearGradient>
+    <linearGradient id="paw" x2="100%" y2="100%"><stop offset="0" stop-color="#FFEAC1"/><stop offset="1" stop-color="#FFCE81"/></linearGradient>
+    <linearGradient id="lid" x2="100%" y2="100%"><stop offset="0" stop-color="#334D6C"/><stop offset="1" stop-color="#162E4B"/></linearGradient>
+    <path id="hammer" fill="white" d="M46 49L70 25Q67 18 58 18Q55 17 59 15C69 8 81 10 90 19L95 24L99 23L105 29L94 41L87 35L88 32L85 29L79 35L78 34L55 58Q54 59 52 58L46 52Q45 51 46 49Z"/>
+    <g id="builder">
+      <rect width="148" height="114" rx="16" fill="url(#node)"/>
+      <path stroke="white" stroke-width="4" d="M0 70H148"/>
+      <g fill="#61E881">
+        <circle cx="100" cy="92" r="7.8"/>
+        <circle cx="126" cy="92" r="7.8"/>
+      </g>
+      <use href="#hammer"/>
+    </g>
+  </defs>
+  <g id="remote-cache">
+    <path fill="url(#sky)" d="M265 566C102 566 63 385 195 312C202 236 271 173 357 176C438 35 665 38 725 198C902 219 949 514 702 549L266 566Z"/>
+    <path fill="url(#cloud)" d="M268 524C149 524 118 388 235 333C232 254 305 197 385 214C449 80 646 84 687 233C855 207 881 467 703 494L508 524Z"/>
+    <path fill="none" stroke="url(#link)" stroke-width="15" d="M358 328V373Q358 394 379 394H679Q699 394 699 373V328M534 285V373"/>
+    <use href="#builder" transform="translate(292 244) scale(0.9)"/>
+    <use href="#builder" transform="translate(460 188)"/>
+    <use href="#builder" transform="translate(632 244) scale(0.9)"/>
+    <g stroke="white" stroke-width="7">
+      <path fill="url(#tiles)" d="M441 421H629V454Q629 463 617 469L552 498Q535 505 518 498L453 469Q441 463 441 454Z"/>
+      <path fill="url(#tiles)" d="M441 387H629V421Q629 430 617 436L552 465Q535 472 518 465L453 436Q441 430 441 421Z"/>
+      <path fill="url(#cache)" d="M518 347Q535 340 552 347L617 376Q641 387 617 399L552 428Q535 435 518 428L453 399Q429 387 453 376Z"/>
+    </g>
+    <path fill="white" d="M554 357L510 389L533 391L518 416L563 383L541 381Z"/>
+  </g>
+  <g id="motion" fill="url(#wind)">
+    <path d="M295 632Q223 632 269 621Q285 617 331 614L466 603Q479 602 471 614L461 629Q458 633 450 633Z"/>
+    <path d="M201 710Q146 709 190 697Q203 693 254 689L412 677Q430 676 419 690L406 705Q402 710 392 710Z"/>
+    <path d="M297 746Q257 744 295 737L377 726Q391 724 383 734L376 743Q373 746 365 746Z"/>
+    <ellipse cx="602" cy="799" rx="147" ry="10" fill="#389BE9" opacity=".27"/>
+  </g>
+  <g id="gopher" stroke="#061E35" stroke-width="9" fill="url(#fur)">
+    <path fill="url(#paw)" d="M470 698C440 702 387 737 404 760Q415 777 446 758L493 726ZM637 740C671 777 721 774 735 747Q745 723 720 721L686 720Z"/>
+    <path d="M742 496C773 463 814 500 785 535Z"/>
+    <path fill="#061E35" stroke="none" d="M762 495Q782 488 786 510L779 516Z"/>
+    <path d="M571 534C527 589 463 659 459 699C452 779 610 795 691 719C730 681 754 637 781 591C830 502 709 429 590 501Z"/>
+    <path stroke="none" fill="#00A7D3" opacity=".43" d="M476 733Q504 761 579 752C672 742 713 657 772 582C746 651 685 756 584 763Q516 767 476 733Z"/>
+    <path d="M600 503C582 477 543 484 538 512C534 532 550 547 567 546"/>
+    <path fill="#061E35" stroke="none" d="M563 519C563 504 587 506 588 524C588 534 582 527 574 527Q563 527 563 519Z"/>
+    <g fill="white" stroke-width="5.5">
+      <ellipse cx="668" cy="540" rx="46" ry="43"/>
+      <ellipse cx="768" cy="542" rx="37" ry="39"/>
+      <path d="M712 589L710 613Q710 617 716 617H731Q735 617 736 612L740 589Z"/>
+      <path d="M725 592L722 617" fill="none" stroke-width="4"/>
+      <path d="M725 564C706 563 692 575 698 588C702 598 716 598 726 591C745 605 758 588 751 574Q744 563 725 564Z" fill="url(#paw)"/>
+    </g>
+    <g fill="#061E35" stroke="none">
+      <ellipse cx="691" cy="539" rx="12.5" ry="13"/>
+      <ellipse cx="781" cy="540" rx="10.7" ry="12"/>
+      <path d="M713 566C715 553 746 551 746 566C746 579 710 582 713 566Z"/>
+    </g>
+    <g id="laptop" stroke="none">
+      <path fill="#143452" d="M657 683H771L766 706H661Q645 705 649 690Q650 683 657 683Z"/>
+      <path fill="url(#lid)" stroke="#527691" stroke-width="1.5" d="M707 705L752 604Q756 595 767 595H870Q887 595 880 611L843 695Q839 705 827 705Z"/>
+      <path fill="none" stroke="white" stroke-width="8.5" stroke-linecap="butt" stroke-linejoin="miter" d="M792 636L775 648L786 662M821 636L833 649L815 662M816 626L793 671"/>
+    </g>
+    <path fill="url(#paw)" d="M603 649C611 634 626 637 643 644L674 657C705 673 683 705 659 695L617 677Q596 668 603 649Z"/>
+  </g>
+</svg>

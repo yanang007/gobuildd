@@ -1,0 +1,50 @@
+services:
+  gobuildd-server:
+    build:
+      context: .
+      args:
+        GO_VERSION: ${GO_VERSION:-1.25.12}
+    environment:
+      GOBUILDD_TOKEN: ${GOBUILDD_TOKEN:-local-demo}
+      GOBUILDD_METRICS_PULL: "1"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - build-data:/data
+
+  alloy:
+    image: grafana/alloy:v1.21.3
+    command: ["run", "--storage.path=/var/lib/alloy", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /:/host:ro
+      - alloy-data:/var/lib/alloy
+
+  prometheus:
+    image: prom/prometheus:v3.9.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-remote-write-receiver
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - metrics-data:/prometheus
+
+  grafana:
+    image: grafana/grafana:12.3.3
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-local-demo}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/gobuildd.json
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+
+volumes:
+  build-data:
+  metrics-data:
+  alloy-data:
+  grafana-data:

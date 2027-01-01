@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="840" viewBox="-14 -21 868 868" role="img" aria-labelledby="title" stroke-linejoin="round" stroke-linecap="round">
+  <title id="title">GoBuild.d · Build workflow</title>
+  <defs>
+    <linearGradient id="sky" x2="100%" y2="42%"><stop offset="0" stop-color="#2365F5"/><stop offset="0.5" stop-color="#1299FC"/><stop offset="1" stop-color="#23D8E6"/></linearGradient>
+    <linearGradient id="cloud" x2="10%" y2="100%"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#F3FAFF"/></linearGradient>
+    <linearGradient id="node" x2="100%" y2="100%"><stop offset="0" stop-color="#284D75"/><stop offset="1" stop-color="#172F50"/></linearGradient>
+    <linearGradient id="link" x2="100%" y2="100%"><stop offset="0" stop-color="#41C7FF"/><stop offset="1" stop-color="#2399F7"/></linearGradient>
+    <linearGradient id="cache" x2="100%" y2="100%"><stop offset="0" stop-color="#159DFE"/><stop offset="1" stop-color="#0666F1"/></linearGradient>
+    <linearGradient id="wind" x2="100%" y2="0%"><stop offset="0" stop-color="#9FECFF"/><stop offset="1" stop-color="#138BFE"/></linearGradient>
+    <linearGradient id="fur" x2="65%" y2="100%"><stop offset="0" stop-color="#76EDFB"/><stop offset="0.5" stop-color="#48D3F1"/><stop offset="1" stop-color="#1BADD9"/></linearGradient>
+    <linearGradient id="paw" x2="100%" y2="100%"><stop offset="0" stop-color="#FFEAC1"/><stop offset="1" stop-color="#FFCE81"/></linearGradient>
+    <path id="hammer" fill="white" d="M46 49L70 25Q67 18 58 18Q55 17 59 15C69 8 81 10 90 19L95 24L99 23L105 29L94 41L87 35L88 32L85 29L79 35L78 34L55 58Q54 59 52 58L46 52Q45 51 46 49Z"/>
+    <g id="face" stroke="#061E35" stroke-width="7">
+      <g fill="white">
+        <ellipse cx="-27" cy="-22" rx="37.5" ry="37"/>
+        <ellipse cx="57" cy="-18" rx="44" ry="42"/>
+        <path d="M-15 19V42Q-15 49-8 49H7Q15 49 15 42V19Z"/>
+        <path d="M0 24V48" stroke-width="5"/>
+      </g>
+      <path fill="url(#paw)" d="M0 2C-21-3-32 12-25 23Q-17 34 0 25C16 34 33 24 26 12Q21 2 0 2Z"/>
+      <g fill="#061E35" stroke="none">
+        <ellipse cx="-46" cy="-31" rx="12" ry="11.5"/>
+        <ellipse cx="30" cy="-25" rx="12" ry="11.5"/>
+        <ellipse rx="15" ry="11.5"/>
+      </g>
+    </g>
+    <g id="ear">
+      <path fill="url(#fur)" d="M0 0C16-23 56-17 56 13C56 33 40 45 18 44"/>
+      <path fill="#061E35" stroke="none" d="M15 13C17 0 39 0 38 14C37 22 24 21 20 19Q15 18 15 13Z"/>
+    </g>
+    <g id="task">
+      <rect x="-50" y="-32" width="100" height="64" rx="15"/>
+      <use href="#hammer" transform="scale(.75) translate(-75 -35)"/>
+    </g>
+    <rect id="junction" x="-28" y="-28" width="56" height="56" rx="8" transform="rotate(45)" fill="url(#cache)"/>
+  </defs>
+  <g id="workflow">
+    <path fill="url(#sky)" d="M103 236C119 161 188 108 273 114C360-38 593-17 644 134C802 148 885 419 683 511C590 553 564 507 419 530C225 561 51 514 33 377C25 316 50 266 103 236Z"/>
+    <path fill="url(#cloud)" d="M131 254C145 182 211 132 293 149C370 3 565 22 613 166C762 161 834 424 673 480C593 507 534 493 403 509C226 524 78 485 68 369C63 316 84 277 131 254Z"/>
+    <g fill="none" stroke="url(#link)" stroke-width="11">
+      <path d="M132 316H174Q196 316 196 296V223Q196 202 218 202H608Q630 202 630 223V296Q630 316 652 316H700"/>
+      <path d="M174 316Q196 316 196 336V393Q196 414 218 414H608Q630 414 630 393V336Q630 316 652 316"/>
+      <path d="M174 316C202 316 201 281 227 281H598C625 281 620 316 652 316M174 316C202 316 201 347 227 347H598C625 347 620 316 652 316"/>
+    </g>
+    <use href="#junction" x="132" y="316"/>
+    <use href="#junction" transform="translate(700 314) scale(1.3)"/>
+    <path fill="none" stroke="#61E841" stroke-width="15" d="M678 314L694 330L721 301"/>
+    <g fill="url(#node)">
+      <use href="#task" x="282" y="202"/>
+      <use href="#task" x="414" y="202"/>
+      <use href="#task" x="546" y="202"/>
+    </g>
+    <circle cx="580" cy="185" r="9.5" fill="#FF9500"/>
+    <g fill="url(#cache)">
+      <use href="#task" transform="translate(413 281) scale(1.13 .9)"/>
+      <use href="#task" transform="translate(413 348) scale(1.13 .9)"/>
+      <use href="#task" transform="translate(413 415) scale(1.13 .9)"/>
+    </g>
+  </g>
+  <g fill="url(#wind)">
+    <path d="M250 615Q298 607 450 598L458 626Q331 628 251 622Q234 619 250 615Z"/>
+    <path d="M145 676Q216 666 411 649Q424 648 416 659L397 681Q393 687 386 687Q218 688 145 684Q122 682 145 676Z"/>
+    <path d="M242 722L377 708Q387 707 381 716L371 728Q368 732 360 732L242 729Q224 726 242 722Z"/>
+  </g>
+  <ellipse cx="543" cy="796" rx="195" ry="19" fill="#389BE9" opacity=".5"/>
+  <g id="baton" fill="none">
+    <path stroke="#061E35" stroke-width="23" d="M339 477L421 582"/>
+    <path stroke="#145A8C" stroke-width="9" d="M339 477L421 582"/>
+    <path stroke="white" stroke-width="11" d="M339 477L352 494"/>
+    <path stroke="#00CDE9" stroke-width="8" d="M266 486Q278 459 311 454M286 494Q294 476 313 471"/>
+  </g>
+  <g id="gopher" stroke="#061E35" stroke-width="9.5">
+    <path fill="url(#paw)" d="M458 740C375 762 387 823 459 785L496 763ZM640 736C731 773 682 824 608 769Z"/>
+    <path fill="url(#fur)" d="M506 526C469 492 525 445 556 488Z"/>
+    <path fill="url(#fur)" d="M694 555C699 595 685 625 672 688C659 750 622 786 548 786C455 786 421 728 445 656C462 610 482 550 505 516C537 468 623 471 671 511"/>
+    <use href="#ear" transform="translate(667 514) rotate(-7)"/>
+    <use href="#face" transform="translate(567 563) rotate(12) scale(1.04)"/>
+    <g fill="url(#paw)">
+      <path d="M463 600L433 570C409 546 384 575 407 601Q421 618 446 631C463 640 478 615 463 600Z"/>
+      <path d="M675 619L721 589C743 575 762 601 736 623Q712 644 685 656C663 665 652 635 675 619Z"/>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="840" viewBox="-18 0 840 840" role="img" aria-labelledby="title" stroke-linejoin="round" stroke-linecap="round">
+  <title id="title">GoBuild.d · Build observability</title>
+  <defs>
+    <linearGradient id="sky" x2="100%" y2="42%"><stop offset="0" stop-color="#2365F5"/><stop offset="0.5" stop-color="#1299FC"/><stop offset="1" stop-color="#23D8E6"/></linearGradient>
+    <linearGradient id="cloud" x2="10%" y2="100%"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#F3FAFF"/></linearGradient>
+    <linearGradient id="node" x2="100%" y2="100%"><stop offset="0" stop-color="#284D75"/><stop offset="1" stop-color="#172F50"/></linearGradient>
+    <linearGradient id="cache" x2="100%" y2="100%"><stop offset="0" stop-color="#159DFE"/><stop offset="1" stop-color="#0666F1"/></linearGradient>
+    <linearGradient id="link" x2="100%" y2="100%"><stop offset="0" stop-color="#41C7FF"/><stop offset="1" stop-color="#2399F7"/></linearGradient>
+    <linearGradient id="wind" x2="100%" y2="0%"><stop offset="0" stop-color="#9FECFF"/><stop offset="1" stop-color="#138BFE"/></linearGradient>
+    <linearGradient id="fur" x2="65%" y2="100%"><stop offset="0" stop-color="#76EDFB"/><stop offset="0.5" stop-color="#48D3F1"/><stop offset="1" stop-color="#1BADD9"/></linearGradient>
+    <linearGradient id="paw" x2="100%" y2="100%"><stop offset="0" stop-color="#FFEAC1"/><stop offset="1" stop-color="#FFCE81"/></linearGradient>
+    <g id="face" stroke="#061E35" stroke-width="7">
+      <g fill="white">
+        <ellipse cx="-27" cy="-22" rx="37.5" ry="37"/>
+        <ellipse cx="57" cy="-18" rx="44" ry="42"/>
+        <path d="M-15 19V42Q-15 49-8 49H7Q15 49 15 42V19Z"/>
+        <path d="M0 24V48" stroke-width="5"/>
+      </g>
+      <path fill="url(#paw)" d="M0 2C-21-3-32 12-25 23Q-17 34 0 25C16 34 33 24 26 12Q21 2 0 2Z"/>
+      <g fill="#061E35" stroke="none">
+        <ellipse cx="-46" cy="-31" rx="12" ry="11.5"/>
+        <ellipse cx="30" cy="-25" rx="12" ry="11.5"/>
+        <ellipse rx="15" ry="11.5"/>
+      </g>
+    </g>
+    <g id="ear">
+      <path fill="url(#fur)" d="M0 0C16-23 56-17 56 13C56 33 40 45 18 44"/>
+      <path fill="#061E35" stroke="none" d="M15 13C17 0 39 0 38 14C37 22 24 21 20 19Q15 18 15 13Z"/>
+    </g>
+    <g id="speed" fill="url(#wind)">
+      <path d="M277 634Q332 628 405 623C423 621 424 647 407 647L276 643Q254 641 277 634Z"/>
+      <path d="M221 690Q291 683 450 671C474 669 472 702 451 702L221 698Q195 696 221 690Z"/>
+      <path d="M326 733Q362 727 453 721C471 720 472 745 455 745L326 741Q307 739 326 733Z"/>
+    </g>
+    <linearGradient id="focus">
+      <stop stop-color="#FF7700"/><stop offset="1" stop-color="#FF9500"/>
+    </linearGradient>
+    <rect id="event" x="-11" y="-11" width="22" height="22" rx="4" transform="rotate(45)" fill="white"/>
+    <path id="spark" d="M0-25C5-25 1-6 24-3Q29 0 24 3C5 7 5 24 0 25C-5 25-3 6-24 3Q-29 0-24-3C-5-6-5-25 0-25Z" fill="#FFAC00"/>
+    <clipPath id="lens"><circle cx="373" cy="451" r="98"/></clipPath>
+  </defs>
+  <g id="waterfall">
+    <rect x="13" y="63" width="771" height="508" rx="119" fill="url(#sky)"/>
+    <rect x="45" y="95" width="707" height="444" rx="87" fill="url(#cloud)"/>
+    <path d="M112 169V206Q112 211 117 211H183V308Q183 315 190 315H287M183 263H251M215 315V430Q215 437 222 437H265" fill="none" stroke="url(#link)" stroke-width="8"/>
+    <rect x="80" y="132" width="635" height="45" rx="22.5" fill="url(#node)"/>
+    <rect x="152" y="191" width="336" height="38" rx="19" fill="url(#cache)"/>
+    <rect x="224" y="245" width="161" height="34" rx="17" fill="#00C6E7"/>
+    <rect x="252" y="293" width="401" height="39" rx="19.5" fill="#0666F1"/>
+    <rect x="405" y="397" width="230" height="36" rx="18" fill="#0088CE"/>
+    <rect x="229" y="421" width="115" height="39" rx="19" fill="url(#focus)"/>
+    <use href="#event" x="519" y="154"/>
+    <use href="#event" x="576" y="312"/>
+    <use href="#event" x="593" y="414"/>
+  </g>
+  <use href="#speed"/>
+  <ellipse cx="608" cy="783" rx="154" ry="13" fill="#389BE9" opacity=".65"/>
+  <g id="gopher" stroke="#061E35" stroke-width="9">
+    <path fill="url(#paw)" d="M541 703C468 724 483 780 537 758L585 734ZM738 689C818 720 797 779 742 750L698 724Z"/>
+    <path fill="url(#fur)" d="M510 507C506 460 558 446 576 483L548 513Z"/>
+    <path fill="url(#fur)" d="M704 552C716 622 769 650 744 710C714 782 564 773 519 689C489 634 470 566 498 517C529 462 629 461 680 511"/>
+    <use href="#ear" transform="translate(675 514) rotate(-11)"/>
+    <use href="#face" transform="translate(550 552) rotate(13)"/>
+  </g>
+  <g id="magnifier">
+    <path d="M428 535L515 660" fill="none" stroke="#122E4B" stroke-width="41"/>
+    <rect x="-21" y="0" width="42" height="156" rx="19" transform="translate(433 555) rotate(-35)" fill="url(#node)" stroke="#061E35" stroke-width="9"/>
+    <circle cx="373" cy="451" r="110" fill="#A9E7FF" stroke="url(#node)" stroke-width="17"/>
+    <g clip-path="url(#lens)">
+      <path d="M270 426H475V478H270Z" fill="url(#focus)"/>
+      <use href="#event" transform="translate(404 452) scale(1.25)"/>
+    </g>
+    <path d="M307 403Q327 373 362 369" fill="none" stroke="white" stroke-width="13"/>
+    <use href="#spark" x="479" y="348"/>
+    <use href="#spark" transform="translate(507 379) scale(.55)"/>
+  </g>
+  <g stroke="#061E35" stroke-width="9" fill="url(#paw)">
+    <ellipse cx="452" cy="614" rx="21" ry="30" transform="rotate(-23 452 614)"/>
+    <path d="M520 626L557 635C586 640 586 677 557 676Q533 676 513 669C484 661 488 620 520 626Z"/>
+  </g>
+</svg>

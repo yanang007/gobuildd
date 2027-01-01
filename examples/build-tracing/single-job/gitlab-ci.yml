@@ -1,0 +1,13 @@
+build-and-lint:
+  image: golang:1.25
+  variables:
+    GOBUILDD_TRACE_KEY: $CI_JOB_ID
+    GIT_REF: $CI_COMMIT_REF_NAME
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.intra:4318
+    OTEL_SERVICE_NAME: $CI_PROJECT_PATH
+    GOBUILDD_TRACE_URL_TEMPLATE: https://jaeger.intra/trace/{trace_id}
+  before_script:
+    - curl -fsSL https://github.com/yanang007/gobuildd/releases/latest/download/install.sh | sh
+    - go install honnef.co/go/tools/cmd/staticcheck@latest
+  script:
+    - sh ci/build-and-lint.sh
