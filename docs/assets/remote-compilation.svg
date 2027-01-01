@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="840" viewBox="0 0 840 840" role="img" aria-labelledby="title" stroke-linejoin="round" stroke-linecap="round">
+  <title id="title">GoBuild.d · Remote compilation</title>
+  <defs>
+    <linearGradient id="sky" x2="100%" y2="42%"><stop offset="0" stop-color="#2365F5"/><stop offset="0.5" stop-color="#1299FC"/><stop offset="1" stop-color="#23D8E6"/></linearGradient>
+    <linearGradient id="cloud" x2="10%" y2="100%"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#F3FAFF"/></linearGradient>
+    <linearGradient id="node" x2="100%" y2="100%"><stop offset="0" stop-color="#284D75"/><stop offset="1" stop-color="#172F50"/></linearGradient>
+    <linearGradient id="cache" x2="100%" y2="100%"><stop offset="0" stop-color="#159DFE"/><stop offset="1" stop-color="#0666F1"/></linearGradient>
+    <linearGradient id="wind" x2="100%" y2="0%"><stop offset="0" stop-color="#9FECFF"/><stop offset="1" stop-color="#138BFE"/></linearGradient>
+    <linearGradient id="fur" x2="65%" y2="100%"><stop offset="0" stop-color="#76EDFB"/><stop offset="0.5" stop-color="#48D3F1"/><stop offset="1" stop-color="#1BADD9"/></linearGradient>
+    <linearGradient id="paw" x2="100%" y2="100%"><stop offset="0" stop-color="#FFEAC1"/><stop offset="1" stop-color="#FFCE81"/></linearGradient>
+    <path id="hammer" fill="white" d="M46 49L70 25Q67 18 58 18Q55 17 59 15C69 8 81 10 90 19L95 24L99 23L105 29L94 41L87 35L88 32L85 29L79 35L78 34L55 58Q54 59 52 58L46 52Q45 51 46 49Z"/>
+    <g id="builder">
+      <rect width="148" height="114" rx="16" fill="url(#node)"/>
+      <path stroke="white" stroke-width="4" d="M0 70H148"/>
+      <g fill="#61E881">
+        <circle cx="100" cy="92" r="7.8"/>
+        <circle cx="126" cy="92" r="7.8"/>
+      </g>
+      <use href="#hammer"/>
+    </g>
+    <g id="face" stroke="#061E35" stroke-width="7">
+      <g fill="white">
+        <ellipse cx="-27" cy="-22" rx="37.5" ry="37"/>
+        <ellipse cx="57" cy="-18" rx="44" ry="42"/>
+        <path d="M-15 19V42Q-15 49-8 49H7Q15 49 15 42V19Z"/>
+        <path d="M0 24V48" stroke-width="5"/>
+      </g>
+      <path fill="url(#paw)" d="M0 2C-21-3-32 12-25 23Q-17 34 0 25C16 34 33 24 26 12Q21 2 0 2Z"/>
+      <g fill="#061E35" stroke="none">
+        <ellipse cx="-46" cy="-31" rx="12" ry="11.5"/>
+        <ellipse cx="30" cy="-25" rx="12" ry="11.5"/>
+        <ellipse rx="15" ry="11.5"/>
+      </g>
+    </g>
+    <g id="ear">
+      <path fill="url(#fur)" d="M0 0C16-23 56-17 56 13C56 33 40 45 18 44"/>
+      <path fill="#061E35" stroke="none" d="M15 13C17 0 39 0 38 14C37 22 24 21 20 19Q15 18 15 13Z"/>
+    </g>
+    <rect id="tooth" x="-17" y="-78" width="34" height="43" rx="8"/>
+    <g id="parcel">
+      <path id="box" d="M-55-14Q-55-23-46-27L-8-43Q0-46 8-43L46-27Q55-23 55-14V18Q55 26 46 30L7 46Q0 49-8 46L-47 28Q-55 25-55 16Z"/>
+      <path d="M-52-21L0 1L52-21Q52-23 44-27L8-42Q0-46-8-42L-46-26Z" fill="white" opacity=".23"/>
+      <path d="M0 1L52-21V20Q52 25 46 28L5 45L0 46Z" fill="white" opacity=".12"/>
+      <path d="M-52-21L0 1L52-21M0 1V45" stroke="#061E35" stroke-width="5" stroke-linecap="butt" opacity=".24" fill="none"/>
+      <path d="M-26-35L-10-42L36-15V2L19 9V-8Z" fill="white" opacity=".94"/>
+      <use href="#box" fill="none" stroke="#0B2B47" stroke-width="7"/>
+    </g>
+    <g id="streaks" fill="url(#wind)">
+      <path d="M-41 23L-4-7C4-13 11-4 4 1L-38 26Q-47 30-41 23Z"/>
+      <path d="M-34 44L12 8C23 2 29 11 20 17L-30 47Q-43 54-34 44Z"/>
+    </g>
+  </defs>
+  <g id="executor">
+    <path fill="url(#sky)" d="M182 483C36 471 14 312 137 248C147 176 207 117 294 123C371-16 602-11 652 162C827 213 805 477 591 483Z"/>
+    <path fill="url(#cloud)" d="M188 450C90 448 55 327 170 269C173 201 231 144 314 157C375 24 593 25 621 192C763 206 772 436 586 450Z"/>
+    <g transform="translate(524 181)" fill="#0084FF">
+      <use href="#tooth"/>
+      <use href="#tooth" transform="rotate(45)"/>
+      <use href="#tooth" transform="rotate(90)"/>
+      <use href="#tooth" transform="rotate(135)"/>
+      <use href="#tooth" transform="rotate(180)"/>
+      <use href="#tooth" transform="rotate(225)"/>
+      <use href="#tooth" transform="rotate(270)"/>
+      <use href="#tooth" transform="rotate(315)"/>
+      <circle r="62"/>
+      <circle r="34" fill="#FAFCFF"/>
+    </g>
+    <rect x="264" y="170" width="286" height="193" rx="35" fill="white"/>
+    <use href="#builder" transform="translate(268 174) scale(1.88 1.625)"/>
+  </g>
+  <g id="transfer">
+    <path fill="url(#cache)" d="M355 368C240 379 191 506 175 595L162 593Q155 592 159 600L181 631Q186 637 191 631L217 601Q221 595 215 595L199 596C205 531 265 401 355 368Z"/>
+    <path fill="url(#cache)" stroke="white" stroke-width="3" paint-order="stroke" d="M277 632C403 596 458 448 432 391L419 397Q412 399 414 391L426 359Q428 354 434 356L465 373Q473 379 464 381L452 383C498 469 401 642 277 632Z"/>
+    <use href="#streaks" x="395" y="490"/>
+    <use href="#streaks" transform="translate(160 514) rotate(10) scale(.8)"/>
+    <use href="#parcel" x="459" y="453" fill="#FF8900"/>
+    <use href="#parcel" x="228" y="510" fill="#008BFF"/>
+    <circle cx="254" cy="526" r="24" fill="#55DF55"/>
+    <path d="M243 527L251 534L264 518" stroke="white" stroke-width="7" fill="none"/>
+    <use href="#builder" transform="translate(89 637) scale(1.36 1.2)"/>
+  </g>
+  <ellipse cx="618" cy="794" rx="130" ry="14" fill="#3888EC" opacity=".65"/>
+  <g fill="url(#wind)">
+    <path d="M725 682Q750 685 785 704Q735 694 724 691Q717 684 725 682Z"/>
+    <path d="M732 706Q763 711 799 731Q754 720 731 715Q723 708 732 706Z"/>
+  </g>
+  <g id="gopher" stroke="#061E35" stroke-width="8">
+    <path fill="url(#paw)" d="M563 738C507 798 560 818 593 756ZM696 710C771 746 732 797 664 739Z"/>
+    <path fill="url(#paw)" d="M531 596L499 551C481 530 458 550 478 580L516 623Z"/>
+    <path fill="url(#fur)" d="M544 505C538 467 575 458 590 486Z"/>
+    <path fill="url(#fur)" d="M699 572C672 642 713 648 702 702C691 756 600 786 547 740C496 697 496 599 529 521C549 467 640 479 687 539"/>
+    <use href="#ear" transform="translate(684 539) rotate(5) scale(.78)"/>
+    <use href="#face" transform="translate(572 544) rotate(17) scale(.88)"/>
+    <path fill="url(#paw)" d="M571 619Q546 597 525 587C502 577 492 601 512 620Q533 637 554 644"/>
+    <path d="M453 585Q457 607 475 618M437 599Q441 618 457 626" fill="none" stroke-width="7"/>
+  </g>
+</svg>

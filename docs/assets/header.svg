@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="288" viewBox="0 0 1280 288" stroke-linejoin="round" role="img" aria-labelledby="title">
+  <title id="title">GoBuild.d — Go Build Distributed</title>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="0.2"><stop stop-color="#08263F"/><stop offset=".66" stop-color="#081E36"/><stop offset="1" stop-color="#073652"/></linearGradient>
+    <pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="13" cy="13" r="1.4" fill="#7CDFFB" opacity=".16"/></pattern>
+    <radialGradient id="glow"><stop stop-color="#2BAFDA" stop-opacity=".42"/><stop offset="1" stop-color="#14749B" stop-opacity="0"/></radialGradient>
+    <g id="circuit" fill="none" stroke="#33BCD9" stroke-width="2">
+      <path d="M0 76H74L116 118H159M0 110H40L90 160H134M0 216H46L76 186H173"/>
+      <circle cx="164" cy="118" r="5"/><circle cx="139" cy="160" r="5"/>
+      <circle cx="178" cy="186" r="5" fill="#FFBD36" stroke="none"/>
+    </g>
+  </defs>
+  <rect width="1280" height="288" rx="28" fill="url(#bg)"/>
+  <rect width="1280" height="288" rx="28" fill="url(#grid)"/>
+  <ellipse cx="289" cy="144" rx="250" ry="144" fill="url(#glow)"/>
+  <g opacity=".65"><use href="#circuit"/><use href="#circuit" transform="translate(1280 288) rotate(180)"/></g>
+  <g transform="translate(173 28) scale(.9)">
+<g transform="translate(10 10) scale(0.921875)">
+<path fill="none" stroke="#069FCA" stroke-width="9" stroke-linecap="butt" d="M50 124V154L84 188H99"/>
+<path fill="none" stroke="#069FCA" stroke-width="5" stroke-linecap="butt" d="M68 119V142L94 168"/>
+<g transform="translate(256 0) scale(-1 1)">
+<path fill="none" stroke="#069FCA" stroke-width="9" stroke-linecap="butt" d="M50 124V154L84 188H99"/>
+<path fill="none" stroke="#069FCA" stroke-width="5" stroke-linecap="butt" d="M68 119V142L94 168"/>
+</g>
+<path fill="none" stroke="#069FCA" stroke-width="9" stroke-linecap="butt" d="M128 69V161"/>
+<g transform="translate(128 178) scale(1.12)">
+<path fill="#FFBD36" d="M0 -50 43.301 -25V25L0 50 -43.301 25V-25Z"/>
+<path fill="#FFE796" d="M0 -50 43.301 -25 0 0 -43.301 -25Z"/>
+<path fill="#F18A26" d="M0 0 43.301 -25V25L0 50Z"/>
+<path fill="none" stroke="#092B43" stroke-width="4.8" stroke-linecap="round" d="M0 -50 43.301 -25V25L0 50 -43.301 25V-25ZM-43.301 -25 0 0 43.301 -25M0 0V50"/>
+</g>
+<g transform="translate(128 57) scale(0.82)">
+<path fill="#00ADD8" d="M0 -50 43.301 -25V25L0 50 -43.301 25V-25Z"/>
+<path fill="#81EBFD" d="M0 -50 43.301 -25 0 0 -43.301 -25Z"/>
+<path fill="#007CA7" d="M0 0 43.301 -25V25L0 50Z"/>
+<path fill="none" stroke="#092B43" stroke-width="5.6" stroke-linecap="round" d="M0 -50 43.301 -25V25L0 50 -43.301 25V-25ZM-43.301 -25 0 0 43.301 -25M0 0V50"/>
+</g>
+<g transform="translate(50 103) scale(0.82)">
+<path fill="#00ADD8" d="M0 -50 43.301 -25V25L0 50 -43.301 25V-25Z"/>
+<path fill="#81EBFD" d="M0 -50 43.301 -25 0 0 -43.301 -25Z"/>
+<path fill="#007CA7" d="M0 0 43.301 -25V25L0 50Z"/>
+<path fill="none" stroke="#092B43" stroke-width="5.6" stroke-linecap="round" d="M0 -50 43.301 -25V25L0 50 -43.301 25V-25ZM-43.301 -25 0 0 43.301 -25M0 0V50"/>
+</g>
+<g transform="translate(206 103) scale(0.82)">
+<path fill="#00ADD8" d="M0 -50 43.301 -25V25L0 50 -43.301 25V-25Z"/>
+<path fill="#81EBFD" d="M0 -50 43.301 -25 0 0 -43.301 -25Z"/>
+<path fill="#007CA7" d="M0 0 43.301 -25V25L0 50Z"/>
+<path fill="none" stroke="#092B43" stroke-width="5.6" stroke-linecap="round" d="M0 -50 43.301 -25V25L0 50 -43.301 25V-25ZM-43.301 -25 0 0 43.301 -25M0 0V50"/>
+</g>
+</g>
+</g>
+  <g id="wordmark" transform="translate(424 72) skewX(-11.5) scale(0.98)">
+    <g fill-rule="evenodd"><path fill="#F3FBFF" d="M91 18 76 33C69 25 61 21 50 21C33 21 22 33 22 50S34 79 51 79C64 79 73 73 76 63H48V44H99V51C99 80 79 101 50 101C21 101 0 79 0 50S22-1 50-1Q75-1 91 18ZM143 28A36.5 36.5 0 1 0 143 101A36.5 36.5 0 1 0 143 28ZM143 47A16.5 17.5 0 1 1 143 82A16.5 17.5 0 1 1 143 47ZM190 1H231Q259 1 259 27Q259 41 247 48Q263 54 263 72Q263 99 231 99H190ZM211 19V40H228Q238 40 238 29Q238 19 228 19ZM211 57V81H229Q241 81 241 69T229 57ZM272 30H293V69Q293 83 306 83T319 69V30H340V69Q340 101 306 101T272 69ZM353 30H374V99H353ZM387-2H408V99H387Z"/>
+    <circle cx="363.5" cy="9" r="11.5" fill="#F3FBFF"/>
+    <g transform="translate(418 0) scale(1)"><path fill="#F3FBFF" d="M52 -2H73V99H53V92Q46 101 32 101C14 101 0 86 0 64S14 28 32 28Q45 28 52 36ZM36 47A16.5 17.5 0 1 0 36 82A16.5 17.5 0 1 0 36 47Z"/>
+    </g>
+    <circle cx="517" cy="90" r="9.5" fill="#42D7F4"/>
+    <g transform="translate(535 0) scale(1)"><path fill="#42D7F4" d="M52 -2H73V99H53V92Q46 101 32 101C14 101 0 86 0 64S14 28 32 28Q45 28 52 36ZM36 47A16.5 17.5 0 1 0 36 82A16.5 17.5 0 1 0 36 47Z"/>
+    </g>
+    </g>
+  </g>
+
+  <text x="420" y="221" font-family="Verdana,Arial,sans-serif" font-size="32" font-weight="600" letter-spacing="6" fill="#ACE5F5">GO BUILD DISTRIBUTED</text>
+</svg>

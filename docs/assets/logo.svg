@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title" stroke-linejoin="round">
+<title id="title">GoBuild.d · One host and three build nodes · cubes</title>
+<g transform="translate(10 10) scale(0.921875)">
+<path fill="none" stroke="#069FCA" stroke-width="9" stroke-linecap="butt" d="M50 124V154L84 188H99"/>
+<path fill="none" stroke="#069FCA" stroke-width="5" stroke-linecap="butt" d="M68 119V142L94 168"/>
+<g transform="translate(256 0) scale(-1 1)">
+<path fill="none" stroke="#069FCA" stroke-width="9" stroke-linecap="butt" d="M50 124V154L84 188H99"/>
+<path fill="none" stroke="#069FCA" stroke-width="5" stroke-linecap="butt" d="M68 119V142L94 168"/>
+</g>
+<path fill="none" stroke="#069FCA" stroke-width="9" stroke-linecap="butt" d="M128 69V161"/>
+<g transform="translate(128 178) scale(1.12)">
+<path fill="#FFBD36" d="M0 -50 43.301 -25V25L0 50 -43.301 25V-25Z"/>
+<path fill="#FFE796" d="M0 -50 43.301 -25 0 0 -43.301 -25Z"/>
+<path fill="#F18A26" d="M0 0 43.301 -25V25L0 50Z"/>
+<path fill="none" stroke="#092B43" stroke-width="4.8" stroke-linecap="round" d="M0 -50 43.301 -25V25L0 50 -43.301 25V-25ZM-43.301 -25 0 0 43.301 -25M0 0V50"/>
+</g>
+<g transform="translate(128 57) scale(0.82)">
+<path fill="#00ADD8" d="M0 -50 43.301 -25V25L0 50 -43.301 25V-25Z"/>
+<path fill="#81EBFD" d="M0 -50 43.301 -25 0 0 -43.301 -25Z"/>
+<path fill="#007CA7" d="M0 0 43.301 -25V25L0 50Z"/>
+<path fill="none" stroke="#092B43" stroke-width="5.6" stroke-linecap="round" d="M0 -50 43.301 -25V25L0 50 -43.301 25V-25ZM-43.301 -25 0 0 43.301 -25M0 0V50"/>
+</g>
+<g transform="translate(50 103) scale(0.82)">
+<path fill="#00ADD8" d="M0 -50 43.301 -25V25L0 50 -43.301 25V-25Z"/>
+<path fill="#81EBFD" d="M0 -50 43.301 -25 0 0 -43.301 -25Z"/>
+<path fill="#007CA7" d="M0 0 43.301 -25V25L0 50Z"/>
+<path fill="none" stroke="#092B43" stroke-width="5.6" stroke-linecap="round" d="M0 -50 43.301 -25V25L0 50 -43.301 25V-25ZM-43.301 -25 0 0 43.301 -25M0 0V50"/>
+</g>
+<g transform="translate(206 103) scale(0.82)">
+<path fill="#00ADD8" d="M0 -50 43.301 -25V25L0 50 -43.301 25V-25Z"/>
+<path fill="#81EBFD" d="M0 -50 43.301 -25 0 0 -43.301 -25Z"/>
+<path fill="#007CA7" d="M0 0 43.301 -25V25L0 50Z"/>
+<path fill="none" stroke="#092B43" stroke-width="5.6" stroke-linecap="round" d="M0 -50 43.301 -25V25L0 50 -43.301 25V-25ZM-43.301 -25 0 0 43.301 -25M0 0V50"/>
+</g>
+</g>
+</svg>

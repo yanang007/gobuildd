@@ -2,11 +2,25 @@ English | [简体中文](../../zh-CN/examples/README.md)
 
 # Examples
 
-Worked examples of gobuildd in CI. Each one is a script or CI configuration you can copy, with output taken from a real run.
+Choose a scenario by its outcome. Each example illustrates the result and shows how to reproduce and verify it.
 
-## Build tracing
+## Deployment and operations
 
-- [Single job](build-tracing/single-job.md): `go build` and `staticcheck` in one CI job under one trace, using `gobuildd trace exec --go`. Shows the span tree and attributes of a real run and how to read cache hits from them. Includes GitLab CI and GitHub Actions snippets.
-- [Multi-job pipeline](build-tracing/multi-job.md): the same build and lint as two jobs of one pipeline, joined into one trace with `gobuildd trace begin --key`. GitLab CI and GitHub Actions variants.
+| Goal | Result |
+| --- | --- |
+| [Deploy a cache server](../deployment/server.md) | Runners can use the same cache. |
+| [Deploy an executor](../deployment/executor.md) | An executor compiles selected packages. |
+| [Run with Docker](../deployment/docker.md) | A replacement container can reuse the host cache. |
+| [Manage a system service](../deployment/system-service.md) | The operating system starts and manages the process. |
+| [Manage cache storage](../deployment/storage.md) | Identify what can be reclaimed safely. |
 
-See the [Build tracing](../../../README.md#build-tracing) section of the README for every command, variable and attribute.
+## CI integration
+
+- [Trace a build and static analysis](build-tracing/single-job.md) · Compare compile and link time across two runs.
+- [Trace a multi-job pipeline](build-tracing/multi-job.md) · Inspect different runners in one trace.
+
+## Monitoring
+
+[Set up monitoring with Docker Compose](docker-compose.md) · View cache, executor and host metrics together in Grafana.
+
+Trying a single feature? [Verify cache reuse](../guides/connect-cache.md) · [Offload a package](../guides/offload-package.md) · [Limit parallel compilation](../guides/serial-packages.md)

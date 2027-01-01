@@ -1,0 +1,40 @@
+stages: [build, lint, trace]
+
+variables:
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.intra:4318
+  OTEL_SERVICE_NAME: $CI_PROJECT_PATH
+  GOBUILDD_TRACE_URL_TEMPLATE: https://jaeger.intra/trace/{trace_id}
+  PIPELINE_KEY: gitlab-$CI_PIPELINE_ID
+
+default:
+  image: golang:1.25
+  before_script:
+    - curl -fsSL https://github.com/yanang007/gobuildd/releases/latest/download/install.sh | sh
+
+build:
+  stage: build
+  variables:
+    GOBUILDD_TRACE_KEY: $CI_JOB_ID
+  script:
+    - export TRACEPARENT=$(gobuildd trace begin -n pipeline --key "$PIPELINE_KEY" --no-record)
+    - gobuildd trace exec --go -n build -- go build ./...
+
+lint:
+  stage: lint
+  variables:
+    GOBUILDD_TRACE_KEY: $CI_JOB_ID
+  script:
+    - go install honnef.co/go/tools/cmd/staticcheck@latest
+    - export TRACEPARENT=$(gobuildd trace begin -n pipeline --key "$PIPELINE_KEY" --no-record)
+    - export GOBUILDD_TRACE=1 GOBUILDD_SHARE=1 GOBUILDD_TRACE_RUSAGE=1
+    - export GOCACHEPROG="gobuildd prog" GOFLAGS="'-toolexec=gobuildd toolexec'"
+    - gobuildd trace exec -n staticcheck -- staticcheck ./...
+
+trace:
+  stage: trace
+  when: always
+  variables:
+    GOBUILDD_TRACE_KEY: $PIPELINE_KEY
+  script:
+    - export TRACEPARENT=$(gobuildd trace begin -k server -n pipeline --key "$PIPELINE_KEY" --start "$CI_PIPELINE_CREATED_AT" -a ci.pipeline.id="$CI_PIPELINE_ID")
+    - gobuildd trace end --export

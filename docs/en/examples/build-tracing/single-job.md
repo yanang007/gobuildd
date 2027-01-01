@@ -1,212 +1,91 @@
 English | [简体中文](../../../zh-CN/examples/build-tracing/single-job.md)
 
-# Build tracing: single job
+# Trace a build and static analysis together
 
-One CI job runs `go build ./...` and `staticcheck ./...` under one trace. `gobuildd trace exec --go` runs both with `GOCACHEPROG`, toolexec and resource usage preset in their environment, which reaches every go command they start. Each compile, cache lookup and cache store becomes a span.
+Record `go build` and `staticcheck` in one trace to see how much time each stage takes.
 
-Commands, variables and attributes are described in the [Build tracing](../../../../README.md#build-tracing) section of the README.
+## What you will see
 
-## The script
-
-```sh
-#!/bin/sh
-# ci/build-and-lint.sh: go build and staticcheck under one trace.
-set -u
-
-# Export to a collector if one is configured, else to a file.
-if [ -z "${OTEL_EXPORTER_OTLP_ENDPOINT:-}" ] && [ -z "${GOBUILDD_TRACE_FILE:-}" ]; then
-  export GOBUILDD_TRACE_FILE=trace.jsonl
-fi
-# One key per CI job (the CI sets it), so a retried job finds its span.
-export GOBUILDD_TRACE_KEY="${GOBUILDD_TRACE_KEY:-local}"
-
-export TRACEPARENT=$(gobuildd trace begin -n ci -a vcs.ref="${GIT_REF:-local}")
-
-# go build with GOCACHEPROG, toolexec and resource usage preset.
-gobuildd trace exec --go -n build -- go build ./...
-status=$?
-
-# The preset is in staticcheck's environment, so its `go list -export` is traced too.
-if [ "$status" -eq 0 ]; then
-  gobuildd trace exec --go -- staticcheck ./...
-  status=$?
-fi
-
-export TRACEPARENT=$(gobuildd trace end --exit-code "$status" --export)
-exit "$status"
+```mermaid
+flowchart TB
+    A["Cold cache · ci 20.50 s"] --> B["build 15.07 s"]
+    A --> C["staticcheck 5.12 s"]
+    B --> D["compile × 274"]
+    B --> E["link 0.42 s"]
+    F["Warm cache · ci 2.65 s"] --> G["build 1.19 s"]
+    F --> H["staticcheck 1.14 s"]
+    G --> I["hit_local × 778"]
+    G --> J["link 0.43 s"]
 ```
 
-Notes:
+Each run produces one trace. The second **build** made no compiler calls, yet linking took 0.43 s. These [recorded runs](../../../assets/examples/build-tracing/span-tree.txt) built GoBuild.d on Windows with Go 1.25.12 and Staticcheck 0.8.2, reusing a local cache.
 
-- `trace begin` opens the `ci` span, and `trace end --export` closes it and exports the whole session. Both `trace exec` calls run inside it, so they do not export on their own.
-- `trace end --exit-code` gives the `ci` span status error when the build or staticcheck failed.
-- `--go` sets `GOBUILDD_SHARE=1`, so both runs use the host `GOCACHE` as their local cache dir. To use a private cache dir instead, set `GOBUILDD_DIR` for the whole script.
-- Set `GOBUILDD_URL` (and `GOBUILDD_TOKEN`) to share the cache across runners through `gobuildd-server`. A server with `OTEL_EXPORTER_OTLP_ENDPOINT` set to the same collector adds its own request spans under the client's `cache get` and `cache upload` spans; see [Server spans](../../../../README.md#server-spans). The run below had no server, so every hit is local.
+## Run locally
 
-## A real run
+Open a fresh shell at the root of a Go module that builds and passes static analysis. Install Go 1.24+, `gobuildd` and `staticcheck`. Create the `ci` directory and save the script as `ci/build-and-lint.sh`.
 
-The outputs below come from running the script twice on the gobuildd repository itself, on Windows with go 1.25.12 and staticcheck 0.8.2, exporting with `GOBUILDD_TRACE_FILE`. The first run started from an empty `GOCACHE`; the second reused it. Each run had its own `GOBUILDD_TRACE_KEY` (`run-1` and `run-2`), as two CI jobs would.
+<<< @/../examples/build-tracing/single-job/ci/build-and-lint.sh{12,15,20,24}
 
-### stderr
+[Script source](https://github.com/yanang007/gobuildd/blob/master/examples/build-tracing/single-job/ci/build-and-lint.sh)
 
-The stats line of each `gobuildd prog` and the export line of `trace end --export` ([stderr.txt](../../../assets/examples/build-tracing/stderr.txt)):
+Use one fresh cache directory and separate job keys and output files.
 
+On Windows, add the Git for Windows `bin` directory to your PowerShell session’s `PATH` so it can run `sh` scripts.
+
+::: code-group
+
+```sh [Linux / macOS]
+export GOBUILDD_DIR="$(mktemp -d)"
+export GOBUILDD_SHARE=0
+export GOBUILDD_TRACE_KEY=run-1
+export GOBUILDD_TRACE_FILE=first.jsonl
+sh ci/build-and-lint.sh
+export GOBUILDD_TRACE_KEY=run-2
+export GOBUILDD_TRACE_FILE=second.jsonl
+sh ci/build-and-lint.sh
 ```
-# first run, empty cache
-gobuildd: get=505 hit_local=0 hit_remote=0 miss=505 put=1053 upload_ok=0 upload_fail=0 skip=0 rejected=0 drain=0ms upload_kinds(skipped/uploaded)=-
-gobuildd: get=329 hit_local=0 hit_remote=0 miss=329 put=390 upload_ok=0 upload_fail=0 skip=0 rejected=0 drain=0ms upload_kinds(skipped/uploaded)=-
-gobuildd trace: exported 4221 spans of trace 0d55caf9dcef87e68f8ee04f815f5cc7
 
-# second run, same cache
-gobuildd: get=779 hit_local=778 hit_remote=0 miss=1 put=1 upload_ok=0 upload_fail=0 skip=0 rejected=0 drain=0ms upload_kinds(skipped/uploaded)=-
-gobuildd: get=390 hit_local=390 hit_remote=0 miss=0 put=0 upload_ok=0 upload_fail=0 skip=0 rejected=0 drain=0ms upload_kinds(skipped/uploaded)=-
+```powershell [Windows]
+$env:GOBUILDD_DIR = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+$env:GOBUILDD_SHARE = '0'
+$env:GOBUILDD_TRACE_KEY = 'run-1'
+$env:GOBUILDD_TRACE_FILE = 'first.jsonl'
+sh ci/build-and-lint.sh
+$env:GOBUILDD_TRACE_KEY = 'run-2'
+$env:GOBUILDD_TRACE_FILE = 'second.jsonl'
+sh ci/build-and-lint.sh
+```
+
+:::
+
+## Check the result
+
+Open each file in the [trace viewer](../../guides/capture-trace.md#viewer) and inspect the build and static analysis under `ci`. The terminal prints a trace ID per export. Here are excerpts from the [recorded output](../../../assets/examples/build-tracing/stderr.txt).
+
+```console
+gobuildd: get=779 hit_local=778 hit_remote=0 miss=1 ...
+gobuildd: get=390 hit_local=390 hit_remote=0 miss=0 ...
 gobuildd trace: exported 2486 spans of trace 99838402f58771432449e8cb76999d27
 ```
 
-The first stats line of each run is the build, the second the first go command staticcheck runs. staticcheck runs three go commands (three `gocacheprog` spans below), but only one stats line reached the job's stderr.
+The first summary is from the build and the second from static analysis. A failing check sets `ci` to error. A failed build skips the check.
 
-### Span tree
+In the [attribute sample](../../../assets/examples/build-tracing/span-attributes.txt), match `gobuildd.action_id` across the lookup, compiler call and write for one package. `gobuildd.backend` distinguishes local and remote hits. [Look up trace fields](../../reference/tracing.md)
 
-The span tree of both runs, with sibling spans of the same name grouped and their durations summed ([span-tree.txt](../../../assets/examples/build-tracing/span-tree.txt)). Tool spans run in parallel, so their sums can exceed their parent's duration.
+## Run in CI
 
-```
-# first run, empty cache (GOBUILDD_TRACE_KEY=run-1)
-ci  20.50s
-  build  15.07s
-    gocacheprog  14.47s
-      cache get (miss) x505  (sum 0.04s)
-      cache put x1053  (sum 5.19s)
-    compile <package> x274  (sum 44.60s)
-    asm <package> x84  (sum 3.93s)
-    link github.com/yanang007/gobuildd  0.42s
-  staticcheck  5.12s
-    gocacheprog  4.86s
-      cache get (miss) x329  (sum 0.03s)
-      cache put x390  (sum 1.87s)
-    gocacheprog  0.01s
-      cache get (hit) x1  (sum 0.00s)
-    gocacheprog  2.39s
-      cache get (hit) x1106  (sum 0.56s)
-      cache get (miss) x182  (sum 0.02s)
-      cache put x235  (sum 0.97s)
-    compile <package> x54  (sum 10.12s)
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/HTTP collector reachable from every runner. On GitLab, also replace or remove `GOBUILDD_TRACE_URL_TEMPLATE`.
 
-# second run, same cache (GOBUILDD_TRACE_KEY=run-2)
-ci  2.65s
-  build  1.19s
-    gocacheprog  0.95s
-      cache get (hit) x778  (sum 0.26s)
-      cache get (miss) x1  (sum 0.00s)
-      cache put x1  (sum 0.00s)
-    link github.com/yanang007/gobuildd  0.43s
-  staticcheck  1.14s
-    gocacheprog  0.93s
-      cache get (hit) x390  (sum 0.11s)
-    gocacheprog  0.01s
-      cache get (hit) x1  (sum 0.00s)
-    gocacheprog  0.51s
-      cache get (hit) x1268  (sum 0.47s)
-      cache put x19  (sum 0.01s)
-      cache get (miss) x20  (sum 0.00s)
-```
+Save the GitHub Actions workflow in `.github/workflows/trace.yml` and trigger it manually from the default branch. For GitLab CI, merge the configuration into `.gitlab-ci.yml`.
 
-Each go command gets its own `gocacheprog` span, so the staticcheck span has one per go command it ran. The compile spans under `staticcheck` come from its `go list -export`, which builds export data through the same `GOCACHEPROG` and toolexec.
+::: code-group
 
-### Attributes
+<<< @/../examples/build-tracing/single-job/github-actions.yml [GitHub Actions]
 
-An excerpt of the first run: the three script spans, then the spans of one package, `internal/tracing`, joined by its `gobuildd.action_id`. The build misses the cache, compiles and stores the archive; staticcheck's `go list -export` then hits that entry. Each line is `key = value [OTLP value type]` ([span-attributes.txt](../../../assets/examples/build-tracing/span-attributes.txt)):
+<<< @/../examples/build-tracing/single-job/gitlab-ci.yml [GitLab CI]
 
-```
-ci  (span 696309defbfa65fc, parent -)
-  vcs.ref = local  [stringValue]
-  process.exit.code = 0  [intValue]
+:::
 
-build  (span e1ff3c40944477c3, parent 696309defbfa65fc)
-  process.exit.code = 0  [intValue]
-  gobuildd.cpu.user = 1.53125  [doubleValue]
-  gobuildd.cpu.system = 27.15625  [doubleValue]
-  gobuildd.memory.peak = 44122112  [intValue]
+[GitHub Actions source](https://github.com/yanang007/gobuildd/blob/master/examples/build-tracing/single-job/github-actions.yml) · [GitLab CI source](https://github.com/yanang007/gobuildd/blob/master/examples/build-tracing/single-job/gitlab-ci.yml)
 
-staticcheck  (span c4db1e04f88f7e28, parent 696309defbfa65fc)
-  process.exit.code = 0  [intValue]
-  gobuildd.cpu.user = 9.609375  [doubleValue]
-  gobuildd.cpu.system = 2.875  [doubleValue]
-  gobuildd.memory.peak = 416669696  [intValue]
-
-cache get  (span 7f11a547e5121659, parent ff7bc458abefa07c)
-  gobuildd.action_id = BP-79E5p0CIOg2vrYR2t  [stringValue]
-  gobuildd.cache.result = miss  [stringValue]
-
-compile github.com/yanang007/gobuildd/internal/tracing  (span 5d09345433f12bad, parent e1ff3c40944477c3)
-  gobuildd.tool = compile  [stringValue]
-  gobuildd.package = github.com/yanang007/gobuildd/internal/tracing  [stringValue]
-  gobuildd.action_id = BP-79E5p0CIOg2vrYR2t  [stringValue]
-  gobuildd.output = C:\Users\yanan\AppData\Local\Temp\go-build3889772821\b254\_pkg_.a  [stringValue]
-  gobuildd.exit_code = 0  [intValue]
-  gobuildd.cpu.user = 0.078125  [doubleValue]
-  gobuildd.cpu.system = 0.0625  [doubleValue]
-  gobuildd.memory.peak = 67166208  [intValue]
-
-cache put  (span 1e0d7d10c1beaa4f, parent ff7bc458abefa07c)
-  gobuildd.action_id = BP-79E5p0CIOg2vrYR2t  [stringValue]
-  gobuildd.kind = archive  [stringValue]
-  gobuildd.size = 865180  [intValue]
-  gobuildd.upload = local_only  [stringValue]
-
-cache get  (span e5dc3f5fdf6eb116, parent d098bfc291071550)
-  gobuildd.action_id = BP-79E5p0CIOg2vrYR2t  [stringValue]
-  gobuildd.cache.result = hit  [stringValue]
-  gobuildd.backend = local  [stringValue]
-  gobuildd.size = 865180  [intValue]
-```
-
-Parent `ff7bc458abefa07c` is the build's `gocacheprog` span and `d098bfc291071550` one of staticcheck's.
-
-## Reading cache hits
-
-- **Per go command:** the stats line. `hit_local` and `hit_remote` count hits in the local dir and on the server, `miss` the lookups go had to rebuild. In the second run the build has 778 hits and 1 miss.
-- **Per lookup:** each `cache get` span has `gobuildd.cache.result` `hit` or `miss`, and on a hit `gobuildd.backend` (`local` or `remote`) and `gobuildd.size`. In a backend, count `cache get` spans grouped by `gobuildd.cache.result` under a `gocacheprog` span for the hit rate of one go command.
-- **Miss to compile:** a miss and the compile that follows share `gobuildd.action_id`, so a query on one action ID shows the miss, the compile with its duration and resource usage, and the `cache put` that stored the result. A package that hits the cache runs no compile, so the second run has no compile spans at all.
-- **What still runs:** in the second run the build's one miss shares its action ID with the link of the `gobuildd` command, and the link span appears on every run.
-
-## GitLab CI
-
-```yaml
-build-and-lint:
-  image: golang:1.25
-  variables:
-    GOBUILDD_TRACE_KEY: $CI_JOB_ID
-    GIT_REF: $CI_COMMIT_REF_NAME
-    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.intra:4318
-    OTEL_SERVICE_NAME: $CI_PROJECT_PATH
-    GOBUILDD_TRACE_URL_TEMPLATE: https://jaeger.intra/trace/{trace_id}
-  before_script:
-    - curl -fsSL https://github.com/yanang007/gobuildd/releases/latest/download/install.sh | sh
-    - go install honnef.co/go/tools/cmd/staticcheck@latest
-  script:
-    - sh ci/build-and-lint.sh
-```
-
-## GitHub Actions
-
-```yaml
-jobs:
-  build-and-lint:
-    runs-on: ubuntu-latest
-    env:
-      GOBUILDD_TRACE_KEY: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-      GIT_REF: ${{ github.ref_name }}
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.intra:4318
-      OTEL_SERVICE_NAME: ${{ github.repository }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.25.x"
-          cache: false   # gobuildd is the build cache
-      - run: curl -fsSL https://github.com/yanang007/gobuildd/releases/latest/download/install.sh | sh
-      - run: go install honnef.co/go/tools/cmd/staticcheck@latest
-      - run: sh ci/build-and-lint.sh
-```
-
-To keep the build and the lint in separate jobs of one trace, see [Multi-job pipeline](multi-job.md).
+[Split the build and check into separate jobs](multi-job.md)

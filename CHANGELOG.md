@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The remote executor stores finalized Go archives by output ID. Go can bind its action ID to the same bytes later, eliminating the extra private action entry per archive.
-- The executor's scratch store now uses the GOCACHE directory layout and restores access order on restart. Old files directly under `GOBUILDD_EXEC_DIR/cas/` are neither migrated nor counted toward `GOBUILDD_EXEC_CAS_BYTES`. See [Cleanup](README.md#cleanup) to reclaim that space.
+- The executor's scratch store now uses the GOCACHE directory layout and restores access order on restart. Old files directly under `GOBUILDD_EXEC_DIR/cas/` are neither migrated nor counted toward `GOBUILDD_EXEC_CAS_BYTES`. See [Cleanup](docs/en/deployment/server.md#cleanup) to reclaim that space.
 - The Go `cache.Backend` API now accepts action and output IDs in batch reads and writes. The HTTP cache protocol is unchanged. Custom clients uploading executor blobs must send the exact `Content-Length`, including zero for empty inputs.
 
 ## [0.15.1] - 2026-12-26

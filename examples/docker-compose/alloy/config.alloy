@@ -1,0 +1,36 @@
+prometheus.exporter.unix "host" {
+  rootfs_path    = "/host"
+  procfs_path    = "/host/proc"
+  sysfs_path     = "/host/sys"
+  udev_data_path = "/host/run/udev/data"
+}
+
+// Preserve the dashboard labels across container restarts.
+discovery.relabel "host" {
+  targets = prometheus.exporter.unix.host.targets
+
+  rule {
+    target_label = "job"
+    replacement  = "node"
+  }
+
+  rule {
+    target_label = "instance"
+    replacement  = "build-host"
+  }
+}
+
+prometheus.scrape "build" {
+  targets = array.concat(
+    [{ "__address__" = "gobuildd-server:8080", "job" = "gobuildd" }],
+    discovery.relabel.host.output,
+  )
+  scrape_interval = "10s"
+  forward_to      = [prometheus.remote_write.local.receiver]
+}
+
+prometheus.remote_write "local" {
+  endpoint {
+    url = "http://prometheus:9090/api/v1/write"
+  }
+}

@@ -1,0 +1,1291 @@
+{
+  "title": "GoBuild.d Overview",
+  "uid": "gobuildd-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "type": "query",
+        "name": "instance",
+        "label": "Server",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "gobuildd-prom"
+        },
+        "query": "label_values(up{job=\"gobuildd\"}, instance)",
+        "definition": "label_values(up{job=\"gobuildd\"}, instance)",
+        "refresh": 1,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "type": "query",
+        "name": "tag",
+        "label": "Node tag",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "gobuildd-prom"
+        },
+        "query": "label_values({job=\"gobuildd\",instance=~\"$instance\",node_tag!=\"\"}, node_tag)",
+        "definition": "label_values({job=\"gobuildd\",instance=~\"$instance\",node_tag!=\"\"}, node_tag)",
+        "refresh": 1,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "type": "query",
+        "name": "version",
+        "label": "Go version",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "gobuildd-prom"
+        },
+        "query": "label_values(gobuildd_exec_actions_total{job=\"gobuildd\",instance=~\"$instance\"}, go_version)",
+        "definition": "label_values(gobuildd_exec_actions_total{job=\"gobuildd\",instance=~\"$instance\"}, go_version)",
+        "refresh": 1,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "type": "query",
+        "name": "host",
+        "label": "Node",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "gobuildd-prom"
+        },
+        "query": "label_values(up{job=\"node\"}, instance)",
+        "definition": "label_values(up{job=\"node\"}, instance)",
+        "refresh": 1,
+        "includeAll": false,
+        "multi": false,
+        "allValue": null,
+        "current": {}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Remote cache",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 2,
+      "title": "Cache hit ratio",
+      "description": "Remote GET objects only. Local hits never reach the server.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum (rate(gobuildd_requests_total{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\",op=\"get\",result=\"hit\"}[$__rate_interval])) or 0 * sum (rate(gobuildd_requests_total{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\",op=\"get\"}[$__rate_interval]))) / (sum (rate(gobuildd_requests_total{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\",op=\"get\"}[$__rate_interval])) > 0)",
+          "legendFormat": "Hit ratio",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Object throughput",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 1,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (op) (rate(gobuildd_requests_total{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\"}[$__rate_interval]))",
+          "legendFormat": "{{op}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Cache results",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 1,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (op, result) (rate(gobuildd_requests_total{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\"}[$__rate_interval]))",
+          "legendFormat": "{{op}} · {{result}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Object traffic",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (direction) (rate(gobuildd_bytes_total{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\"}[$__rate_interval]))",
+          "legendFormat": "{{direction}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Batch request duration",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 8,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le, op) (rate(gobuildd_request_duration_seconds_bucket{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\"}[$__rate_interval])))",
+          "legendFormat": "p50 {{op}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, op) (rate(gobuildd_request_duration_seconds_bucket{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\"}[$__rate_interval])))",
+          "legendFormat": "p95 {{op}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99, sum by (le, op) (rate(gobuildd_request_duration_seconds_bucket{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\"}[$__rate_interval])))",
+          "legendFormat": "p99 {{op}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Batch size",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 8,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le, op) (rate(gobuildd_batch_size_bucket{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\"}[$__rate_interval])))",
+          "legendFormat": "p50 {{op}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, op) (rate(gobuildd_batch_size_bucket{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\"}[$__rate_interval])))",
+          "legendFormat": "p95 {{op}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99, sum by (le, op) (rate(gobuildd_batch_size_bucket{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\"}[$__rate_interval])))",
+          "legendFormat": "p99 {{op}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Writes by entry kind",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (kind) (rate(gobuildd_requests_total{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\",op=\"put\",result=\"stored\"}[$__rate_interval]))",
+          "legendFormat": "{{kind}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "HTTP batch requests",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 15,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (op) (rate(gobuildd_request_duration_seconds_count{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\"}[$__rate_interval]))",
+          "legendFormat": "{{op}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "Remote execution",
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 11,
+      "title": "Actions by toolchain",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (go_version) (rate(gobuildd_exec_actions_total{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\",go_version=~\"$version\"}[$__rate_interval]))",
+          "legendFormat": "{{go_version}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Execution success",
+      "description": "Actions received by the executor. Client-side fallbacks may never reach it.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 23,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum (rate(gobuildd_exec_actions_total{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\",go_version=~\"$version\",result=\"ok\"}[$__rate_interval])) or 0 * sum (rate(gobuildd_exec_actions_total{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\",go_version=~\"$version\"}[$__rate_interval]))) / (sum (rate(gobuildd_exec_actions_total{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\",go_version=~\"$version\"}[$__rate_interval])) > 0)",
+          "legendFormat": "Success",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Action results",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 23,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (result) (rate(gobuildd_exec_actions_total{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\",go_version=~\"$version\"}[$__rate_interval]))",
+          "legendFormat": "{{result}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Queue length",
+      "description": "All clients and toolchains on the selected server.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "gobuildd_exec_queue_length{job=\"gobuildd\",instance=~\"$instance\"}",
+          "legendFormat": "{{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "Resource utilization",
+      "description": "Executor admission units across all clients. See Node information for physical usage.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 30,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "gobuildd_exec_resource_in_use{job=\"gobuildd\",instance=~\"$instance\"} / (gobuildd_exec_resource_capacity{job=\"gobuildd\",instance=~\"$instance\"} > 0)",
+          "legendFormat": "{{instance}} · {{dimension}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "Input traffic",
+      "description": "Upload measures transfer. CAS and GOCACHE measure reads across all toolchains.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 30,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (source) (rate(gobuildd_exec_input_bytes_total{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\"}[$__rate_interval]))",
+          "legendFormat": "{{source}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "title": "Phase duration",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 37,
+        "w": 24,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le, phase) (rate(gobuildd_exec_duration_seconds_bucket{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\",go_version=~\"$version\"}[$__rate_interval])))",
+          "legendFormat": "p50 {{phase}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, phase) (rate(gobuildd_exec_duration_seconds_bucket{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\",go_version=~\"$version\"}[$__rate_interval])))",
+          "legendFormat": "p95 {{phase}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99, sum by (le, phase) (rate(gobuildd_exec_duration_seconds_bucket{job=\"gobuildd\",instance=~\"$instance\",node_tag=~\"$tag\",go_version=~\"$version\"}[$__rate_interval])))",
+          "legendFormat": "p99 {{phase}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "row",
+      "title": "Node information",
+      "gridPos": {
+        "x": 0,
+        "y": 44,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 19,
+      "title": "CPU utilization",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 45,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"node\",instance=~\"$host\",mode=\"idle\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "title": "Logical CPUs",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 45,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count by (instance) (node_cpu_seconds_total{job=\"node\",instance=~\"$host\",mode=\"idle\"})",
+          "legendFormat": "{{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "title": "Uptime",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 45,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - node_boot_time_seconds{job=\"node\",instance=~\"$host\"}",
+          "legendFormat": "{{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "title": "Memory",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_memory_MemAvailable_bytes{job=\"node\",instance=~\"$host\"}",
+          "legendFormat": "Available",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "node_memory_MemTotal_bytes{job=\"node\",instance=~\"$host\"} - node_memory_MemAvailable_bytes{job=\"node\",instance=~\"$host\"}",
+          "legendFormat": "Used",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "title": "Load average",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 52,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_load1{job=\"node\",instance=~\"$host\"}",
+          "legendFormat": "1m",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "node_load5{job=\"node\",instance=~\"$host\"}",
+          "legendFormat": "5m",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "node_load15{job=\"node\",instance=~\"$host\"}",
+          "legendFormat": "15m",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "title": "Filesystem utilization",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 52,
+        "w": 8,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1 - node_filesystem_avail_bytes{job=\"node\",instance=~\"$host\",fstype!~\"tmpfs|overlay|squashfs|nsfs|ramfs\",mountpoint!~\"/(run|var/lib/docker)/.*\"} / (node_filesystem_size_bytes{job=\"node\",instance=~\"$host\",fstype!~\"tmpfs|overlay|squashfs|nsfs|ramfs\",mountpoint!~\"/(run|var/lib/docker)/.*\"} > 0)",
+          "legendFormat": "{{mountpoint}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "title": "Disk I/O",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 59,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (device) (rate(node_disk_read_bytes_total{job=\"node\",instance=~\"$host\",device!~\"loop.*|ram.*\"}[$__rate_interval]))",
+          "legendFormat": "read {{device}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (device) (rate(node_disk_written_bytes_total{job=\"node\",instance=~\"$host\",device!~\"loop.*|ram.*\"}[$__rate_interval]))",
+          "legendFormat": "written {{device}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "title": "Network",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gobuildd-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 59,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (device) (rate(node_network_receive_bytes_total{job=\"node\",instance=~\"$host\",device!=\"lo\"}[$__rate_interval]))",
+          "legendFormat": "receive {{device}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (device) (rate(node_network_transmit_bytes_total{job=\"node\",instance=~\"$host\",device!=\"lo\"}[$__rate_interval]))",
+          "legendFormat": "transmit {{device}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gobuildd-prom"
+          }
+        }
+      ]
+    }
+  ]
+}
